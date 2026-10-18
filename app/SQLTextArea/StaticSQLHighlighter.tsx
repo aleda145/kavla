@@ -1,3 +1,5 @@
+import { dbtReferenceSignature, getDbtRelationReferences } from "../Dbt/dbtSQL";
+import { dbtColors } from "../Dbt/dbtColors";
 import { highlightTree } from "@lezer/highlight";
 import { defaultHighlightStyle } from "@codemirror/language";
 import React, { memo, useMemo } from "react";
@@ -7,7 +9,7 @@ import { useEditor, useValue, type TLShapeId } from "tldraw";
 import { getSelectedAreaReferences } from "./selected-area";
 import { navigateToSelectedArea, useSelectedAreaNames } from "./selected-area-navigation";
 import { describeKnob, findKnob, getKnobReferences, navigateToKnob } from "../Knob/knobReferences";
-import { dbtMacroSignature, getDbtMacroReferences, navigateToDbtMacro } from "../Dbt/dbtMacros";
+import { dbtMacroSignature, getDbtMacroReferences, navigateToDbtShape } from "../Dbt/dbtMacros";
 import {
   createSqlNameLookup,
   findMentionedTables,
@@ -57,6 +59,7 @@ export const StaticSQLHighlighter = memo(
   }: StaticSQLHighlighterProps) => {
     const editor = useEditor();
     const areaNames = useSelectedAreaNames(editor, shapeId);
+    const referenceSignature = useValue("static SQL dbt references", () => dbtReferenceSignature(editor), [editor]);
     const macroSignature = useValue("static SQL macro definitions", () => dbtMacroSignature(editor), [editor]);
     const spansByLine = useMemo(() => {
       const tableNames = createSqlNameLookup(validTableNames ?? []);
@@ -69,6 +72,7 @@ export const StaticSQLHighlighter = memo(
         classes?: string;
         knobName?: string;
         selectedArea?: boolean;
+        relation?: ReturnType<typeof getDbtRelationReferences>[number];
         macro?: ReturnType<typeof getDbtMacroReferences>[number];
       }[] = [];
       let pos = 0;
@@ -115,6 +119,16 @@ export const StaticSQLHighlighter = memo(
           ];
         });
         tokens.push({ from: macro.from, to: macro.to, macro });
+      }
+      for (const relation of getDbtRelationReferences(editor, sql)) {
+        tokens = tokens.flatMap((token) => {
+          if (token.to <= relation.from || token.from >= relation.to) return [token];
+          return [
+            ...(token.from < relation.from ? [{ ...token, to: relation.from }] : []),
+            ...(token.to > relation.to ? [{ ...token, from: relation.to }] : []),
+          ];
+        });
+        tokens.push({ from: relation.from, to: relation.to, relation });
       }
       tokens.sort((a, b) => a.from - b.from);
 
@@ -174,24 +188,40 @@ export const StaticSQLHighlighter = memo(
                   {textPart}
                 </span>
               );
-            } else if (token.macro) {
-              const macro = token.macro;
+            } else if (token.macro || token.relation) {
+              const reference = token.macro ?? token.relation!;
               lineNodes.push(
                 <span
                   key={intersectionStart}
-                  title={`${macro.path} · Ctrl/Cmd+click to go to macro`}
+                  title={
+                    token.macro
+                      ? `${token.macro.path} · Ctrl/Cmd+click to go to macro`
+                      : `${token.relation!.label} · Ctrl/Cmd+click to go to node`
+                  }
                   style={{
                     fontFamily: "monospace",
-                    backgroundColor: "#ffedd5",
-                    color: "#9a3412",
-                    borderBottom: "2px solid #f97316",
-                    fontWeight: 700,
+                    ...(token.macro
+                      ? {
+                          backgroundColor: dbtColors.surface,
+                          color: dbtColors.text,
+                          borderBottom: `2px solid ${dbtColors.accent}`,
+                          fontWeight: 700,
+                        }
+                      : token.relation?.shapeType === "sql-text-area"
+                        ? {
+                            backgroundColor: "#fef9c3",
+                            borderBottom: "2px solid #ca8a04",
+                          }
+                        : {
+                            backgroundColor: "rgba(59, 130, 246, 0.1)",
+                            borderBottom: "2px solid #3b82f6",
+                          }),
                   }}
                   onMouseDown={(event) => {
                     if (!event.ctrlKey && !event.metaKey) return;
                     event.preventDefault();
                     event.stopPropagation();
-                    navigateToDbtMacro(editor, macro.shapeId);
+                    navigateToDbtShape(editor, reference.shapeId);
                   }}
                 >
                   {textPart}
@@ -264,6 +294,7 @@ export const StaticSQLHighlighter = memo(
       editor,
       areaNames,
       macroSignature,
+      referenceSignature,
     ]);
 
     const styles = (
