@@ -286,6 +286,7 @@ export const LiveCodeMirror = ({
   readOnly = false,
 }: LiveCodeMirrorProps) => {
   const registry = useSchemaRegistry();
+  const currentTableName = registry[shapeId]?.tableName;
   const editor = useEditor();
   const areaNames = useSelectedAreaNames(editor, shapeId);
   const macroSignature = useValue("SQL macro definitions", () => dbtMacroSignature(editor), [editor]);
@@ -666,7 +667,8 @@ export const LiveCodeMirror = ({
             upstreamTableNames,
             onTooltipActive,
             remoteSourceMap,
-            localTableLoaders
+            localTableLoaders,
+            currentTableName
           ),
           getSchemaHoverSource(fullSchemaConfig, onTooltipActive, remoteSourceMap),
         ],
@@ -787,6 +789,7 @@ export const LiveCodeMirror = ({
     editor,
     remoteSourceMap,
     localTableLoaders,
+    currentTableName,
     macroSignature,
     language,
   ]);
