@@ -14,7 +14,11 @@ export function handleLocalShapeDeleted(
     deletedShape.type === "lens-shape" ||
     deletedShape.type === "sql-result-table"
   ) {
-    removeShapeFromConnections(editor, deletedShape.id);
+    removeShapeFromConnections(
+      editor,
+      deletedShape.id,
+      deletedShape.type === "sql-text-area" || deletedShape.type === "chart-shape"
+    );
   }
 
   if (deletedShape.type === "sql-text-area") {

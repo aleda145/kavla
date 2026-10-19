@@ -41,6 +41,7 @@ import { useTldrawScrollArea } from "../../DataSource/useTldrawScrollArea";
 import { TldrawScrollAreaIndicator } from "../../DataSource/TldrawScrollAreaIndicator";
 import { createBarQuery } from "./create-bar-query";
 import type { GroupBarsBy } from "./bar-query";
+import { ShapeStatusTabs } from "../../util/ShapeStatusTabs";
 import { BrokenChart } from "./BrokenChart";
 import { AutoChartSuggestion } from "./AutoChartSuggestion";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
@@ -1210,6 +1211,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
         pointerEvents: "all",
       }}
     >
+      <ShapeStatusTabs editor={editor} shapeId={shape.id} />
       <div className="kavla-scatter__header" style={{ height: headerHeight }}>
         <strong className="kavla-scatter__title" title={shape.props.name}>
           {shape.props.name}

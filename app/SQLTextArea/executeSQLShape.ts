@@ -7,6 +7,7 @@ import { connectShapes, setShapeUpstreamConnections } from "../util/shapeConnect
 import { dispatchSQLShapeRunStarted, dispatchSQLShapeRunFinished, type SQLShapeRunResult } from "./sqlShapeRun";
 import { ensureQueryKnobs } from "../Knob/createKnobs";
 import { getFallbackNodePosition } from "../client/canvas/fallbackNodePosition";
+import { markDownstreamQueriesStale } from "../util/shapeQueryStatus";
 
 export async function executeSQLShape(
   editor: Editor,
@@ -32,7 +33,6 @@ export async function executeSQLShape(
   if (nextUpstreamShapeIds.includes(id))
     throw new Error("A query cannot read from its own output. Reference an upstream source or query instead.");
   const runnerName = "CLI";
-  write(() => setShapeUpstreamConnections(editor, id, nextUpstreamShapeIds as TLShapeId[]));
   update({
     props: { text: sql, isRunning: true, isDirty: false, error: null, queryStartTime: started, runnerName },
   });
@@ -76,8 +76,12 @@ export async function executeSQLShape(
     if (!current) throw new Error("The query shape was removed.");
     if (current.props.text !== sql)
       throw new Error("The query was edited while it was running; run the edited query again.");
+    write(() => {
+      setShapeUpstreamConnections(editor, id, nextUpstreamShapeIds as TLShapeId[]);
+      markDownstreamQueriesStale(editor, id);
+    });
     update({
-      meta: { ...current.meta, nativeQueryRevision: uniqueId() },
+      meta: { nativeQueryRevision: uniqueId() },
       props: {
         outputSchema: output.schema,
         columnStats: null,
