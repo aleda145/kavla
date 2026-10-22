@@ -165,6 +165,7 @@ export function SQLBizBody({
   };
   const highlight = (sql: string) => (
     <StaticSQLHighlighter
+      shapeId={shape.id}
       inline
       sql={sql}
       contextSql={text}

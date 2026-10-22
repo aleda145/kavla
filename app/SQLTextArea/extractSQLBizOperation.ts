@@ -69,7 +69,7 @@ export function getSQLBizExtractionPlan(
   if (summary.steps.length === 1 && stepPath.length === 1) {
     return disabled("This is the only operation in the query; there is nothing to separate.");
   }
-  const dependencies = walkSQLDag(editor, shape.props.text, { skipBigQueryKnobValues: true });
+  const dependencies = walkSQLDag(editor, shape.props.text, shape.id, { skipBigQueryKnobValues: true });
   if (!dependencies.ok) return disabled(dependencies.error.message);
   const { orderedDependencies } = dependencies.plan;
   if (orderedDependencies.some((input) => input.id === shape.id)) {
@@ -199,12 +199,12 @@ export async function extractSQLBizOperation(
     const pageId = editor.getCurrentPageId();
     const sourceSQL = `SELECT * FROM ${quoteIdentifier(initial.source.props.name)}`;
     const compile = (sql: string) => {
-      const dag = walkSQLDag(editor, sql, { skipBigQueryKnobValues: true });
+      const dag = walkSQLDag(editor, sql, shapeId, { skipBigQueryKnobValues: true });
       if (!dag.ok) throw new Error(dag.error.message);
       if (hasBigQueryDependency(dag.plan.orderedDependencies)) {
         throw new Error("The query now reads from BigQuery. Try extracting again to use the saved schema.");
       }
-      return { ...dag.plan, sql: buildRemoteSQLFromDag(sql, dag.plan.orderedDependencies, editor) };
+      return { ...dag.plan, sql: buildRemoteSQLFromDag(sql, dag.plan.orderedDependencies, editor, shapeId) };
     };
     const sourceRun = compile(sourceSQL);
     const outputRun = compile(expectedSQL);
@@ -245,7 +245,7 @@ export async function extractSQLBizOperation(
       props: { ...checked.original.props, name: checked.upstreamName, text: checked.upstreamSQL },
     };
     // Execute the proposed pipeline before creating shapes or reconnecting arrows.
-    const rewrittenSQL = buildRemoteSQLFromDag(checked.outputSQL, [...outputRun.orderedDependencies, upstream], editor);
+    const rewrittenSQL = buildRemoteSQLFromDag(checked.outputSQL, [...outputRun.orderedDependencies, upstream], editor, shapeId);
     const outputResult = await run(rewrittenSQL, outputRun.executionState);
     assertUnchanged();
     const plan = getSQLBizExtractionPlan(editor, shapeId, stepPath, {
