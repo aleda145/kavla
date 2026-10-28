@@ -66,7 +66,7 @@ export class KavlaArrowBindingUtil extends ArrowBindingUtil {
   }
 
   override onAfterCreate(options: BindingOnCreateOptions<TLArrowBinding>): void {
-    if (this.removeInvalidKnobBinding(options.binding)) return;
+    if (this.removeInvalidInputBinding(options.binding)) return;
     this.queueLanes(options.binding);
     if (!this.isKavlaConnectorArrow(options.binding.fromId)) {
       super.onAfterCreate(options);
@@ -74,7 +74,7 @@ export class KavlaArrowBindingUtil extends ArrowBindingUtil {
   }
 
   override onAfterChange(options: BindingOnChangeOptions<TLArrowBinding>): void {
-    if (this.removeInvalidKnobBinding(options.bindingAfter)) return;
+    if (this.removeInvalidInputBinding(options.bindingAfter)) return;
     // Compare with the assigned port, since tldraw batches intermediate updates.
     // A user adjusting the port takes ownership of that route.
     const { normalizedAnchor, isPrecise, isExact, snap } = options.bindingAfter.props;
@@ -166,13 +166,17 @@ export class KavlaArrowBindingUtil extends ArrowBindingUtil {
     }
   }
 
-  private removeInvalidKnobBinding(binding: TLArrowBinding): boolean {
+  private removeInvalidInputBinding(binding: TLArrowBinding): boolean {
     const arrow = this.editor.getShape<TLArrowShape>(binding.fromId);
     if (!arrow) return false;
     const bindings = getArrowBindings(this.editor, arrow);
     const start = bindings.start && this.editor.getShape(bindings.start.toId);
     const end = bindings.end && this.editor.getShape(bindings.end.toId);
-    if (end?.type === "knob" || (start?.type === "knob" && end && end.type !== "sql-text-area")) {
+    if (
+      end?.type === "knob" ||
+      end?.type === "dbt-macro" ||
+      ((start?.type === "knob" || start?.type === "dbt-macro") && end && end.type !== "sql-text-area")
+    ) {
       this.editor.deleteBindings([binding.id]);
       return true;
     }
