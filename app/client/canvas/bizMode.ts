@@ -1,5 +1,6 @@
 import { atom, useValue, type Editor, type TLShapeId } from "tldraw";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
+import type { DbtMacroShape } from "../../Dbt/dbtTypes";
 import { getLayoutSelection } from "./layoutSelection";
 
 // A view preference belongs to this editor, never to the saved document.
@@ -18,8 +19,10 @@ function modeFor(editor: Editor) {
   return mode;
 }
 
-export function getBizModeSelection(editor: Editor): SQLTextAreaShape[] {
-  return getLayoutSelection(editor).filter((shape): shape is SQLTextAreaShape => shape.type === "sql-text-area");
+export function getBizModeSelection(editor: Editor): (SQLTextAreaShape | DbtMacroShape)[] {
+  return getLayoutSelection(editor).filter(
+    (shape): shape is SQLTextAreaShape | DbtMacroShape => shape.type === "sql-text-area" || shape.type === "dbt-macro"
+  );
 }
 
 export function isBizMode(editor: Editor, shapeId: TLShapeId) {
