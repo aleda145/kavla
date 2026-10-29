@@ -1,15 +1,19 @@
-import { canvasSQLSignature, rememberCompiledDbtModels } from "../Dbt/dbtCompilation";
+import {
+  canvasSQLSignature,
+  getCompiledDbtModels,
+  getCompiledDbtQuery,
+  rememberCompiledDbtModels,
+} from "../Dbt/dbtCompilation";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import type { Editor, TLShapeId } from "tldraw";
 import { sessionFetch } from "../client/backendCompute";
 import { dbtContextShape, hasDbtTemplate } from "../Dbt/dbtSQL";
-import { dbtState } from "../Dbt/dbtRuntime";
+import { dbtState } from "../Dbt/dbtState";
 import { dbtFileView, dbtRelation } from "../Dbt/dbtCanvas";
 import { getOrderedDependenciesForSQL } from "./sqlDependencies";
-import { walkSQLDag, buildRemoteSQLFromDag, describeQueryExecution, getMissingSourceMessage } from "./walkSQLDag";
-import { getSQLKnobs } from "../Knob/knobSQL";
+import { buildRemoteSQLFromDag, walkSQLDag } from "./walkSQLDag";
 
-export async function prepareCanvasSQL(editor: Editor, sql: string, signal?: AbortSignal, shapeId?: TLShapeId) {
+export async function compileCanvasSQL(editor: Editor, sql: string, signal?: AbortSignal, shapeId?: TLShapeId) {
   const initial = getOrderedDependenciesForSQL(editor, sql, shapeId);
   const truncated = initial.orderedDependencies.find(
     (shape) => shape.type === "sql-text-area" && shape.props.dbt?.readOnly
@@ -18,11 +22,9 @@ export async function prepareCanvasSQL(editor: Editor, sql: string, signal?: Abo
   const usesDbt =
     hasDbtTemplate(sql) ||
     initial.orderedDependencies.some((shape) => shape.type === "sql-text-area" && hasDbtTemplate(shape.props.text));
-  if (!usesDbt) {
-    const plan = walkSQLDag(editor, sql, shapeId);
-    if (!plan.ok) throw new Error(plan.error.message);
-    return { ...plan.plan, sql: buildRemoteSQLFromDag(sql, plan.plan.orderedDependencies, editor, shapeId) };
-  }
+  if (!usesDbt) return { sql, models: getCompiledDbtModels(editor) };
+  const cached = getCompiledDbtQuery(editor, sql);
+  if (cached !== undefined) return { sql: cached, models: getCompiledDbtModels(editor) };
   const signature = canvasSQLSignature(editor);
   const shapes = editor.getCurrentPageShapes();
   const files = shapes.flatMap((shape) => {
@@ -88,17 +90,17 @@ export async function prepareCanvasSQL(editor: Editor, sql: string, signal?: Abo
   signal?.throwIfAborted();
   if (canvasSQLSignature(editor) !== signature)
     throw new Error("Canvas inputs changed while compiling dbt SQL. Run it again.");
-  rememberCompiledDbtModels(editor, compiled.models);
-  const plan = getOrderedDependenciesForSQL(editor, compiled.sql, shapeId, compiled.models);
-  if (plan.cycle) throw new Error(plan.cycle);
-  const missing = getMissingSourceMessage(plan.orderedDependencies);
-  if (missing) throw new Error(missing);
+  rememberCompiledDbtModels(editor, compiled.models, { source: sql, sql: compiled.sql });
+  return compiled;
+}
+
+export async function prepareCanvasSQL(editor: Editor, sql: string, signal?: AbortSignal, shapeId?: TLShapeId) {
+  const compiled = await compileCanvasSQL(editor, sql, signal, shapeId);
+  signal?.throwIfAborted();
+  const plan = walkSQLDag(editor, compiled.sql, shapeId);
+  if (!plan.ok) throw new Error(plan.error.message);
   return {
-    sql: buildRemoteSQLFromDag(compiled.sql, plan.orderedDependencies, editor, shapeId, compiled.models),
-    orderedDependencies: plan.orderedDependencies,
-    executionState: describeQueryExecution(plan.orderedDependencies),
-    nextUpstreamShapeIds: [
-      ...new Set<TLShapeId>([...plan.immediateUpstreamIds, ...getSQLKnobs(editor, sql).map((knob) => knob.id)]),
-    ],
+    ...plan.plan,
+    sql: buildRemoteSQLFromDag(compiled.sql, plan.plan.orderedDependencies, editor, shapeId, compiled.models),
   };
 }

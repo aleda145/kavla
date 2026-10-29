@@ -150,7 +150,7 @@ export class DbtController {
           for (const query of this.editor
             .getCurrentPageShapes()
             .filter((shape): shape is SQLTextAreaShape => shape.type === "sql-text-area")) {
-            const deps = getOrderedDependenciesForSQL(this.editor, query.props.text).orderedDependencies;
+            const deps = getOrderedDependenciesForSQL(this.editor, query.props.text, query.id).orderedDependencies;
             // Keep the last resolved macro edges useful for invalidation after an
             // edit has invalidated the compilation cache.
             const previousInputs = new Set<string>();
@@ -310,7 +310,7 @@ export class DbtController {
             const query = shape as SQLTextAreaShape;
             if (
               query.props.dbt ||
-              getOrderedDependenciesForSQL(this.editor, query.props.text).orderedDependencies.some(
+              getOrderedDependenciesForSQL(this.editor, query.props.text, query.id).orderedDependencies.some(
                 (input) => input.type === "sql-text-area" && input.props.dbt
               )
             ) {
@@ -450,7 +450,7 @@ export class DbtController {
     for (const query of this.editor
       .getCurrentPageShapes()
       .filter((shape): shape is SQLTextAreaShape => shape.type === "sql-text-area")) {
-      const upstream = getOrderedDependenciesForSQL(this.editor, query.props.text).immediateUpstreamIds;
+      const upstream = getOrderedDependenciesForSQL(this.editor, query.props.text, query.id).immediateUpstreamIds;
       if (!upstream.includes(query.id))
         setShapeUpstreamConnections(this.editor, query.id, [
           ...upstream,

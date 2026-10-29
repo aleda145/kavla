@@ -58,6 +58,7 @@ import { SQLBizBucketCount, SQLBizOperationStats } from "./SQLBizOperationStatsV
 import { SQLBizAnalysisControls } from "./SQLBizAnalysisControls";
 import { useTldrawScrollArea } from "../DataSource/useTldrawScrollArea";
 import { TldrawScrollAreaIndicator } from "../DataSource/TldrawScrollAreaIndicator";
+import { useSQLBizQuery } from "./useSQLBizQuery";
 
 const sqlTextStyle: CSSProperties = {
   fontFamily: "monospace",
@@ -127,15 +128,39 @@ function OperationBadge({
   );
 }
 
-export function SQLBizBody({
-  text,
-  shape,
-  allowAnalysis,
-}: {
-  text: string;
-  shape: SQLTextAreaShape;
-  allowAnalysis: boolean;
-}) {
+type SQLBizProps = { text: string; shape: SQLTextAreaShape; allowAnalysis: boolean };
+
+export function SQLBizBody({ text, shape, allowAnalysis }: SQLBizProps) {
+  const query = useSQLBizQuery(text, shape.id);
+  if (query.sql === undefined) {
+    return (
+      <div style={{ padding: 12, fontSize: 12, overflow: "auto", minHeight: 0 }}>
+        {query.error ? (
+          <>
+            <pre role="alert" className="text-red-700 whitespace-pre-wrap">
+              {query.error}
+            </pre>
+            <button
+              className="mt-2 px-2 py-1 border-2 border-black rounded bg-white text-black font-bold cursor-pointer"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                query.retry();
+              }}
+            >
+              Retry
+            </button>
+          </>
+        ) : (
+          "Compiling dbt SQL…"
+        )}
+      </div>
+    );
+  }
+  return <SQLBizPipeline text={query.sql} shape={shape} allowAnalysis={allowAnalysis} />;
+}
+
+function SQLBizPipeline({ text, shape, allowAnalysis }: SQLBizProps) {
   const registry = useSchemaRegistry();
   const schema = useMemo(() => buildSqlSchemaIndex(registry), [registry]);
   const upstreamTableNames = (shape.props.upstreamShapeIds ?? []).flatMap((id) => {
@@ -535,7 +560,6 @@ export function SQLBizBody({
           step={pinnedStep}
           pinned
           shape={shape}
-          text={text}
           allowAnalysis={allowAnalysis}
           highlight={highlight}
           onClose={() => setPinned(null)}
@@ -549,7 +573,6 @@ export function SQLBizBody({
           step={activeStep}
           pinned={false}
           shape={shape}
-          text={text}
           allowAnalysis={allowAnalysis}
           highlight={highlight}
           onClose={() => setDetail(null)}
@@ -681,7 +704,6 @@ function OperationPopup({
   step,
   pinned,
   shape,
-  text,
   allowAnalysis,
   highlight,
   onClose,
@@ -692,7 +714,6 @@ function OperationPopup({
   step: BizStep;
   pinned: boolean;
   shape: SQLTextAreaShape;
-  text: string;
   allowAnalysis: boolean;
   highlight: (sql: string) => ReactNode;
   onClose: () => void;
@@ -803,7 +824,13 @@ function OperationPopup({
                   event.stopPropagation();
                   if (!extraction?.enabled || extracting) return;
                   try {
-                    const extracted = await extractSQLBizOperation(editor, shape.id, detail.path, text, data);
+                    const extracted = await extractSQLBizOperation(
+                      editor,
+                      shape.id,
+                      detail.path,
+                      shape.props.text,
+                      data
+                    );
                     addToast({
                       title: `Extracted to ${extracted.name}`,
                       severity: "success",

@@ -1,5 +1,5 @@
-import { getCompiledDbtModels } from "../Dbt/dbtCompilation";
 import { dbtRelation } from "../Dbt/dbtCanvas";
+import { getCompiledDbtModels, getCompiledDbtQuery } from "../Dbt/dbtCompilation";
 import { resolveDbtReferences } from "../Dbt/dbtSQL";
 import type { Editor, TLShapeId } from "tldraw";
 import type { DataSourceShape } from "../DataSource/data-source-types";
@@ -289,6 +289,6 @@ export function buildRemoteSQLFromDag(
     }
     return `${quoteIdentifier(dependency.props.name)} AS (${sourceSQL})`;
   });
-  const query = prepareQuery(sqlText, shapeId);
+  const query = prepareQuery(getCompiledDbtQuery(editor, sqlText) ?? sqlText, shapeId);
   return ctes.length ? `WITH ${ctes.join(",\n")} SELECT * FROM (${query}\n) AS kavla_query` : query;
 }

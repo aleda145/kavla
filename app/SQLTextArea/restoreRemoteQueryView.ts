@@ -3,7 +3,8 @@ import type { Editor } from "tldraw";
 import type { LocalServerContextType } from "../client/localServer/types";
 import { MissingQueryResultError } from "../client/localServer/types";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
-import { prepareCanvasSQL } from "./prepareCanvasSQL";
+import { compileCanvasSQL } from "./prepareCanvasSQL";
+import { buildRemoteSQLFromDag, walkSQLDag } from "./walkSQLDag";
 import { hasBigQueryDependency } from "./sqlDependencies";
 
 export interface RestoredRemoteQueryMetadata {
@@ -43,15 +44,17 @@ export function restoreRemoteQueryView(
       );
     }
 
-    const prepared = await prepareCanvasSQL(editor, currentShape.props.text, undefined, currentShape.id);
-    const { executionState, orderedDependencies } = prepared;
+    const compiled = await compileCanvasSQL(editor, currentShape.props.text, undefined, currentShape.id);
+    const walk = walkSQLDag(editor, compiled.sql, currentShape.id, { skipBigQueryKnobValues: true });
+    if (!walk.ok) throw new Error(walk.error.message);
+    const { executionState, orderedDependencies } = walk.plan;
     if (hasBigQueryDependency(orderedDependencies)) {
       throw new MissingQueryResultError(
         "This BigQuery result is not loaded. Kavla does not rerun BigQuery queries automatically because they may incur costs. Run the query manually to load it."
       );
     }
     const result = await runRemoteQuery({
-      sql: prepared.sql,
+      sql: buildRemoteSQLFromDag(compiled.sql, orderedDependencies, editor, currentShape.id, compiled.models),
       sourceName: executionState.sourceName,
       sourceType: executionState.sourceType,
       shapeId: currentShape.id,
