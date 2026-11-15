@@ -338,3 +338,10 @@ html[data-kavla-just-icons] .tlui-style-panel .kavla-selection-operation {
 .tlui-style-panel .kavla-selection-setup .tlui-button:disabled {
   opacity: 0.4;
 }
+
+.tlui-style-panel .kavla-selection-compare-action {
+  grid-column: 1 / -1;
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid #000;
+}

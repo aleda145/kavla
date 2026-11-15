@@ -705,7 +705,7 @@ export const LiveCodeMirror = ({
 
                 const formatted = format(original, {
                   language: "duckdb",
-                  paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*\\}" }] },
+                  paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*(?::numeric)?\\}" }] },
                   keywordCase: "upper",
                   tabWidth: 2,
                 });

@@ -31,6 +31,7 @@ export type ChartData = {
   xKind: XKind;
   categories: { value: number; label: string; key: string | null }[];
   groups: ColorGroup[];
+  colorOrder?: string[];
   stacked: boolean;
   barAggregation?: BarAggregation;
   reduced: boolean;
@@ -334,6 +335,9 @@ export async function loadChartData(
       y0: normalize(yLog ? Math.max(y.domain[0], Number(r.y0)) : Number(r.y0), y),
     };
   });
+  const colorOrder = props.color && props.colorOrder?.length ? [...new Set(props.colorOrder)] : undefined;
+  const orderedGroups = new Set<ColorGroup>(colorOrder);
+  for (const group of [...groups].sort((a, b) => String(a).localeCompare(String(b)))) orderedGroups.add(group);
   return {
     x,
     y,
@@ -346,7 +350,8 @@ export async function loadChartData(
     kind: kind as ChartKind,
     xKind,
     categories,
-    groups: [...groups].sort((a, b) => String(a).localeCompare(String(b))),
+    groups: [...orderedGroups],
+    colorOrder,
     stacked,
     barAggregation,
     reduced: density || (kind === "line" && valid > pointBudget),

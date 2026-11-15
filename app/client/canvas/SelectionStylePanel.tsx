@@ -1,4 +1,4 @@
-import { BriefcaseBusiness, Code2, LayoutDashboard, Loader2, Scan } from "lucide-react";
+import { BriefcaseBusiness, Code2, Columns2, LayoutDashboard, Loader2, Scan } from "lucide-react";
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import {
   createShapeId,
@@ -31,6 +31,7 @@ import { getBizModeSelection, isBizMode, setSelectedBizMode } from "./bizMode";
 import { getLayoutActionAvailability, getLayoutInProgress } from "./layoutActions";
 import { getLayoutSelection, isLayoutNode } from "./layoutSelection";
 import { SelectionOperationPanel } from "./SelectionOperationPanel";
+import { createComparison } from "./createComparison";
 
 const drawingShapeTypes = new Set<string>(defaultShapeUtils.map((util) => util.type));
 
@@ -291,6 +292,7 @@ export function SelectionStylePanel(props: TLUiStylePanelProps) {
   };
 
   if (validSetup && setup) {
+    const operation = setup.operation;
     return (
       <DefaultStylePanel {...props}>
         <SelectionOperationPanel
@@ -301,7 +303,7 @@ export function SelectionStylePanel(props: TLUiStylePanelProps) {
           onCreate={(ids, keys) => {
             returnFocus.current = null;
             setSetup(null);
-            createOperation(setup.operation, ids, keys);
+            createOperation(operation, ids, keys);
           }}
         />
       </DefaultStylePanel>
@@ -420,6 +422,45 @@ export function SelectionStylePanel(props: TLUiStylePanelProps) {
               </TldrawUiButton>
             );
           })}
+          <div className="kavla-selection-compare-action">
+            <TldrawUiButton
+              type="icon"
+              data-testid="selection.compare"
+              aria-label="Compare selected datasets"
+              title={
+                inputs.length !== 2
+                  ? "Select exactly two datasets to compare."
+                  : inputs.some((input) => input.props.isRunning)
+                    ? "Wait for the selected inputs to finish running."
+                    : "Create a column distribution query and chart"
+              }
+              disabled={inputs.length !== 2 || inputs.some((input) => input.props.isRunning)}
+              className="kavla-selection-operation"
+              onPointerDown={(event) => event.stopPropagation()}
+              onKeyDown={(event) => event.stopPropagation()}
+              onClick={() => {
+                const selectedInputs = getSelectedInputs(editor);
+                if (
+                  selectedInputs.length !== 2 ||
+                  editor.getIsReadonly() ||
+                  selectedInputs.some((input) => input.props.isRunning)
+                )
+                  return;
+                try {
+                  createComparison(editor, selectedInputs);
+                } catch (error) {
+                  addToast({
+                    title: "Could not create comparison",
+                    description: error instanceof Error ? error.message : String(error),
+                    severity: "error",
+                  });
+                }
+              }}
+            >
+              <Columns2 size={16} aria-hidden />
+              <span className="kavla-control-label">Compare</span>
+            </TldrawUiButton>
+          </div>
         </div>
       )}
     </DefaultStylePanel>

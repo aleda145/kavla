@@ -70,6 +70,7 @@ interface BuildChartOptionOptions {
   chartHeight: number;
   chartType: string | null;
   color: string | null;
+  colorOrder?: string[];
   columnTypes: Record<string, string>;
   data: Record<string, any>[];
   isStacked: boolean;
@@ -82,6 +83,7 @@ export function buildChartOption({
   chartHeight,
   chartType,
   color,
+  colorOrder,
   columnTypes,
   data,
   isStacked,
@@ -91,9 +93,11 @@ export function buildChartOption({
 }: BuildChartOptionOptions) {
   if (!data.length || !x || !y) return {};
 
+  let nullLabel = "Null";
+  while (data.some((datum) => datum[x] != null && String(datum[x]) === nullLabel)) nullLabel = `(${nullLabel})`;
   const validData = data.map((datum) => {
     const normalizedDatum = normalizeChartRow(datum);
-    const newData = { ...normalizedDatum, [x]: normalizedDatum[x] ?? "Null" };
+    const newData = { ...normalizedDatum, [x]: normalizedDatum[x] ?? nullLabel };
     if (color) {
       newData[color] = normalizedDatum[color] ?? "Null";
     }
@@ -182,6 +186,7 @@ export function buildChartOption({
 
   const groups = new Map<unknown, Record<string, any>[]>();
   if (color) {
+    for (const key of colorOrder ?? []) groups.set(key, []);
     validData.forEach((datum) => {
       const key = datum[color];
       if (!groups.has(key)) groups.set(key, []);

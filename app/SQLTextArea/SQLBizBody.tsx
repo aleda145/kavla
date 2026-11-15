@@ -726,7 +726,7 @@ function OperationPopup({
           expressionWidth: 40,
           paramTypes: {
             custom: [
-              { regex: "\\{[A-Za-z_][A-Za-z0-9_]*\\}" },
+              { regex: "\\{[A-Za-z_][A-Za-z0-9_]*(?::numeric)?\\}" },
               // Keep the summary's separators alongside SQL fragments.
               { regex: "[·∩−]" },
             ],

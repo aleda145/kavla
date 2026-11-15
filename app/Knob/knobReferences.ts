@@ -7,8 +7,8 @@ export function getKnobReferences(sql: string): { name: string; from: number; to
   const references: { name: string; from: number; to: number }[] = [];
   mapKnobParameters(
     sql,
-    (name, from) => {
-      references.push({ name, from, to: from + name.length + 2 });
+    (name, from, modifier) => {
+      references.push({ name, from, to: from + name.length + 2 + (modifier ? modifier.length + 1 : 0) });
       return `{${name}}`;
     },
     true

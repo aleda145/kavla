@@ -18,6 +18,7 @@ export type ChartShape = TLBaseShape<
     x: string | null;
     y: string | null;
     color: string | null;
+    colorOrder?: string[];
     yAxisScale: string;
     isStacked: boolean;
     barAggregation: BarAggregation;

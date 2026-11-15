@@ -286,6 +286,7 @@ export function KnobRuntime() {
                 knob.id,
                 knob.props.kind ?? "numeric",
                 knob.props.categoryType,
+                knob.props.numericColumns,
                 knob.props.categoryAll,
                 knob.props.temporalType,
                 knob.props.kind === "category" || knob.props.kind === "boolean" || knob.props.kind === "text"
@@ -428,6 +429,7 @@ export function KnobRuntime() {
               a.props.categoryValue !== b.props.categoryValue ||
               a.props.categoryAll !== b.props.categoryAll ||
               a.props.categoryType !== b.props.categoryType ||
+              a.props.numericColumns !== b.props.numericColumns ||
               a.props.temporalType !== b.props.temporalType
             ) {
               knobsChanged = true;
