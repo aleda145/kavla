@@ -1,11 +1,22 @@
 import { quadtree } from "d3";
-import { memo, useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import {
+  memo,
+  useCallback,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+} from "react";
+import { createPortal } from "react-dom";
 import { useValue, type Editor, type TLShapeId } from "tldraw";
 import { pointStyle, groupColor } from "./appearance";
-import { barRectangles, type chartGeometry } from "./geometry";
+import { barRectangles, type selectionBounds, type chartGeometry } from "./geometry";
 import type { ScatterPlan } from "./planner";
 import type { Mark } from "./ScatterMarks";
 import type { Point } from "./selection";
+import { tooltipPosition } from "./tooltip-position";
 import type { ChartData } from "./chart-data";
 
 const formatRange = (value: number) =>
@@ -20,6 +31,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
   width,
   height,
   plotOffset,
+  avoid,
   xLabel,
   yLabel,
   data,
@@ -33,6 +45,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
   width: number;
   height: number;
   plotOffset: Point;
+  avoid?: ReturnType<typeof selectionBounds>;
   xLabel: string;
   yLabel: string;
   data?: ChartData;
@@ -41,7 +54,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
   const enabled = useValue("scatter hover enabled", () => editor.isIn("select.idle"), [editor]);
   const view = useValue(
     "scatter hover view",
-    () => JSON.stringify([editor.getCamera(), editor.getShapePageBounds(shapeId)]),
+    () => JSON.stringify([editor.getCamera(), editor.getViewportScreenBounds(), editor.getShapePageTransform(shapeId)]),
     [editor, shapeId]
   );
   // Points use a spatial index; density bins have a direct grid lookup. Neither
@@ -68,63 +81,96 @@ export const ScatterTooltip = memo(function ScatterTooltip({
     [marks, geometry, plan]
   );
   const bars = useMemo(() => (data ? barRectangles(data, geometry) : []), [data, geometry]);
-  const [hover, setHover] = useState<{ mark: Mark; index: typeof index; view: string } | null>(null);
+  const [mark, setMark] = useState<Mark | null>(null);
+  const lastPointer = useRef<Point | null>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
   const [cardSize, setCardSize] = useState({ width: 220, height: 140 });
-  const mark = enabled && hover?.index === index && hover.view === view ? hover.mark : null;
-  useEffect(() => setHover(null), [enabled, view]);
   useLayoutEffect(() => {
-    if (!mark || !tooltipRef.current) return;
-    const { offsetWidth: cardWidth, offsetHeight: cardHeight } = tooltipRef.current;
-    setCardSize((previous) =>
-      previous.width === cardWidth && previous.height === cardHeight
-        ? previous
-        : { width: cardWidth, height: cardHeight }
-    );
-  }, [mark, width, height, xLabel, yLabel]);
+    const card = tooltipRef.current;
+    if (!mark || !card) return;
+    const measure = () => {
+      const width = card.offsetWidth,
+        height = card.offsetHeight;
+      setCardSize((prev) => (prev.width === width && prev.height === height ? prev : { width, height }));
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(card);
+    return () => observer.disconnect();
+  }, [mark, xLabel, yLabel]);
 
-  const move = (event: PointerEvent<HTMLDivElement>) => {
-    if (!enabled || event.buttons !== 0 || event.pointerType === "touch") {
-      setHover(null);
-      return;
-    }
-    const local = editor.getPointInShapeSpace(shapeId, editor.screenToPage({ x: event.clientX, y: event.clientY }));
-    const point = { x: local.x - plotOffset.x, y: local.y - plotOffset.y };
-    const analytical = geometry.toAnalytical(point);
-    let next: Mark | undefined;
-    if (data?.kind === "bar") {
-      next = bars.find(
-        (bar) => point.x >= bar.x && point.x <= bar.x + bar.width && point.y >= bar.y && point.y <= bar.y + bar.height
-      )?.mark;
-    } else if (plan.mode === "density") {
-      if (analytical.x >= 0 && analytical.x <= 1 && analytical.y >= 0 && analytical.y <= 1) {
-        const column = Math.min(plan.columns - 1, Math.floor(analytical.x * plan.columns));
-        const row = Math.min(plan.rows - 1, Math.floor(analytical.y * plan.rows));
-        next = index.bins?.get(row * plan.columns + column);
+  const findMark = useCallback(
+    (pointer: Point | null) => {
+      if (!enabled || !pointer || !editor.getShape(shapeId)) return null;
+      const local = editor.getPointInShapeSpace(shapeId, editor.screenToPage(pointer));
+      const point = { x: local.x - plotOffset.x, y: local.y - plotOffset.y };
+      const analytical = geometry.toAnalytical(point);
+      let next: Mark | undefined;
+      if (data?.kind === "bar") {
+        next = bars.find(
+          (bar) => point.x >= bar.x && point.x <= bar.x + bar.width && point.y >= bar.y && point.y <= bar.y + bar.height
+        )?.mark;
+      } else if (plan.mode === "density") {
+        if (analytical.x >= 0 && analytical.x <= 1 && analytical.y >= 0 && analytical.y <= 1) {
+          const column = Math.min(plan.columns - 1, Math.floor(analytical.x * plan.columns));
+          const row = Math.min(plan.rows - 1, Math.floor(analytical.y * plan.rows));
+          next = index.bins?.get(row * plan.columns + column);
+        }
+      } else {
+        const radius = Math.max(pointStyle(marks.length).radius + 2, 6 / editor.getZoomLevel());
+        next = index.points?.find(point.x, point.y, radius);
       }
-    } else {
-      const radius = Math.max(pointStyle(marks.length).radius + 2, 6 / editor.getZoomLevel());
-      next = index.points?.find(point.x, point.y, radius);
-    }
-    setHover((previous) =>
-      next
-        ? previous?.mark === next && previous.index === index && previous.view === view
-          ? previous
-          : { mark: next, index, view }
-        : null
-    );
-  };
-
-  const hoveredBar = bars.find((bar) => bar.mark === mark);
-  const anchor = mark ? geometry.fromAnalytical(mark) : { x: 0, y: 0 };
-  const left = Math.max(
-    8,
-    Math.min(
-      width - cardSize.width - 8,
-      anchor.x + cardSize.width + 20 <= width ? anchor.x + 12 : anchor.x - cardSize.width - 12
-    )
+      return next ?? null;
+    },
+    [editor, shapeId, enabled, plotOffset.x, plotOffset.y, geometry, data, bars, plan, index, marks]
   );
-  const top = Math.max(8, Math.min(height - cardSize.height - 8, anchor.y - cardSize.height / 2));
+
+  useLayoutEffect(() => {
+    setMark(findMark(lastPointer.current));
+  }, [findMark, view]);
+
+  function clearHover() {
+    lastPointer.current = null;
+    setMark(null);
+  }
+
+  function move(event: PointerEvent<HTMLDivElement>) {
+    if (event.buttons !== 0 || event.pointerType === "touch") return clearHover();
+    const pointer = { x: event.clientX, y: event.clientY };
+    lastPointer.current = pointer;
+    setMark(findMark(pointer));
+  }
+
+  const hoveredBar = mark && bars.find((bar) => bar.mark === mark);
+  const anchor = mark ? geometry.fromAnalytical(mark) : { x: 0, y: 0 };
+  const doc = editor.getContainer().ownerDocument;
+  let position;
+  if (mark) {
+    const transform = editor.getShapePageTransform(shapeId);
+    const toScreen = (p: Point) =>
+      editor.pageToScreen(transform.applyToPoint({ x: p.x + plotOffset.x, y: p.y + plotOffset.y }));
+    let avoidScreen;
+    if (avoid) {
+      const corners = [avoid.left, avoid.right].flatMap((x) =>
+        [avoid.top, avoid.bottom].map((y) => toScreen(geometry.fromAnalytical({ x, y })))
+      );
+      avoidScreen = {
+        left: Math.min(...corners.map((p) => p.x)),
+        right: Math.max(...corners.map((p) => p.x)),
+        top: Math.min(...corners.map((p) => p.y)),
+        bottom: Math.max(...corners.map((p) => p.y)),
+      };
+    }
+    position = tooltipPosition(
+      toScreen(anchor),
+      cardSize,
+      {
+        width: doc.documentElement.clientWidth,
+        height: doc.documentElement.clientHeight,
+      },
+      avoidScreen
+    );
+  }
   const column = mark ? Math.floor(mark.x * plan.columns) : 0;
   const row = mark ? Math.floor(mark.y * plan.rows) : 0;
   const low = geometry.unproject(geometry.fromAnalytical({ x: column / plan.columns, y: row / plan.rows }));
@@ -135,10 +181,11 @@ export const ScatterTooltip = memo(function ScatterTooltip({
   return (
     <div
       style={{ position: "absolute", inset: 0 }}
-      onPointerMove={move}
-      onPointerLeave={() => setHover(null)}
-      onPointerDownCapture={() => setHover(null)}
-      onPointerCancel={() => setHover(null)}
+      onPointerMoveCapture={move}
+      onPointerUpCapture={move}
+      onPointerLeave={clearHover}
+      onPointerDownCapture={clearHover}
+      onPointerCancel={clearHover}
     >
       {children}
       {mark && (
@@ -180,56 +227,59 @@ export const ScatterTooltip = memo(function ScatterTooltip({
               />
             )}
           </svg>
-          <div ref={tooltipRef} role="tooltip" className="kavla-scatter__tooltip" style={{ left, top }}>
-            <strong>
-              {plan.mode === "density"
-                ? `${mark.count.toLocaleString()} ${mark.count === 1 ? "row" : "rows"} in bin`
-                : data?.kind === "bar"
-                  ? "Bar"
-                  : "Point"}
-            </strong>
-            <dl>
-              <dt title={xLabel}>{xLabel}</dt>
-              <dd>
+          {createPortal(
+            <div ref={tooltipRef} role="tooltip" className="kavla-scatter__tooltip" style={position}>
+              <strong>
                 {plan.mode === "density"
-                  ? data?.xKind === "time"
-                    ? `${new Date(low.x).toISOString()} – ${new Date(high.x).toISOString()}`
-                    : data?.xKind === "category"
-                      ? data.categories
-                          .filter((c) => c.value >= low.x && c.value <= high.x)
-                          .map((c) => c.label)
-                          .join(", ") || "Category bin"
-                      : `${formatRange(low.x)} – ${formatRange(high.x)}`
-                  : mark.xValue === null
-                    ? "(null)"
-                    : (mark.xValue ?? formatRange(value!.x))}
-              </dd>
-              <dt title={yLabel}>{yLabel}</dt>
-              <dd>
-                {plan.mode === "density"
-                  ? `${formatRange(low.y)} – ${formatRange(high.y)}`
-                  : (mark.yValue ?? formatRange(value!.y))}
-              </dd>
-            </dl>
-            {data?.groups.length && plan.mode === "points" ? (
-              <p>
-                <i className="kavla-chart__swatch" style={{ background: groupColor(mark.group) }} />
-                {mark.group ?? "(null)"}
-              </p>
-            ) : null}
-            {mark.groups && (
-              <div className="kavla-chart__tooltip-groups">
-                {mark.groups.slice(0, 5).map((group) => (
-                  <p key={JSON.stringify(group.key)}>
-                    <i className="kavla-chart__swatch" style={{ background: groupColor(group.key) }} />
-                    {group.key ?? "(null)"}: {Number(group.count).toLocaleString()}
-                  </p>
-                ))}
-                {mark.groups.length > 5 && <p>+{mark.groups.length - 5} more groups</p>}
-              </div>
-            )}
-            {plan.mode === "density" && <p>Axis ranges · approximate bounds</p>}
-          </div>
+                  ? `${mark.count.toLocaleString()} ${mark.count === 1 ? "row" : "rows"} in bin`
+                  : data?.kind === "bar"
+                    ? "Bar"
+                    : "Point"}
+              </strong>
+              <dl>
+                <dt title={xLabel}>{xLabel}</dt>
+                <dd>
+                  {plan.mode === "density"
+                    ? data?.xKind === "time"
+                      ? `${new Date(low.x).toISOString()} – ${new Date(high.x).toISOString()}`
+                      : data?.xKind === "category"
+                        ? data.categories
+                            .filter((c) => c.value >= low.x && c.value <= high.x)
+                            .map((c) => c.label)
+                            .join(", ") || "Category bin"
+                        : `${formatRange(low.x)} – ${formatRange(high.x)}`
+                    : mark.xValue === null
+                      ? "(null)"
+                      : (mark.xValue ?? formatRange(value!.x))}
+                </dd>
+                <dt title={yLabel}>{yLabel}</dt>
+                <dd>
+                  {plan.mode === "density"
+                    ? `${formatRange(low.y)} – ${formatRange(high.y)}`
+                    : (mark.yValue ?? formatRange(value!.y))}
+                </dd>
+              </dl>
+              {data?.groups.length && plan.mode === "points" ? (
+                <p>
+                  <i className="kavla-chart__swatch" style={{ background: groupColor(mark.group) }} />
+                  {mark.group ?? "(null)"}
+                </p>
+              ) : null}
+              {mark.groups && (
+                <div className="kavla-chart__tooltip-groups">
+                  {mark.groups.slice(0, 5).map((group) => (
+                    <p key={JSON.stringify(group.key)}>
+                      <i className="kavla-chart__swatch" style={{ background: groupColor(group.key) }} />
+                      {group.key ?? "(null)"}: {Number(group.count).toLocaleString()}
+                    </p>
+                  ))}
+                  {mark.groups.length > 5 && <p>+{mark.groups.length - 5} more groups</p>}
+                </div>
+              )}
+              {plan.mode === "density" && <p>Axis ranges · approximate bounds</p>}
+            </div>,
+            doc.fullscreenElement ?? doc.body
+          )}
         </>
       )}
     </div>
