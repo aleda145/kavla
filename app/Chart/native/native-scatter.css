@@ -400,7 +400,10 @@
   }
 }
 .kavla-scatter__tooltip {
-  position: absolute;
+  position: fixed;
+  z-index: 10000;
+  color: #000;
+  font-family: Inter, sans-serif;
   width: min(220px, calc(100% - 16px));
   max-height: calc(100% - 16px);
   overflow: hidden;

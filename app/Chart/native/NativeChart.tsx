@@ -974,6 +974,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                     plan={currentPlot.plan}
                     width={width}
                     height={height}
+                    avoid={focused?.inverted ? { left: 0, right: 1, bottom: 0, top: 1 } : bounds}
                     plotOffset={{ x: 4, y: 4 + headerHeight }}
                     xLabel={currentPlot.x.field}
                     yLabel={currentPlot.y.field}
