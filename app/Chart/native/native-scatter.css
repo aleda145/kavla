@@ -521,3 +521,12 @@
     sans-serif;
   user-select: text;
 }
+.kavla-chart__stroke-width {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding-right: 4px;
+  border-right: 1px solid #000;
+  font-size: 12px;
+  font-weight: 700;
+}

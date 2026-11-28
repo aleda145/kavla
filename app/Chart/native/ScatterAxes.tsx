@@ -73,13 +73,15 @@ export const ScatterAxes = memo(function ScatterAxes({
       {selections.map((selection, index) => {
         const { drawingId, polygon, outline } = selection;
         const dragHandlers = handlersFor?.(selection, index);
-        const outlinePath =
-          polygon
-            .map((p, i) => {
+        const outlinePath = [polygon, ...(selection.holes ?? [])]
+          .map((ring) => {
+            const path = ring.map((p, i) => {
               const { x, y } = geometry.fromAnalytical(p);
               return `${i ? "L" : "M"}${x},${y}`;
-            })
-            .join(" ") + "Z";
+            });
+            return path.join(" ") + "Z";
+          })
+          .join(" ");
         const frame = selection.inverted
           ? `M${plot.left},${plot.top}h${plot.width}v${plot.height}h${-plot.width}Z`
           : "";
