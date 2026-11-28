@@ -39,17 +39,24 @@ function BizModeButton() {
   const actions = useActions();
   const bizMode = useValue("Selected biz mode", () => isSelectionBizMode(editor), [editor]);
   const canBizMode = useValue("Can toggle biz mode", () => getBizModeSelection(editor).length > 0, [editor]);
+  const showBiz = bizMode || !canBizMode;
 
   return (
     <button
-      aria-label={bizMode ? "Biz mode for selected queries" : "SQL mode for selected queries"}
+      aria-label={showBiz ? "Biz mode for selected queries" : "SQL mode for selected queries"}
       aria-keyshortcuts="Shift+B"
       aria-pressed={bizMode}
       disabled={!canBizMode}
       onClick={() => actions["toggle-biz-mode"].onSelect("actions-menu")}
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => event.stopPropagation()}
-      title={bizMode ? "Biz mode · click to show SQL" : "SQL mode · click to show Biz flow"}
+      title={
+        !canBizMode
+          ? "Select a query to toggle Biz mode (Shift+B)"
+          : bizMode
+            ? "Biz mode · click to show SQL (Shift+B)"
+            : "SQL mode · click to show Biz flow (Shift+B)"
+      }
       type="button"
       className="kavla-icon-control bg-white hover:bg-gray-100 disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
       style={{
@@ -63,8 +70,8 @@ function BizModeButton() {
         gap: 5,
       }}
     >
-      {bizMode ? <BriefcaseBusiness size={14} aria-hidden /> : <Code2 size={14} aria-hidden />}
-      <span className="kavla-control-label">{bizMode ? "Biz" : "SQL"}</span>
+      {showBiz ? <BriefcaseBusiness size={14} aria-hidden /> : <Code2 size={14} aria-hidden />}
+      <span className="kavla-control-label">{showBiz ? "Biz" : "SQL"}</span>
     </button>
   );
 }
