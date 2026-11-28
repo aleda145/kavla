@@ -19,6 +19,9 @@ import {
   ArrowDownLeft,
   CircleAlert,
   Contrast,
+  Minus,
+  Plus,
+  Spline,
   Tag,
   Lasso,
   RefreshCw,
@@ -50,7 +53,8 @@ import {
   type CaptureMode,
   type ChartDrawing,
 } from "./chart-lasso";
-import { lassoLoop } from "./lasso-loop";
+import { lassoLoop, limitLassoVertices } from "./lasso-loop";
+import { createStrokeBand, strokeBandRegion } from "./stroke-band";
 import { enclosesArea, joinLassoStrokes } from "./join-lasso-strokes";
 import { chartGeometry, drawingToPlotPoints, firstPlotEntry, selectionBounds, selectionRegion } from "./geometry";
 import { useSelectionDrag } from "./useSelectionDrag";
@@ -97,16 +101,19 @@ const sideIcons = {
   "Upper right": ArrowUpRight,
   "Lower left": ArrowDownLeft,
   "Lower right": ArrowDownRight,
+  "Along stroke": Spline,
+  "Close outline": Lasso,
 };
 
+type StrokeChoice = SliceSide | "Along stroke" | "Close outline";
 type PendingSlice = {
-  drawing: TLDrawShape;
+  drawing: ChartDrawing;
   chartTransform: string;
   drawingTransform: string;
   requestKey: string;
   width: number;
   height: number;
-  choices: { label: SliceSide; selection: ChartSelection }[];
+  choices: { label: StrokeChoice; selection: ChartSelection }[];
 };
 
 export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartShape }) {
@@ -163,13 +170,12 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     },
     [editor, shape.id]
   );
-  const [slices, setSlices] = useState<PendingSlice[]>([]);
-  const pendingSlice = slices[0];
+  const [pendingSlice, setPendingSlice] = useState<PendingSlice | null>(null);
   const dismissSlice = () => {
-    setSlices((pending) => pending.filter((s) => s.drawing.id !== pendingSlice?.drawing.id));
+    setPendingSlice((current) => (current === pendingSlice ? null : current));
     setHoveredSide(null);
   };
-  const [hoveredSide, setHoveredSide] = useState<SliceSide | null>(null);
+  const [hoveredSide, setHoveredSide] = useState<StrokeChoice | null>(null);
   const sliceDrawingCurrent = useValue(
     "chart slice drawing",
     () => {
@@ -190,7 +196,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     [editor, shape.id, pendingSlice]
   );
   const currentTool = useValue("chart outline tool", () => editor.getCurrentToolId(), [editor]);
-  const capturing = (currentTool === "draw" || currentTool === "geo") && canSelect;
+  const capturing = (currentTool === "draw" || currentTool === "geo" || currentTool === "line") && canSelect;
   const controlsHeight = compact ? 0 : 28 + (shape.props.color ? 24 : 0);
   const [exporting, setExporting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -414,6 +420,21 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     () => editor.getShapePageTransform(shape.id).rotation(),
     [editor, shape.id]
   );
+  function updateDrawing(next: ChartSelection) {
+    if (
+      editor.getIsReadonly() ||
+      editor.isShapeOrAncestorLocked(shape.id) ||
+      chartAreaValue(editor, shape) !== areaValue
+    )
+      return;
+    editor.markHistoryStoppingPoint("edit chart drawing");
+    setCount(null);
+    setSelectionError(null);
+    const updated = regions.map((r) => (r.drawingId === next.drawingId ? next : r));
+    setChartArea(editor, shape.id, updated);
+    setMeta({ nativeLassoError: null, nativeLassoDrawing: null });
+    editor.markHistoryStoppingPoint("chart drawing edited");
+  }
   const drag = useSelectionDrag(
     editor,
     canMove && !slice && !settingsOpen ? placed : [],
@@ -424,21 +445,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     focusedId,
     setFocusedId,
     deleteDrawing,
-    (next) => {
-      if (
-        editor.getIsReadonly() ||
-        editor.isShapeOrAncestorLocked(shape.id) ||
-        chartAreaValue(editor, shape) !== areaValue
-      )
-        return;
-      editor.markHistoryStoppingPoint("edit chart drawing");
-      setCount(null);
-      setSelectionError(null);
-      const updated = regions.map((r) => (r.drawingId === next.drawingId ? next : r));
-      setChartArea(editor, shape.id, updated);
-      setMeta({ nativeLassoError: null, nativeLassoDrawing: null });
-      editor.markHistoryStoppingPoint("chart drawing edited");
-    }
+    updateDrawing
   );
   const displayed = useMemo(() => {
     if (hoveredSelection) return [...placed, hoveredSelection];
@@ -476,8 +483,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       return;
     setCount(null);
     setSelectionError(null);
-    const drawingIds = drawings.map((d) => d.id);
-    setSlices((pending) => pending.filter((s) => !drawingIds.includes(s.drawing.id)));
+    setPendingSlice(null);
     setFocusedId(next.drawingId);
     setHoveredSide(null);
     const previous = readChartSelections(chartAreaValue(editor, shape), shape.id).filter(
@@ -495,12 +501,12 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     editor.markHistoryStoppingPoint("chart outline attached");
   }
 
-  function markDrawingError(drawing: ChartDrawing, reason: string, open = false) {
+  function markDrawingError(drawing: ChartDrawing, reason: string) {
     if (editor.getIsReadonly()) return;
     editor.updateShape({
       id: drawing.id,
       type: drawing.type,
-      meta: { ...drawing.meta, nativeLassoError: reason, nativeOpenOutlineChart: open ? shape.id : null },
+      meta: { ...drawing.meta, nativeLassoError: reason, nativeOpenOutlineChart: null },
     });
     setMeta({ nativeLassoDrawing: drawing.id, nativeLassoError: null });
   }
@@ -546,8 +552,10 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       }
     }
     const solo =
-      drawing.type === "geo" ? polygon : lassoLoop(points, drawing.props.isClosed)?.map(geometry.toAnalytical);
-    let loop = solo && hasSelectableArea(solo) ? solo : null;
+      drawing.type === "geo"
+        ? polygon
+        : lassoLoop(points, drawing.type === "draw" && drawing.props.isClosed)?.map(geometry.toAnalytical);
+    let loop = solo && hasSelectableArea(solo) && enclosesArea(solo) ? solo : null;
     let drawings = [drawing];
     if (drawing.type === "geo" && !loop) return null;
     if (drawing.type === "draw" && !loop && points.length >= 2) {
@@ -585,7 +593,9 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       }
     }
     // A loose tail alone must not give its chart ownership of a loop drawn on another chart.
-    if (mode === "existing" && (!loop || !enclosesArea(loop, true))) return null;
+    if (mode === "existing" && (loop ? !enclosesArea(loop, true) : !editor.getSelectedShapeIds().includes(drawing.id)))
+      return null;
+    if (!loop && points.every((p) => Math.hypot(p.x - start.x, p.y - start.y) * editor.getZoomLevel() < 3)) return null;
     const loopEntry = loop ? firstPlotEntry(loop, true) : null;
     const entry = loop && loopEntry === null ? null : (firstPlotEntry(polygon, false) ?? loopEntry);
     const legacy = regions.find((r) => r.drawingId === drawing.id && !r.outline && matchesPlot(r));
@@ -601,28 +611,17 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
           throw new Error("Unlock the chart and drawing before attaching an outline.");
         if (drawing.type === "draw" && !drawing.props.isComplete)
           throw new Error("Finish the drawing before selecting.");
-        const sides = loop ? null : chartSlice(polygon, geometry.plot.width, geometry.plot.height);
-        const crossesEdge = polygon.some(({ x, y }) => x <= 0 || x >= 1 || y <= 0 || y >= 1);
-        if (!loop && !sides && !legacy && (!crossesEdge || !hasSelectableArea(polygon))) {
-          markDrawingError(
-            drawing,
-            "Continue from an end with another stroke to close the outline.",
-            points.length >= 2
-          );
-          return;
-        }
         const outline = {
           color: getDefaultColorTheme({ isDarkMode: false })[drawing.props.color].solid,
           width: (STROKE_SIZES[drawing.props.size] + (drawing.type === "draw" ? 1 : 0)) * drawing.props.scale,
           opacity: drawing.opacity,
           dash: drawing.props.dash,
         };
-        const makeSelection = (region: Point[]): ChartSelection => {
-          const validatedPolygon = validatePolygon(region);
+        const makeSelection = (region: Point[], holes?: Point[][]): ChartSelection => {
           return legacy
             ? { ...legacy, outline }
             : {
-                ...selectionRegion(currentPlot, geometry, validatedPolygon, shape.props.color),
+                ...selectionRegion(currentPlot, geometry, validatePolygon(region), shape.props.color, false, holes),
                 semantics: "observations",
                 policy: "live",
                 sourceId: source.id,
@@ -633,29 +632,42 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 outline,
               };
         };
-        if (drawing.type === "draw" && sides && !legacy) {
-          const choices = sides.map(({ label, polygon }) => ({ label, selection: makeSelection(polygon) }));
-          if (drawing.meta.nativeLassoError) {
+        if (drawing.type !== "geo" && !loop && !legacy) {
+          const sides = chartSlice(limitLassoVertices(polygon, 508), geometry.plot.width, geometry.plot.height);
+          const choices: PendingSlice["choices"] = (sides ?? []).map(({ label, polygon }) => ({
+            label,
+            selection: makeSelection(polygon),
+          }));
+          const band = strokeBandRegion(createStrokeBand(points, geometry.toAnalytical));
+          choices.push({
+            label: "Along stroke",
+            selection: { ...makeSelection(band.polygon, band.holes), strokeBand: band.strokeBand },
+          });
+          if (!sides && polygon.some(({ x, y }) => x <= 0 || x >= 1 || y <= 0 || y >= 1)) {
+            const outline = limitLassoVertices(polygon);
+            if (hasSelectableArea(outline)) choices.push({ label: "Close outline", selection: makeSelection(outline) });
+          }
+          if (
+            drawing.type === "draw" &&
+            (drawing.meta.nativeLassoError || drawing.meta.nativeOpenOutlineChart !== shape.id)
+          ) {
             editor.updateShape({
               id: drawing.id,
               type: drawing.type,
-              meta: { ...drawing.meta, nativeLassoError: null, nativeOpenOutlineChart: null },
+              meta: { ...drawing.meta, nativeLassoError: null, nativeOpenOutlineChart: shape.id },
             });
           }
           setSelectionError(null);
           setHoveredSide(null);
-          setSlices((pending) => [
-            ...pending.filter((s) => s.drawing.id !== drawing.id),
-            {
-              drawing: editor.getShape<TLDrawShape>(drawing.id)!,
-              requestKey,
-              choices,
-              width: shape.props.w,
-              height: shape.props.h,
-              drawingTransform: transform.toCssString(),
-              chartTransform: editor.getShapePageTransform(shape.id).toCssString(),
-            },
-          ]);
+          setPendingSlice({
+            drawing: editor.getShape<ChartDrawing>(drawing.id)!,
+            requestKey,
+            choices,
+            width: shape.props.w,
+            height: shape.props.h,
+            drawingTransform: transform.toCssString(),
+            chartTransform: editor.getShapePageTransform(shape.id).toCssString(),
+          });
         } else {
           commitSelection(makeSelection(loop ?? polygon), drawings, mode === "existing");
         }
@@ -874,14 +886,13 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     <div
       className="kavla-scatter__actions kavla-chart__slice-choice"
       role="group"
-      aria-label="Choose a side of the slice"
+      aria-label="Choose what the stroke selects"
       onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         if (event.key === "Escape") dismissSlice();
         event.stopPropagation();
       }}
     >
-      <span className="kavla-scatter__hint">Select side</span>
       {slice.choices.map(({ label, selection: side }) => {
         const Icon = sideIcons[label];
         return (
@@ -905,8 +916,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       <button
         type="button"
         className="kavla-scatter__button kavla-scatter__button--icon"
-        aria-label="Cancel slice"
-        title="Cancel slice"
+        aria-label="Keep drawing"
+        title="Keep as a canvas drawing"
         onClick={() => dismissSlice()}
       >
         <X size={14} />
@@ -1028,6 +1039,22 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 drawing={groupDrawing}
                 regions={regions}
                 save={nameDrawing}
+                changeWidth={(width) => {
+                  if (!groupDrawing.strokeBand || !geometry || !currentPlot) return;
+                  const band = strokeBandRegion({ ...groupDrawing.strokeBand, width });
+                  updateDrawing({
+                    ...groupDrawing,
+                    ...band,
+                    ...selectionRegion(
+                      currentPlot,
+                      geometry,
+                      band.polygon,
+                      shape.props.color,
+                      groupDrawing.inverted,
+                      band.holes
+                    ),
+                  });
+                }}
                 open={groupDrawing.groupName || groupedId ? () => void openGroupedRows() : undefined}
                 dismiss={() => setFocusedId(null)}
               />
@@ -1215,7 +1242,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 type="button"
                 className="kavla-scatter__button kavla-scatter__button--icon"
                 disabled={!currentPlot}
-                title={capturing ? "Finish drawing" : "Draw around rows or slice across the plot"}
+                title={capturing ? "Finish drawing" : "Draw around rows, trace a trend, or slice across the plot"}
                 aria-label={capturing ? "Finish drawing" : firstRegion ? "Add selection drawing" : "Select rows"}
                 aria-pressed={capturing}
                 onClick={() => {
@@ -1409,12 +1436,14 @@ function DrawingGroupForm({
   drawing,
   regions,
   save,
+  changeWidth,
   open,
   dismiss,
 }: {
   drawing: ChartSelection;
   regions: ChartSelection[];
   save: (name: string) => void;
+  changeWidth: (width: number) => void;
   open?: () => void;
   dismiss: () => void;
 }) {
@@ -1428,6 +1457,7 @@ function DrawingGroupForm({
     }
   });
   const action = drawing.groupName ? (name.trim() ? "Rename group" : "Ungroup") : "Make group";
+  const band = drawing.strokeBand;
   return (
     <form
       className="kavla-chart__group-form"
@@ -1445,6 +1475,31 @@ function DrawingGroupForm({
         save(name);
       }}
     >
+      {band && (
+        <div className="kavla-chart__stroke-width" role="group" aria-label="Stroke selection width">
+          <span className="kavla-control-label">Width</span>
+          <button
+            type="button"
+            className="kavla-scatter__button kavla-scatter__button--icon"
+            aria-label="Narrow selection"
+            title="Narrow selection"
+            disabled={band.width <= 2}
+            onClick={() => changeWidth(Math.max(2, Math.round(band.width / 1.5)))}
+          >
+            <Minus size={14} aria-hidden />
+          </button>
+          <button
+            type="button"
+            className="kavla-scatter__button kavla-scatter__button--icon"
+            aria-label="Widen selection"
+            title="Widen selection"
+            disabled={band.width >= 512}
+            onClick={() => changeWidth(Math.min(512, Math.round(band.width * 1.5)))}
+          >
+            <Plus size={14} aria-hidden />
+          </button>
+        </div>
+      )}
       <input
         aria-label="Group name"
         value={name}

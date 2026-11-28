@@ -5,7 +5,7 @@ import {
   resizeSelection,
   rotateSelection,
   rotationCenter,
-  selectionRegion,
+  transformSelection,
   translateSelection,
   type chartGeometry,
   type ResizeHandle,
@@ -102,7 +102,7 @@ export function useSelectionDrag(
     if (Math.hypot(event.clientX - active.screen.x, event.clientY - active.screen.y) < 3) return null;
     const selection = active.selection;
     const end = plotPoint(event, geometry);
-    let polygon: Point[] | null | undefined;
+    let edit: ReturnType<typeof rotateSelection>;
     let handle: ResizeHandle | undefined;
     if (isRotationHandle(active.handle)) {
       const center = active.center;
@@ -115,7 +115,7 @@ export function useSelectionDrag(
       let angle = Math.atan2(dy, dx) - Math.atan2(start.y - center.y, start.x - center.x);
       if (event.shiftKey) angle = Math.round(angle / (Math.PI / 12)) * (Math.PI / 12);
       if (Math.abs(Math.sin(angle / 2)) < 1e-10) return null;
-      polygon = rotateSelection(selection.polygon, geometry, center, angle);
+      edit = rotateSelection(selection.polygon, geometry, center, angle);
     } else if (active.handle) {
       const resize = resizeSelection(
         selection.polygon,
@@ -123,14 +123,14 @@ export function useSelectionDrag(
         { x: end.x - active.start.x, y: end.y - active.start.y },
         geometry.plot
       );
-      polygon = resize?.polygon;
+      edit = resize;
       handle = resize?.handle;
     } else {
-      polygon = translateSelection(selection.polygon, active.start, end, geometry.plot, selection.inverted);
+      edit = translateSelection(selection.polygon, active.start, end, geometry.plot, selection.inverted);
     }
-    if (!polygon) return null;
+    if (!edit) return null;
     return {
-      selection: { ...selection, ...selectionRegion(data, geometry, polygon, color, selection.inverted) },
+      selection: transformSelection(selection, edit, data, geometry, color),
       handle,
     };
   }
@@ -164,9 +164,8 @@ export function useSelectionDrag(
             const clockwise = event.key === "ArrowRight" || event.key === "ArrowDown";
             const angle = ((clockwise ? 1 : -1) * (event.shiftKey ? 15 : 1) * Math.PI) / 180;
             const center = rotationCenter(selection.polygon, geometry);
-            const polygon = rotateSelection(selection.polygon, geometry, center, angle);
-            if (polygon)
-              onCommit({ ...selection, ...selectionRegion(data, geometry, polygon, color, selection.inverted) });
+            const edit = rotateSelection(selection.polygon, geometry, center, angle);
+            if (edit) onCommit(transformSelection(selection, edit, data, geometry, color));
             return;
           }
           const step = event.shiftKey ? 10 : 1;
@@ -182,7 +181,7 @@ export function useSelectionDrag(
             geometry.plot
           );
           if (resize) {
-            onCommit({ ...selection, ...selectionRegion(data, geometry, resize.polygon, color, selection.inverted) });
+            onCommit(transformSelection(selection, resize, data, geometry, color));
             if (resize.handle !== handle) {
               event.currentTarget
                 .closest("[data-chart-drawing]")

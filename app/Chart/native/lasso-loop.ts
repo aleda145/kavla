@@ -68,7 +68,7 @@ export function lassoLoop(points: Point[], isClosed: boolean): Point[] | null {
 }
 
 // Preserve the existing stored-polygon limit for densely sampled freehand circles.
-export function limitLassoVertices(points: Point[]) {
-  if (points.length <= 512) return points;
-  return Array.from({ length: 512 }, (_, i) => points[Math.round((i * (points.length - 1)) / 511)]);
+export function limitLassoVertices(points: Point[], limit = 512) {
+  if (points.length <= limit) return points;
+  return Array.from({ length: limit }, (_, i) => points[Math.round((i * (points.length - 1)) / (limit - 1))]);
 }

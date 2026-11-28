@@ -5,6 +5,7 @@ import {
   normalize,
   type Axis,
   type BarKey,
+  type ChartSelection,
   type Point,
   type SeriesSelection,
 } from "./selection.ts";
@@ -86,7 +87,7 @@ export function translateSelection(
   end: Point,
   plot: { width: number; height: number },
   inverted = false
-): Point[] | null {
+) {
   // Leave enough of the grabbed region inside the plot to pick it up again.
   function delta(from: number, to: number, size: number) {
     const inset = Math.min(0.5, 4 / size);
@@ -100,7 +101,8 @@ export function translateSelection(
   }
   const dx = delta(anchor.x, anchor.x + (end.x - start.x), plot.width);
   const dy = delta(anchor.y, anchor.y + (end.y - start.y), plot.height);
-  return dx || dy ? polygon.map(({ x, y }) => ({ x: x + dx, y: y + dy })) : null;
+  const transform = ({ x, y }: Point) => ({ x: x + dx, y: y + dy });
+  return dx || dy ? { polygon: polygon.map(transform), transform } : null;
 }
 
 export const cornerHandles = ["nw", "ne", "se", "sw"] as const;
@@ -149,17 +151,18 @@ export function rotateSelection(
   geometry: ReturnType<typeof chartGeometry>,
   center: Point,
   radians: number
-): Point[] | null {
+) {
   const cos = Math.cos(radians);
   const sin = Math.sin(radians);
-  const rotated = polygon.map((vertex) => {
+  const transform = (vertex: Point) => {
     const point = geometry.fromAnalytical(vertex);
     const dx = point.x - center.x;
     const dy = point.y - center.y;
     return geometry.toAnalytical({ x: center.x + dx * cos - dy * sin, y: center.y + dx * sin + dy * cos });
-  });
+  };
+  const rotated = polygon.map(transform);
   // Preserve off-plot vertices, but keep the drawing reachable for the next edit.
-  return firstPlotEntry(rotated, true) === null ? null : rotated;
+  return firstPlotEntry(rotated, true) === null ? null : { polygon: rotated, transform };
 }
 
 export function resizeSelection(
@@ -196,14 +199,36 @@ export function resizeSelection(
       ? scale(anchorY, top, delta.y, plot.height)
       : 1;
   if (sx === 1 && sy === 1) return null;
-  const resized = polygon.map(({ x, y }) => ({
+  const transform = ({ x, y }: Point) => ({
     x: sx === 1 ? x : anchorX + (x - anchorX) * sx,
     y: sy === 1 ? y : anchorY + (y - anchorY) * sy,
-  }));
+  });
+  const resized = polygon.map(transform);
   if (!hasSelectableArea(resized)) return null;
   const vertical = handle.includes("n") ? (sy < 0 ? "s" : "n") : handle.includes("s") ? (sy < 0 ? "n" : "s") : "";
   const horizontal = handle.includes("e") ? (sx < 0 ? "w" : "e") : handle.includes("w") ? (sx < 0 ? "e" : "w") : "";
-  return { polygon: resized, handle: (vertical + horizontal) as ResizeHandle };
+  return { polygon: resized, transform, handle: (vertical + horizontal) as ResizeHandle };
+}
+
+export function transformSelection(
+  selection: ChartSelection,
+  edit: { polygon: Point[]; transform: (p: Point) => Point },
+  data: ChartData,
+  geometry: ReturnType<typeof chartGeometry>,
+  color: string | null
+): ChartSelection {
+  const holes = selection.holes?.map((ring) => ring.map(edit.transform));
+  const band = selection.strokeBand;
+  return {
+    ...selection,
+    ...selectionRegion(data, geometry, edit.polygon, color, selection.inverted, holes),
+    ...(band && {
+      strokeBand: {
+        ...band,
+        frame: [edit.transform(band.frame[0]), edit.transform(band.frame[1]), edit.transform(band.frame[2])],
+      },
+    }),
+  };
 }
 
 export type BarRect = { mark: Mark; x: number; y: number; width: number; height: number; color: string };
@@ -230,9 +255,11 @@ export function hitBarKeys(
   data: ChartData,
   geometry: ReturnType<typeof chartGeometry>,
   polygon: Point[],
-  inverted = false
+  inverted = false,
+  holes?: Point[][]
 ): BarKey[] {
   const path = [...polygon, polygon[0]].map(geometry.fromAnalytical);
+  const cutouts = holes?.map((ring) => [...ring, ring[0]].map(geometry.fromAnalytical));
   const { plot } = geometry;
   const keys: BarKey[] = [];
   for (const bar of barRectangles(data, geometry)) {
@@ -241,7 +268,12 @@ export function hitBarKeys(
       x: Math.min(plot.left + plot.width, bar.x + bar.width),
       y: Math.min(plot.top + plot.height, bar.y + bar.height),
     };
-    const hit = max.x > min.x && max.y > min.y && firstPlotEntry(path, true, min, max) !== null;
+    const center = { x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 };
+    const hit =
+      max.x > min.x &&
+      max.y > min.y &&
+      firstPlotEntry(path, true, min, max) !== null &&
+      !cutouts?.some((ring) => containsPoint(center, ring, false) && firstPlotEntry(ring, false, min, max) === null);
     if (hit !== inverted) keys.push([bar.mark.xValue ?? null, bar.mark.group ?? null]);
   }
   return keys;
@@ -253,13 +285,14 @@ export function selectionRegion(
   geometry: ReturnType<typeof chartGeometry>,
   polygon: Point[],
   color: string | null,
-  inverted = false
+  inverted = false,
+  holes?: Point[][]
 ) {
-  const region = { x: data.x, y: data.y, polygon, ...(inverted ? { inverted } : {}) };
+  const region = { x: data.x, y: data.y, polygon, holes, ...(inverted ? { inverted } : {}) };
   let series: SeriesSelection;
   if (data.kind === "bar") {
     // Store the selected keys from this page so SQL and both renderers use the same bars.
-    series = { kind: "bar", color, stacked: data.stacked, keys: hitBarKeys(data, geometry, polygon, inverted) };
+    series = { kind: "bar", color, stacked: data.stacked, keys: hitBarKeys(data, geometry, polygon, inverted, holes) };
   } else if (data.kind === "line" || data.kind === "scatter") {
     if (data.kind === "scatter" && data.xKind === "number")
       return { ...region, version: 1 as const, series: undefined };

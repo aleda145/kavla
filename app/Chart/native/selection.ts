@@ -3,6 +3,12 @@ import { quoteSqlString } from "../../src/duckdb/sql.ts";
 // Analytical coordinates, shared by SQL and every renderer. Never use rendered
 // row IDs as the authoritative selection, including when the plot shows bins.
 export type Point = { x: number; y: number };
+export type StrokeBand = {
+  path: Point[];
+  width: number;
+  // Original drawing pixels mapped into analytical space. All three anchors move with the selection.
+  frame: [Point, Point, Point];
+};
 export type Axis = { field: string; type: "linear" | "log"; domain: [number, number] };
 export type OutlineStyle = {
   color: string;
@@ -27,6 +33,8 @@ export type ChartSelection = ({ version: 1; series?: undefined } | { version: 2;
   x: Axis;
   y: Axis;
   polygon: Point[];
+  holes?: Point[][];
+  strokeBand?: StrokeBand;
   inverted?: boolean;
   groupName?: string;
   // Present when the chart owns the stroke. drawingId is provenance only;
@@ -93,7 +101,7 @@ export function hasSelectableArea(polygon: Point[]): boolean {
   return polygon.some((p) => Math.abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) > boundaryEpsilon);
 }
 
-export function containsPoint(point: Point, polygon: Point[]): boolean {
+export function containsPoint(point: Point, polygon: Point[], includeBoundary = true): boolean {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
   let inside = false;
   for (let i = 0; i < polygon.length; i++) {
@@ -108,24 +116,25 @@ export function containsPoint(point: Point, polygon: Point[]): boolean {
       point.y >= Math.min(a.y, b.y) - boundaryEpsilon &&
       point.y <= Math.max(a.y, b.y) + boundaryEpsilon
     )
-      return true;
+      return includeBoundary;
     if (a.y > point.y !== b.y > point.y && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x)
       inside = !inside;
   }
   return inside;
 }
 
-export function selectsPoint(point: Point, region: Pick<ChartSelection, "polygon" | "inverted">): boolean {
+export function selectsPoint(point: Point, region: Pick<ChartSelection, "polygon" | "holes" | "inverted">): boolean {
   return (
     point.x >= 0 &&
     point.x <= 1 &&
     point.y >= 0 &&
     point.y <= 1 &&
-    containsPoint(point, region.polygon) !== Boolean(region.inverted)
+    (containsPoint(point, region.polygon) && !region.holes?.some((hole) => containsPoint(point, hole, false))) !==
+      Boolean(region.inverted)
   );
 }
 
-type SelectionGeometry = Pick<ChartSelection, "x" | "y" | "polygon" | "inverted">;
+type SelectionGeometry = Pick<ChartSelection, "x" | "y" | "polygon" | "holes" | "inverted">;
 const sqlKey = (key: string | null) => (key === null ? "NULL::VARCHAR" : quoteSqlString(key));
 
 export function chartValueSQL(field: string, kind: "number" | "time"): string {
@@ -219,11 +228,13 @@ export function selectionPredicate(
   const polygon = validatePolygon(selection.polygon);
   const xs = polygon.map((p) => p.x),
     ys = polygon.map((p) => p.y);
-  const edges = polygon
-    .map((a, i) => {
-      const b = polygon[(i + 1) % polygon.length];
-      return `(${[a.x, a.y, b.x, b.y].map(literal).join(", ")})`;
-    })
+  const edges = [polygon, ...(selection.holes ?? []).map(validatePolygon)]
+    .flatMap((ring) =>
+      ring.map((a, i) => {
+        const b = ring[(i + 1) % ring.length];
+        return `(${[a.x, a.y, b.x, b.y].map(literal).join(", ")})`;
+      })
+    )
     .join(",\n        ");
   // Correlated aliases live in subqueries; no synthetic columns are added to
   // the selected output, even if upstream columns happen to have these names.
@@ -299,6 +310,24 @@ function validateSelection(s: ChartSelection): ChartSelection {
   )
     throw new Error("This saved selection is not supported.");
   s.polygon = validatePolygon(s.polygon);
+  if (s.holes !== undefined) s.holes = s.holes.map(validatePolygon);
+  if (s.strokeBand !== undefined) {
+    const band = s.strokeBand;
+    const point = (p: Point) => p && Number.isFinite(p.x) && Number.isFinite(p.y);
+    if (
+      !band ||
+      !Number.isFinite(band.width) ||
+      band.width <= 0 ||
+      !Array.isArray(band.path) ||
+      band.path.length < 2 ||
+      band.path.length > 512 ||
+      !band.path.every(point) ||
+      !Array.isArray(band.frame) ||
+      band.frame.length !== 3 ||
+      !band.frame.every(point)
+    )
+      throw new Error("This saved stroke selection is not supported.");
+  }
   if (
     s.outline &&
     (typeof s.outline.color !== "string" ||

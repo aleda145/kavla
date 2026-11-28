@@ -1,15 +1,16 @@
-import type { Editor, Group2d, TLDrawShape, TLGeoShape, TLShape, TLShapeId } from "tldraw";
+import type { Editor, Group2d, TLDrawShape, TLGeoShape, TLLineShape, TLShape, TLShapeId } from "tldraw";
 import type { ChartShape } from "../chart-shape-types";
 import { limitLassoVertices } from "./lasso-loop";
 
-export type ChartDrawing = TLDrawShape | TLGeoShape;
+export type ChartDrawing = TLDrawShape | TLGeoShape | TLLineShape;
 
 export function isChartDrawing(shape: TLShape | undefined): shape is ChartDrawing {
-  return shape?.type === "draw" || shape?.type === "geo";
+  return shape?.type === "draw" || shape?.type === "geo" || shape?.type === "line";
 }
 
 export function drawingVertices(editor: Editor, drawing: ChartDrawing) {
   if (drawing.type === "draw") return drawing.props.segments.flatMap((segment) => segment.points);
+  if (drawing.type === "line") return editor.getShapeGeometry(drawing).vertices;
   // GeoShapeUtil uses its first geometry child as the snap outline. Later children are labels or interior marks.
   const outline = editor.getShapeGeometry<Group2d>(drawing).children[0];
   return limitLassoVertices(outline.vertices);
@@ -49,12 +50,18 @@ function observeDrawings(editor: Editor) {
   const changed = new Set<TLShapeId>();
   const gestures = new Set<TLShapeId>();
   let scanPage = false;
+  let previousSelection = editor.getSelectedShapeIds();
 
-  // Only fresh pen gestures can pick a drawing, offer a slice, or report an unfinished stroke.
+  // A fresh gesture may pick a drawing or offer a selection before the user switches tools.
   const stopStart = editor.sideEffects.registerBeforeCreateHandler("shape", (shape, source) => {
     if (source === "user" && isChartDrawing(shape)) {
       const drawing = shape.type === "draw" && !shape.props.isComplete && editor.getCurrentToolId() === "draw";
-      if (drawing || (shape.type === "geo" && editor.isIn("geo.pointing"))) gestures.add(shape.id);
+      if (
+        drawing ||
+        (shape.type === "geo" && editor.isIn("geo.pointing")) ||
+        (shape.type === "line" && editor.isIn("line.pointing"))
+      )
+        gestures.add(shape.id);
     }
     return shape;
   });
@@ -83,6 +90,13 @@ function observeDrawings(editor: Editor) {
   });
 
   function flush() {
+    const selection = editor.getSelectedShapeIds();
+    if (selection !== previousSelection) {
+      for (const id of selection) {
+        if (!previousSelection.includes(id) && isChartDrawing(editor.getShape(id))) changed.add(id);
+      }
+      previousSelection = selection;
+    }
     if (
       (!scanPage && !changed.size) ||
       editor.getIsReadonly() ||

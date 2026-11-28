@@ -25,7 +25,7 @@ export function areaOnPlot(
 ): ChartSelection {
   return {
     ...area,
-    ...selectionRegion(data, geometry, area.polygon, chart.props.color, area.inverted),
+    ...selectionRegion(data, geometry, area.polygon, chart.props.color, area.inverted, area.holes),
     sourceId: source.id,
     sourceRevision: source.revision,
     sourceSQL: source.sql,
