@@ -37,6 +37,10 @@ function subscribe(listener: () => void) {
   };
 }
 
+export function useJustIcons() {
+  return useSyncExternalStore(subscribe, () => justIcons);
+}
+
 export function toggleJustIcons() {
   if (isMobile) return;
   const value = !justIcons;

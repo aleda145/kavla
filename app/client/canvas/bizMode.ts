@@ -1,13 +1,12 @@
 import { atom, useValue, type Editor, type TLShapeId } from "tldraw";
+import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
+import { getLayoutSelection } from "./layoutSelection";
 
 // A view preference belongs to this editor, never to the saved document.
 const modes = new WeakMap<Editor, ReturnType<typeof createMode>>();
 
 function createMode() {
-  return atom<{ enabled: boolean; queryModes: ReadonlyMap<TLShapeId, boolean> }>("Kavla biz mode", {
-    enabled: false,
-    queryModes: new Map(),
-  });
+  return atom<ReadonlySet<TLShapeId>>("Kavla biz mode", new Set());
 }
 
 function modeFor(editor: Editor) {
@@ -19,29 +18,48 @@ function modeFor(editor: Editor) {
   return mode;
 }
 
-export function isBizMode(editor: Editor, shapeId?: TLShapeId) {
-  const mode = modeFor(editor).get();
-  return shapeId ? (mode.queryModes.get(shapeId) ?? mode.enabled) : mode.enabled;
+export function getBizModeSelection(editor: Editor): SQLTextAreaShape[] {
+  return getLayoutSelection(editor).filter((shape): shape is SQLTextAreaShape => shape.type === "sql-text-area");
 }
 
-export function setBizMode(editor: Editor, enabled: boolean) {
+export function isBizMode(editor: Editor, shapeId: TLShapeId) {
+  return modeFor(editor).get().has(shapeId);
+}
+
+export function isSelectionBizMode(editor: Editor) {
+  const queries = getBizModeSelection(editor);
+  return queries.length > 0 && queries.every((shape) => isBizMode(editor, shape.id));
+}
+
+function applyBizMode(editor: Editor, shapeIds: TLShapeId[], enabled: boolean) {
+  if (!shapeIds.length) return;
   editor.complete();
   editor.setEditingShape(null);
-  // A global toggle applies to every query, clearing individual view choices.
   // Both views fit or scroll inside the current shape dimensions.
-  modeFor(editor).set({ enabled, queryModes: new Map() });
+  const queryModes = new Set(modeFor(editor).get());
+  for (const shapeId of shapeIds) {
+    if (enabled) queryModes.add(shapeId);
+    else queryModes.delete(shapeId);
+  }
+  modeFor(editor).set(queryModes);
+}
+
+export function setSelectedBizMode(editor: Editor, enabled: boolean) {
+  applyBizMode(
+    editor,
+    getBizModeSelection(editor).map((shape) => shape.id),
+    enabled
+  );
+}
+
+export function toggleSelectedBizMode(editor: Editor) {
+  setSelectedBizMode(editor, !isSelectionBizMode(editor));
 }
 
 export function setQueryBizMode(editor: Editor, shapeId: TLShapeId, enabled: boolean) {
-  editor.complete();
-  editor.setEditingShape(null);
-  const mode = modeFor(editor).get();
-  const queryModes = new Map(mode.queryModes);
-  if (enabled === mode.enabled) queryModes.delete(shapeId);
-  else queryModes.set(shapeId, enabled);
-  modeFor(editor).set({ ...mode, queryModes });
+  applyBizMode(editor, [shapeId], enabled);
 }
 
-export function useBizMode(editor: Editor, shapeId?: TLShapeId) {
+export function useBizMode(editor: Editor, shapeId: TLShapeId) {
   return useValue("Kavla biz mode", () => isBizMode(editor, shapeId), [editor, shapeId]);
 }
