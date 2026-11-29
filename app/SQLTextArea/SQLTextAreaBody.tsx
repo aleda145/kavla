@@ -6,6 +6,7 @@ import type { SQLTextAreaShape } from "./sql-text-area-types";
 
 interface SQLTextAreaBodyProps {
   bizMode: boolean;
+  allowBizAnalysis: boolean;
   hasFooter: boolean;
   isRemoteRunning: boolean;
   shape: SQLTextAreaShape;
@@ -22,6 +23,7 @@ interface SQLTextAreaBodyProps {
 
 export function SQLTextAreaBody({
   bizMode,
+  allowBizAnalysis,
   hasFooter,
   isRemoteRunning,
   shape,
@@ -55,7 +57,7 @@ export function SQLTextAreaBody({
         }}
       >
         {bizMode ? (
-          <SQLBizBody text={text} shape={shape} />
+          <SQLBizBody text={text} shape={shape} allowAnalysis={allowBizAnalysis} />
         ) : (
           <LazySQLEditor
             shapeId={shape.id}

@@ -13,7 +13,7 @@ import { setShapeUpstreamConnections } from "../util/shapeConnections";
 import { getSQLKnobs } from "../Knob/knobSQL";
 import { cancelPendingAutoPlacement, getAdjacentPlacement } from "../client/canvas/autoPlacement";
 import { isBizMode, setQueryBizMode } from "../client/canvas/bizMode";
-import { getOrderedDependenciesForSQL, type SQLDependencyShape } from "./sqlDependencies";
+import { getOrderedDependenciesForSQL, hasBigQueryDependency, type SQLDependencyShape } from "./sqlDependencies";
 import { getSQLBizStep, getSQLBizSummary } from "./sqlBizSummary";
 import { getAutoExpandedSQLShapeSize } from "./sqlShapeSize";
 import { planSQLBizExtraction, type BizExtractionPlan } from "./sqlBizExtraction";
@@ -69,15 +69,13 @@ export function getSQLBizExtractionPlan(
   if (summary.steps.length === 1 && stepPath.length === 1) {
     return disabled("This is the only operation in the query; there is nothing to separate.");
   }
-  const dependencies = walkSQLDag(editor, shape.props.text);
+  const dependencies = walkSQLDag(editor, shape.props.text, { skipBigQueryKnobValues: true });
   if (!dependencies.ok) return disabled(dependencies.error.message);
-  if (dependencies.plan.orderedDependencies.some((input) => input.id === shape.id)) {
+  const { orderedDependencies } = dependencies.plan;
+  if (orderedDependencies.some((input) => input.id === shape.id)) {
     return disabled("The query has a circular dependency.");
   }
-  const { executionState } = dependencies.plan;
-  if (executionState.sourceNativePreview && executionState.sourceType?.toLowerCase() !== "duckdb") {
-    return disabled("Extraction currently supports queries executed by DuckDB.");
-  }
+  const readsBigQuery = hasBigQueryDependency(orderedDependencies);
   if (step.scope)
     return disabled(
       step.scope.includes("CTE ")
@@ -98,7 +96,7 @@ export function getSQLBizExtractionPlan(
   const isCurrent = (input: SQLDependencyShape) =>
     input.type !== "sql-text-area" ||
     !(input.props.isDirty || input.props.stale || input.props.isRunning || input.props.error);
-  const upstreamIsCurrent = dependencies.plan.orderedDependencies.every(isCurrent);
+  const upstreamIsCurrent = orderedDependencies.every(isCurrent);
   const sourceColumns = schemas
     ? schemas.sourceColumns
     : upstreamIsCurrent
@@ -129,10 +127,11 @@ export function getSQLBizExtractionPlan(
     step,
     { name: source.props.name, columns: sourceColumns?.length ? sourceColumns : null },
     upstreamName,
-    outputColumns
+    outputColumns,
+    { allowMissingSourceSchema: readsBigQuery }
   );
   // Missing or stale schemas can be resolved on click; known unsafe rewrites stay disabled.
-  if (plan.enabled && !schemas && !outputColumns?.length) {
+  if (plan.enabled && !readsBigQuery && !schemas && !outputColumns?.length) {
     return { enabled: true, needsSchema: true, direction: plan.direction, upstreamName, original: shape, source };
   }
   return plan.enabled ? { ...plan, upstreamName, original: shape, source } : plan;
@@ -200,8 +199,11 @@ export async function extractSQLBizOperation(
     const pageId = editor.getCurrentPageId();
     const sourceSQL = `SELECT * FROM ${quoteIdentifier(initial.source.props.name)}`;
     const compile = (sql: string) => {
-      const dag = walkSQLDag(editor, sql);
+      const dag = walkSQLDag(editor, sql, { skipBigQueryKnobValues: true });
       if (!dag.ok) throw new Error(dag.error.message);
+      if (hasBigQueryDependency(dag.plan.orderedDependencies)) {
+        throw new Error("The query now reads from BigQuery. Try extracting again to use the saved schema.");
+      }
       return { ...dag.plan, sql: buildRemoteSQLFromDag(sql, dag.plan.orderedDependencies, editor) };
     };
     const sourceRun = compile(sourceSQL);

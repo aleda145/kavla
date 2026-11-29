@@ -10,7 +10,7 @@ import {
   stripTrailingSemicolons,
 } from "../src/duckdb/sql";
 import { getEngineAppearance, type ShapeEngineTab } from "../util/ShapeEngineTabs";
-import { getOrderedDependenciesForSQL, type SQLDependencyShape } from "./sqlDependencies";
+import { getOrderedDependenciesForSQL, hasBigQueryDependency, type SQLDependencyShape } from "./sqlDependencies";
 import { getSQLKnobs, resolveKnobSQL } from "../Knob/knobSQL";
 
 export type QueryExecutionState = {
@@ -165,22 +165,28 @@ export function describeQueryExecution(orderedDependencies: SQLDependencyShape[]
   };
 }
 
-export function walkSQLDag(editor: Editor, sqlText: string): SQLDagWalkResult {
+export function walkSQLDag(
+  editor: Editor,
+  sqlText: string,
+  options: { skipBigQueryKnobValues?: boolean } = {}
+): SQLDagWalkResult {
   const { orderedDependencies, immediateUpstreamIds } = getOrderedDependenciesForSQL(editor, sqlText);
   const nextUpstreamShapeIds = Array.from(
     new Set([...immediateUpstreamIds, ...getSQLKnobs(editor, sqlText).map((knob) => knob.id)])
   );
 
-  try {
-    resolveKnobSQL(editor, sqlText);
-    for (const dependency of orderedDependencies) {
-      if (dependency.type === "sql-text-area") resolveKnobSQL(editor, dependency.props.text);
+  if (!options.skipBigQueryKnobValues || !hasBigQueryDependency(orderedDependencies)) {
+    try {
+      resolveKnobSQL(editor, sqlText);
+      for (const dependency of orderedDependencies) {
+        if (dependency.type === "sql-text-area") resolveKnobSQL(editor, dependency.props.text);
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        error: { title: "Knob unavailable", message: error instanceof Error ? error.message : String(error) },
+      };
     }
-  } catch (error) {
-    return {
-      ok: false,
-      error: { title: "Knob unavailable", message: error instanceof Error ? error.message : String(error) },
-    };
   }
 
   const executionState = describeQueryExecution(orderedDependencies);

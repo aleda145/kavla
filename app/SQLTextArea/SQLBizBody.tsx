@@ -127,7 +127,15 @@ function OperationBadge({
   );
 }
 
-export function SQLBizBody({ text, shape }: { text: string; shape: SQLTextAreaShape }) {
+export function SQLBizBody({
+  text,
+  shape,
+  allowAnalysis,
+}: {
+  text: string;
+  shape: SQLTextAreaShape;
+  allowAnalysis: boolean;
+}) {
   const registry = useSchemaRegistry();
   const schema = useMemo(() => buildSqlSchemaIndex(registry), [registry]);
   const upstreamTableNames = (shape.props.upstreamShapeIds ?? []).flatMap((id) => {
@@ -135,6 +143,7 @@ export function SQLBizBody({ text, shape }: { text: string; shape: SQLTextAreaSh
     return entry ? [entry.tableName] : [];
   });
   const renderIdentifier = (content: ReactNode, target: SQLHighlightTarget) => {
+    if (target.kind === "column" && !allowAnalysis) return content;
     if (target.kind === "knob") {
       return (
         <SQLIdentifierHover target={target} ownerShapeId={shape.id}>
@@ -385,9 +394,16 @@ export function SQLBizBody({ text, shape }: { text: string; shape: SQLTextAreaSh
             </>
           ) : (
             <>
-              <OperationBadge operation={step.label} shape={shape} stats={step.stats} />
+              <OperationBadge operation={step.label} shape={shape} stats={allowAnalysis ? step.stats : undefined} />
               {step.filter ? (
-                <FilterCounts shape={shape} plan={step.filter} perCondition preview={step} highlight={highlight} />
+                <FilterCounts
+                  shape={shape}
+                  plan={step.filter}
+                  perCondition
+                  preview={step}
+                  highlight={highlight}
+                  allowAnalysis={allowAnalysis}
+                />
               ) : step.filterCards?.length ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {getSQLBizFilterPreviews(step).map(({ card, index }) => (
@@ -402,7 +418,9 @@ export function SQLBizBody({ text, shape }: { text: string; shape: SQLTextAreaSh
               ) : (
                 <>
                   <BizCardText step={step} highlight={highlight} />
-                  {step.stats && <SQLBizOperationStats shape={shape} plan={step.stats} highlight={highlight} />}
+                  {allowAnalysis && step.stats && (
+                    <SQLBizOperationStats shape={shape} plan={step.stats} highlight={highlight} />
+                  )}
                 </>
               )}
             </>
@@ -517,6 +535,7 @@ export function SQLBizBody({ text, shape }: { text: string; shape: SQLTextAreaSh
           pinned
           shape={shape}
           text={text}
+          allowAnalysis={allowAnalysis}
           highlight={highlight}
           onClose={() => setPinned(null)}
           onPointerEnter={cancelHoverTimer}
@@ -530,6 +549,7 @@ export function SQLBizBody({ text, shape }: { text: string; shape: SQLTextAreaSh
           pinned={false}
           shape={shape}
           text={text}
+          allowAnalysis={allowAnalysis}
           highlight={highlight}
           onClose={() => setDetail(null)}
           onPointerEnter={cancelHoverTimer}
@@ -566,6 +586,7 @@ function FilterCounts({
   popup = false,
   preview,
   highlight,
+  allowAnalysis,
 }: {
   shape: SQLTextAreaShape;
   plan: BizFilterPlan;
@@ -573,8 +594,9 @@ function FilterCounts({
   popup?: boolean;
   preview?: BizStep;
   highlight?: (sql: string) => ReactNode;
+  allowAnalysis: boolean;
 }) {
-  const analysis = useSQLBizFilterStats(shape, plan, perCondition);
+  const analysis = useSQLBizFilterStats(shape, plan, perCondition, allowAnalysis);
   const { state } = analysis;
   const previews = preview
     ? getSQLBizFilterPreviews(preview, state.status === "ready" ? state.counts.conditions : undefined)
@@ -646,7 +668,9 @@ function FilterCounts({
           {percentage(state.counts.removed, state.counts.input, state.counts.nulls)}
         </div>
       )}
-      {popup && !("error" in plan) && <SQLBizAnalysisControls {...analysis} loading={state.status === "loading"} />}
+      {allowAnalysis && popup && !("error" in plan) && (
+        <SQLBizAnalysisControls {...analysis} loading={state.status === "loading"} />
+      )}
     </div>
   );
 }
@@ -657,6 +681,7 @@ function OperationPopup({
   pinned,
   shape,
   text,
+  allowAnalysis,
   highlight,
   onClose,
   onPointerEnter,
@@ -667,6 +692,7 @@ function OperationPopup({
   pinned: boolean;
   shape: SQLTextAreaShape;
   text: string;
+  allowAnalysis: boolean;
   highlight: (sql: string) => ReactNode;
   onClose: () => void;
   onPointerEnter: () => void;
@@ -754,7 +780,7 @@ function OperationPopup({
         }}
       >
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
-          <OperationBadge operation={step.label} shape={shape} stats={step.stats} />
+          <OperationBadge operation={step.label} shape={shape} stats={allowAnalysis ? step.stats : undefined} />
           <span style={{ display: "flex", gap: 8 }}>
             <span
               title={
@@ -806,7 +832,7 @@ function OperationPopup({
                   }
                 }}
               >
-                {extracting ? "Running SQL…" : "Extract"}
+                {extracting ? "Extracting…" : "Extract"}
               </button>
             </span>
             {pinned && (
@@ -843,8 +869,19 @@ function OperationPopup({
             {formattedDetail.error}
           </pre>
         )}
-        {step.filter && <FilterCounts shape={shape} plan={step.filter} perCondition popup highlight={highlight} />}
-        {step.stats && <SQLBizOperationStats shape={shape} plan={step.stats} popup highlight={highlight} />}
+        {step.filter && (
+          <FilterCounts
+            shape={shape}
+            plan={step.filter}
+            perCondition
+            popup
+            highlight={highlight}
+            allowAnalysis={allowAnalysis}
+          />
+        )}
+        {allowAnalysis && step.stats && (
+          <SQLBizOperationStats shape={shape} plan={step.stats} popup highlight={highlight} />
+        )}
       </div>
     </SQLPopupHoverContext.Provider>,
     document.body

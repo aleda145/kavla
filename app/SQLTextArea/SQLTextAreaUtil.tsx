@@ -27,7 +27,7 @@ import {
   validateDuckDBSyntax,
 } from "./editor-validation";
 import { format } from "sql-formatter";
-import { getOrderedDependenciesForSQL } from "./sqlDependencies";
+import { getOrderedDependenciesForSQL, hasBigQueryDependency } from "./sqlDependencies";
 import {
   RUN_SQL_SHAPE_REQUEST_EVENT,
   dispatchSQLShapeRunFinished,
@@ -187,6 +187,8 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
     const getOrderedDependencies = (currentText: string) => getOrderedDependenciesForSQL(this.editor, currentText);
     const { orderedDependencies: currentDependencies } = getOrderedDependencies(text);
     const queryExecutionState = describeQueryExecution(currentDependencies);
+    const allowBizAnalysis = !hasBigQueryDependency(currentDependencies);
+    const showQueryEstimate = !bizMode && queryExecutionState.tabs.some((tab) => tab.type === "bigquery");
 
     const handleValidate = async (sql: string): Promise<EditorValidationIssue | null> => {
       if (!sql.trim()) return null;
@@ -448,7 +450,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
       (shape.props.isRunning && shape.props.queryStartTime) ||
       shape.props.error ||
       shape.props.lastRunStats ||
-      queryExecutionState.tabs.some((tab) => tab.type === "bigquery")
+      showQueryEstimate
     );
 
     return (
@@ -499,6 +501,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
 
           <SQLTextAreaBody
             bizMode={bizMode}
+            allowBizAnalysis={allowBizAnalysis}
             hasFooter={hasFooter}
             isRemoteRunning={isRemoteRunning || shape.props.isRunning}
             shape={shape}
@@ -514,11 +517,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
           />
           <SQLTextAreaFooter
             shape={shape}
-            estimate={
-              queryExecutionState.tabs.some((tab) => tab.type === "bigquery") ? (
-                <SQLQueryEstimate editor={this.editor} shape={shape} />
-              ) : undefined
-            }
+            estimate={showQueryEstimate ? <SQLQueryEstimate editor={this.editor} shape={shape} /> : undefined}
           />
           <div
             style={{
