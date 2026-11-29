@@ -114,6 +114,14 @@ class KavlaClient : public CefClient,
     }
   }
 
+  void OnLoadStart(CefRefPtr<CefBrowser> browser,
+                   CefRefPtr<CefFrame> frame,
+                   TransitionType transition_type) override {
+    if (frame->IsMain()) {
+      browser->GetHost()->SetZoomLevel(0.0);
+    }
+  }
+
   void OnLoadEnd(CefRefPtr<CefBrowser> browser,
                  CefRefPtr<CefFrame> frame,
                  int http_status_code) override {
@@ -168,6 +176,29 @@ class KavlaClient : public CefClient,
     return false;
   }
 
+  bool OnKeyEvent(CefRefPtr<CefBrowser> browser,
+                  const CefKeyEvent& event,
+                  CefEventHandle os_event) override {
+    if ((event.type != KEYEVENT_RAWKEYDOWN && event.type != KEYEVENT_KEYDOWN) ||
+        !(event.modifiers & (EVENTFLAG_CONTROL_DOWN | EVENTFLAG_COMMAND_DOWN)) ||
+        (event.modifiers & EVENTFLAG_ALT_DOWN)) {
+      return false;
+    }
+
+    // Consume browser zoom shortcuts that the page did not handle.
+    switch (event.windows_key_code) {
+      case '0':
+      case 0x60:  // Numpad 0
+      case 0x6B:  // Numpad +
+      case 0x6D:  // Numpad -
+      case 0xBB:  // = / +
+      case 0xBD:  // - / _
+        return true;
+      default:
+        return false;
+    }
+  }
+
  private:
   int browsers_ = 0;
   IMPLEMENT_REFCOUNTING(KavlaClient);
@@ -182,6 +213,7 @@ class KavlaApp : public CefApp, public CefBrowserProcessHandler {
   void OnBeforeCommandLineProcessing(const CefString& process_type,
                                      CefRefPtr<CefCommandLine> command_line) override {
     if (process_type.empty()) {
+      command_line->AppendSwitch("disable-pinch");
 #if defined(OS_LINUX)
       // AppImages cannot install a root-owned setuid helper. Keep Chromium's
       // user-namespace sandbox enabled instead.

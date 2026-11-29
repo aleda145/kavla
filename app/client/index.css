@@ -7,6 +7,10 @@ body {
   font-family: Inter, ui-sans-serif, system-ui, sans-serif;
 }
 
+html {
+  touch-action: pan-x pan-y;
+}
+
 body.room-canvas-active {
   overscroll-behavior: none;
   touch-action: none;
