@@ -10,6 +10,7 @@ import {
   type SaveLocalSessionResult,
 } from "./localSession";
 import { CanvasFileTable, type CanvasFileEntry } from "./CanvasFileTable";
+import { useEscapeKey } from "../../util/useEscapeKey";
 
 type LocalSaveDialogProps = {
   documentName: string;
@@ -112,15 +113,7 @@ export function LocalSaveDialog({
     if (mode === "new" && !loadingDirectory) newNameInputRef.current?.select();
   }, [loadingDirectory, mode]);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || saving) return;
-      event.preventDefault();
-      onClose();
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [onClose, saving]);
+  useEscapeKey(onClose, !saving);
 
   const confirmSelection = async (overwrite: boolean) => {
     if (mode === "load") {

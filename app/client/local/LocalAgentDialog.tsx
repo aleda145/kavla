@@ -6,6 +6,7 @@ import { createPortal } from "react-dom";
 import { CheckCircle2, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
 import { setAgentModelSelection, useAgentModels, useAgentStatus } from "../localServer/agentStore";
 import { useData } from "../useLocalServer";
+import { useEscapeKey } from "../../util/useEscapeKey";
 
 export function LocalAgentDialog({ onClose, onOpenChat }: { onClose: () => void; onOpenChat: () => void }) {
   const status = useAgentStatus();
@@ -98,13 +99,7 @@ export function LocalAgentDialog({ onClose, onOpenChat }: { onClose: () => void;
     }
   };
 
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [onClose]);
+  useEscapeKey(onClose);
 
   return createPortal(
     <div

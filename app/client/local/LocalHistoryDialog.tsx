@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Download, History, Loader2, RotateCcw, X } from "lucide-react";
 import { canvasApiURL } from "../canvasConnection";
 import { listCanvasSnapshots, setCanvasHistoryLimit, type CanvasSnapshot } from "./localSession";
+import { useEscapeKey } from "../../util/useEscapeKey";
 
 const reasonLabels: Record<CanvasSnapshot["reason"], string> = {
   opened: "Opened canvas",
@@ -113,6 +114,8 @@ export function LocalHistoryDialog({
     if (await saveLimit()) onClose();
   };
 
+  useEscapeKey(() => void closeHistory(), !restoring);
+
   return createPortal(
     <div
       className="fixed inset-0 flex items-center justify-center bg-slate-900/30 p-5"
@@ -123,7 +126,6 @@ export function LocalHistoryDialog({
       }}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === "Escape" && !restoring) void closeHistory();
         if (event.key !== "Tab") return;
         const elements = dialogRef.current?.querySelectorAll<HTMLElement>(
           "button:not(:disabled), input:not(:disabled), a[href]"

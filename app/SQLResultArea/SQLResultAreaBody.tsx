@@ -9,6 +9,7 @@ import type { useTldrawScrollArea } from "../DataSource/useTldrawScrollArea";
 import { getColumnTypeColor } from "../util/column-colors";
 import { formatDateForDisplay, isDateLikeColumnType } from "../util/date-formatting";
 import { getBriefErrorMessage } from "../util/error-message";
+import { useEscapeKey } from "../util/useEscapeKey";
 import { SQL_RESULT_BUTTON_CLASS } from "./sql-result-area-styles";
 import type { SQLResultTable } from "./sql-result-table-features";
 import type { SQLResultSort } from "./sql-result-sorting";
@@ -77,6 +78,7 @@ function ExpandedCellOverlay({ focusedCell, onClose }: { focusedCell: SQLResultF
   const ref = useRef<HTMLDivElement>(null);
   const [isCopied, setIsCopied] = useState(false);
   const { addToast } = useToasts();
+  useEscapeKey(onClose);
 
   useEffect(() => {
     function handlePointerDown(event: PointerEvent) {
