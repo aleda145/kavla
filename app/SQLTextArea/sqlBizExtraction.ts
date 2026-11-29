@@ -172,7 +172,8 @@ export function planSQLBizExtraction(
   step: BizStep,
   source: { name: string; columns: Column[] | null },
   upstreamName: string,
-  outputSchema: Column[] | null = null
+  outputSchema: Column[] | null = null,
+  options: { allowMissingSourceSchema?: boolean } = {}
 ): BizExtractionPlan {
   // Parse knobs as parameters, not columns or their current values. Unique names
   // keep real SQL parameters, quoted identifiers, strings and comments intact.
@@ -194,7 +195,8 @@ export function planSQLBizExtraction(
     { ...step, detail: encode(step.detail) },
     source,
     upstreamName,
-    outputSchema
+    outputSchema,
+    options.allowMissingSourceSchema ?? false
   );
   if (!plan.enabled || plan.needsSchema || !parameters.size) return plan;
   const references = new Map([...parameters].map(([name, parameter]) => [parameter, `{${name}}`]));
@@ -208,7 +210,8 @@ function planExtraction(
   step: BizStep,
   source: { name: string; columns: Column[] | null },
   upstreamName: string,
-  outputSchema: Column[] | null = null
+  outputSchema: Column[] | null,
+  allowMissingSourceSchema: boolean
 ): BizExtractionPlan {
   try {
     if (step.label === "CTE") return planCTEExtraction(sql, step, upstreamName);
@@ -354,7 +357,7 @@ function planExtraction(
         "This window depends on aggregation; expose the aggregated inputs in a separate query first."
       );
     }
-    if (source.columns === null) {
+    if (source.columns === null && !allowMissingSourceSchema) {
       return {
         enabled: true,
         needsSchema: true,
@@ -369,9 +372,11 @@ function planExtraction(
       };
     }
     const sourceColumns = source.columns;
-    requireSafe(sourceColumns.length, "The upstream query returned no columns.");
-    const inputNames = new Set(sourceColumns.map((item) => item.name.toLowerCase()));
-    requireSafe(inputNames.size === sourceColumns.length, "Duplicate source column names make extraction ambiguous.");
+    const missingSchema =
+      "This operation needs a saved source schema. Run the upstream query manually, then try again.";
+    if (sourceColumns) requireSafe(sourceColumns.length, "The upstream query returned no columns.");
+    const inputNames = sourceColumns && new Set(sourceColumns.map((item) => item.name.toLowerCase()));
+    requireSafe(inputNames?.size === sourceColumns?.length, "Duplicate source column names make extraction ambiguous.");
     const aliases = new Map<string, ast.Expression[]>();
     for (const item of query.expressions) {
       if ("alias" in item) {
@@ -383,8 +388,14 @@ function planExtraction(
       if (!("column" in expression)) return expression;
       const name = expression.column.name.name.toLowerCase();
       // DuckDB resolves input columns before SELECT aliases in WHERE and expressions.
-      if (inputNames.has(name)) return expression;
+      if (inputNames?.has(name)) return expression;
       const matches = !expression.column.table ? aliases.get(name) : undefined;
+      if (!inputNames) {
+        // The input relation and its alias are preserved. Only an unqualified
+        // name that could refer to a SELECT alias needs the source schema.
+        requireSafe(!matches, missingSchema);
+        return expression;
+      }
       requireSafe(matches?.length, `Unknown input column “${expression.column.name.name}”.`);
       requireSafe(matches.length === 1, `More than one SELECT expression is named “${name}”.`);
       requireSafe(!resolving.has(name), `The SELECT alias “${name}” has a circular dependency.`);
@@ -421,6 +432,7 @@ function planExtraction(
       upstream.where_clause = inputFilter();
       final.where_clause = null;
     } else if (transformOperations.has(step.label)) {
+      requireSafe(sourceColumns && inputNames, missingSchema);
       const index = query.expressions.findIndex(
         (item) =>
           "alias" in item && `${sqlFor({ identifier: item.alias.alias })} = ${sqlFor(item.alias.this)}` === step.detail
@@ -474,16 +486,27 @@ function planExtraction(
     } else {
       direction = "downstream";
       // Preserve output column names across the new relation boundary.
-      const outputs = query.expressions.flatMap((expression) => {
-        if ("star" in expression)
-          return sourceColumns.map((item) => ({ name: item.name, expression: column(item.name) }));
-        if ("alias" in expression) return [{ name: expression.alias.alias.name, expression: expression.alias.this }];
-        requireSafe(
-          "column" in expression,
-          "Give calculated output columns explicit aliases before extracting this operation."
-        );
-        return [{ name: expression.column.name.name, expression }];
-      });
+      const passThroughStar =
+        !sourceColumns &&
+        query.expressions.length === 1 &&
+        "star" in query.expressions[0] &&
+        !query.having &&
+        !query.qualify;
+      const outputs = passThroughStar
+        ? []
+        : query.expressions.flatMap((expression) => {
+            if ("star" in expression) {
+              requireSafe(sourceColumns, missingSchema);
+              return sourceColumns.map((item) => ({ name: item.name, expression: column(item.name) }));
+            }
+            if ("alias" in expression)
+              return [{ name: expression.alias.alias.name, expression: expression.alias.this }];
+            requireSafe(
+              "column" in expression,
+              "Give calculated output columns explicit aliases before extracting this operation."
+            );
+            return [{ name: expression.column.name.name, expression }];
+          });
       requireSafe(
         new Set(outputs.map((item) => item.name.toLowerCase())).size === outputs.length,
         "Duplicate output column names make extraction ambiguous."
@@ -511,7 +534,9 @@ function planExtraction(
             const alias = projected.find((item) => item.name.toLowerCase() === name);
             if (alias) {
               requireSafe(
-                (clause === "ORDER BY" && !parent) || !inputNames.has(name) || alias.key === expressionKey(node),
+                (clause === "ORDER BY" && !parent) ||
+                  (inputNames && !inputNames.has(name)) ||
+                  alias.key === expressionKey(node),
                 `${clause} uses “${node.column.name.name}” as both an input column and an output alias; extraction is ambiguous.`
               );
               return column(alias.name);
@@ -524,20 +549,23 @@ function planExtraction(
             `${clause} needs an expression or column that is not exposed by the query output. Give it an output alias before extracting.`
           );
         });
-      const mappedOrder = query.order_by && {
-        ...query.order_by,
-        expressions: query.order_by.expressions.map((item) => {
-          if ("literal" in item.this && item.this.literal.literal_type === "number") {
-            const ordinal = Number(item.this.literal.value);
-            requireSafe(
-              Number.isInteger(ordinal) && ordinal >= 1 && ordinal <= outputs.length,
-              "The sort position is invalid."
-            );
-            return { ...item, this: column(outputs[ordinal - 1].name) };
-          }
-          return { ...item, this: mapOutputExpression(item.this, "ORDER BY") };
-        }),
-      };
+      const mappedOrder =
+        query.order_by && !passThroughStar
+          ? {
+              ...query.order_by,
+              expressions: query.order_by.expressions.map((item) => {
+                if ("literal" in item.this && item.this.literal.literal_type === "number") {
+                  const ordinal = Number(item.this.literal.value);
+                  requireSafe(
+                    Number.isInteger(ordinal) && ordinal >= 1 && ordinal <= outputs.length,
+                    "The sort position is invalid."
+                  );
+                  return { ...item, this: column(outputs[ordinal - 1].name) };
+                }
+                return { ...item, this: mapOutputExpression(item.this, "ORDER BY") };
+              }),
+            }
+          : query.order_by;
       upstream = structuredClone(query);
       final = parseSelect(`SELECT * FROM ${quoteIdentifier(upstreamName)}`);
       upstreamSchema = outputSchema;
@@ -564,7 +592,13 @@ function planExtraction(
               : stages.indexOf(limitWithOffset ? "SKIP" : step.label);
         requireSafe(boundary >= 0, "This operation cannot be extracted safely yet.");
         direction = aggregateUpstream || windowUpstream || distinctUpstream ? "upstream" : "downstream";
-        final.expressions = outputs.map((item) => column(item.name));
+        if (passThroughStar) {
+          // The wildcard forwards every column. Preserve the original alias
+          // so the copied ORDER BY can still use qualified column names.
+          final.from = relation;
+        } else {
+          final.expressions = outputs.map((item) => column(item.name));
+        }
         if (boundary <= 0 && query.having) {
           final.where_clause = { this: mapOutputExpression(query.having.this, "HAVING") };
           upstream.having = null;

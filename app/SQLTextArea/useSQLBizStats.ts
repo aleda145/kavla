@@ -17,7 +17,7 @@ type StatsState =
   | { status: "error"; error: string }
   | { status: "ready"; rows: Record<string, unknown>[]; scan?: QueryScan };
 type Request =
-  | { status: "waiting" }
+  | { status: "waiting" | "idle" }
   | { status: "error"; error: string }
   | { status: "ready"; payload: Omit<RunRemoteQueryPayload, "shapeId">; revision: string; sources: AnalysisSource[] };
 
@@ -40,13 +40,19 @@ function runRevision(stats: SQLTextAreaShape["props"]["lastRunStats"]) {
   return revision;
 }
 
-export function useSQLBizFilterStats(shape: SQLTextAreaShape, plan: BizFilterPlan, perCondition: boolean) {
+export function useSQLBizFilterStats(
+  shape: SQLTextAreaShape,
+  plan: BizFilterPlan,
+  perCondition: boolean,
+  enabled: boolean
+) {
   const query = "error" in plan ? plan.error : perCondition ? plan.conditionsSQL : plan.totalSQL;
   const result = useSQLBizStats(
     shape,
     "error" in plan ? null : query,
     "error" in plan ? query : undefined,
-    perCondition && !("error" in plan) ? plan.totalSQL : undefined
+    perCondition && !("error" in plan) ? plan.totalSQL : undefined,
+    enabled
   );
   const state = useMemo((): Exclude<StatsState, { status: "ready" }> | { status: "ready"; counts: BizFilterCounts } => {
     if (result.state.status !== "ready") return result.state;
@@ -66,13 +72,20 @@ export function useSQLBizFilterStats(shape: SQLTextAreaShape, plan: BizFilterPla
   return { ...result, state };
 }
 
-export function useSQLBizStats(shape: SQLTextAreaShape, sql: string | null, error?: string, cacheAlsoSQL?: string) {
+export function useSQLBizStats(
+  shape: SQLTextAreaShape,
+  sql: string | null,
+  error?: string,
+  cacheAlsoSQL?: string,
+  enabled = true
+) {
   const editor = useEditor();
   const { runRemoteQuery, cancelRemoteQuery } = useData();
   const requestKeys = useValue(
     "Biz operation stats input",
     () => {
       const build = (sql: string | null): Request => {
+        if (!enabled) return { status: "idle" };
         if (error) return { status: "error", error };
         if (!sql) return { status: "waiting" };
         try {
@@ -114,7 +127,7 @@ export function useSQLBizStats(shape: SQLTextAreaShape, sql: string | null, erro
       };
       return JSON.stringify([JSON.stringify(build(sql)), cacheAlsoSQL ? JSON.stringify(build(cacheAlsoSQL)) : null]);
     },
-    [editor, shape.id, shape.props.text, sql, error, cacheAlsoSQL]
+    [editor, shape.id, shape.props.text, sql, error, cacheAlsoSQL, enabled]
   );
   const [requestKey, cacheAlsoKey] = useMemo(() => JSON.parse(requestKeys) as [string, string | null], [requestKeys]);
   const request = useMemo(() => JSON.parse(requestKey) as Request, [requestKey]);

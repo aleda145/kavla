@@ -3,7 +3,8 @@ import { useEditor, useValue, type TLShapeId } from "tldraw";
 import { useData } from "../client/useLocalServer";
 import { executeSQLShape } from "../SQLTextArea/executeSQLShape";
 import type { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
-import { getOrderedDependenciesForSQL } from "../SQLTextArea/sqlDependencies";
+import { getOrderedDependenciesForSQL, hasBigQueryDependency } from "../SQLTextArea/sqlDependencies";
+import { isBizMode } from "../client/canvas/bizMode";
 import { connectShapes, disconnectShapes } from "../util/shapeConnections";
 import { getKnobNames, getSQLKnobs } from "./knobSQL";
 import type { KnobShape } from "./knob-types";
@@ -81,6 +82,14 @@ export function KnobRuntime() {
           continue;
         }
         const dependencies = getOrderedDependenciesForSQL(editor, context.sql).orderedDependencies;
+        if (isBizMode(editor, context.query.id) && hasBigQueryDependency(dependencies)) {
+          inferences.get(knob.id)?.controller.abort();
+          inferences.delete(knob.id);
+          if (knob.props.inferenceStatus === "loading") {
+            editor.updateShape<KnobShape>({ id: knob.id, type: "knob", props: { inferenceStatus: "ready" } });
+          }
+          continue;
+        }
         const key = JSON.stringify([
           context.query.id,
           context.sql,
@@ -227,6 +236,10 @@ export function KnobRuntime() {
         // Finish the current run, then execute only the latest slider value.
         if (query.props.isRunning || running.has(id)) continue;
         const dependencies = getOrderedDependenciesForSQL(editor, query.props.text).orderedDependencies;
+        if (isBizMode(editor, id) && hasBigQueryDependency(dependencies)) {
+          pending.delete(id);
+          continue;
+        }
         if (creationTimers.has(id) || dependencies.some((dependency) => creationTimers.has(dependency.id))) continue;
         if (
           [query, ...dependencies].some(
