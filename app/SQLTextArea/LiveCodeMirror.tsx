@@ -196,6 +196,7 @@ interface LiveCodeMirrorProps {
   language?: LiveCodeMirrorLanguage;
   onRun?: () => void;
   onFormat?: (val?: string) => void;
+  onNavigateTable: (tableName: string) => void;
   onTooltipActive?: (active: boolean) => void;
   upstreamTableNames?: string[];
   validator?: (sql: string) => Promise<EditorValidationIssue | null>;
@@ -271,6 +272,7 @@ export const LiveCodeMirror = ({
   language = "sql",
   onRun,
   onFormat,
+  onNavigateTable,
   onTooltipActive,
   upstreamTableNames = [],
   validator,
@@ -383,8 +385,10 @@ export const LiveCodeMirror = ({
     [onChange, onFormat]
   );
 
-  const { schemaConfig, tableNames, fullSchemaConfig, allColumns, sources, queries, columnMapping, tableNameToId } =
-    useMemo(() => buildSqlSchemaIndex(registry), [registry]);
+  const { schemaConfig, tableNames, fullSchemaConfig, allColumns, sources, queries, columnMapping } = useMemo(
+    () => buildSqlSchemaIndex(registry),
+    [registry]
+  );
 
   const { remoteSourceMap, localTableLoaders } = useMemo(() => {
     const remoteMap = new Map<string, RemoteSourceInfo>();
@@ -427,20 +431,6 @@ export const LiveCodeMirror = ({
 
     return { remoteSourceMap: remoteMap, localTableLoaders: localLoaders };
   }, [registry, editor, runRemoteQuery, cancelRemoteQuery]);
-
-  const onNavigate = useCallback(
-    (tableName: string) => {
-      const id = tableNameToId.get(tableName);
-      if (id) {
-        editor.zoomToBounds(editor.getShapePageBounds(id)!, {
-          targetZoom: editor.getZoomLevel(),
-          animation: { duration: 200 },
-        });
-        editor.select(id);
-      }
-    },
-    [tableNameToId, editor]
-  );
 
   const sqlLinter = useMemo(() => {
     let hasError = false;
@@ -635,7 +625,7 @@ export const LiveCodeMirror = ({
         schema: schemaConfig,
         tables: Array.from(tableNames).map((t) => ({ label: t, type: "table" })),
       }),
-      createSpatialPlugin(tableNames, sources, queries, onNavigate),
+      createSpatialPlugin(tableNames, sources, queries, onNavigateTable),
       createKnobEditorExtensions(editor),
       createColumnHighlightPlugin(columnMapping, upstreamTableNames, tableNames), // Add column highlighting
       gracePeriodHoverTooltip(
@@ -756,7 +746,7 @@ export const LiveCodeMirror = ({
     sources,
     queries,
     columnMapping,
-    onNavigate,
+    onNavigateTable,
     shapeId,
     editor,
     remoteSourceMap,

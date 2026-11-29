@@ -1,9 +1,11 @@
-import { useEditor, useValue, TLShapeId } from "tldraw";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { atom, useEditor, useValue, type TLShapeId } from "tldraw";
+import type { EditorView } from "@codemirror/view";
+import { useSchemaRegistry } from "../hooks/useSchemaRegistry";
 import { StaticSQLHighlighter } from "./StaticSQLHighlighter";
 import { StaticCodeHighlighter } from "../util/StaticCodeHighlighter";
 import { LiveCodeMirror } from "./LiveCodeMirror";
 import type { LiveCodeMirrorLanguage } from "./LiveCodeMirror";
-import type { EditorView } from "@codemirror/view";
 import { buildSqlSchemaIndex } from "./schema-index";
 
 interface LazySQLEditorProps {
@@ -11,68 +13,84 @@ interface LazySQLEditorProps {
   text: string;
   onChange: (val: string) => void;
   language?: LiveCodeMirrorLanguage;
-  activateOnSelection?: boolean;
   onRun?: () => void;
   onFormat?: (val?: string) => void;
   validator?: (sql: string) => Promise<import("./editor-validation").EditorValidationIssue | null>;
-  onCreateEditor?: (view: EditorView) => void;
-  forceLive?: boolean;
+  onScrollAreaChange?: (element: HTMLElement | null) => void;
 }
 
-import { useSchemaRegistry } from "../hooks/useSchemaRegistry";
-import { useMemo, useEffect, useState, useCallback } from "react";
-
-let globalStylesMounted = false;
+const activeCodeEditor = atom<symbol | null>("Active canvas code editor", null);
 
 export const LazySQLEditor = ({
   shapeId,
   text,
   onChange,
   language = "sql",
-  activateOnSelection = true,
   onRun,
   onFormat,
   validator,
-  onCreateEditor,
-  forceLive = false,
+  onScrollAreaChange,
 }: LazySQLEditorProps) => {
   const editor = useEditor();
   const registry = useSchemaRegistry();
   const isSqlMode = language === "sql";
 
-  // CodeMirror injects its styles only after mounting, so mount one hidden
-  // instance before the first static SQL view is displayed.
-  const [mountHack, setMountHack] = useState(isSqlMode && !globalStylesMounted);
+  const [instance] = useState(() => Symbol());
+  const isActive = useValue("Is active canvas code editor", () => activeCodeEditor.get() === instance, [instance]);
+  const pointer = useRef<{ x: number; y: number } | null>(null);
+  const scrollArea = useRef<HTMLElement | null>(null);
+  const scrollPosition = useRef({ top: 0, left: 0 });
 
   useEffect(() => {
-    if (mountHack) {
-      globalStylesMounted = true;
-      const t = setTimeout(() => setMountHack(false), 50);
-      return () => clearTimeout(t);
+    return () => {
+      if (activeCodeEditor.get() === instance) activeCodeEditor.set(null);
+    };
+  }, [instance]);
+
+  const rememberScrollPosition = () => {
+    if (scrollArea.current) {
+      scrollPosition.current = { top: scrollArea.current.scrollTop, left: scrollArea.current.scrollLeft };
     }
-  }, [mountHack]);
+  };
 
-  const { tableNames, sources, queries, columnMapping } = useMemo(() => buildSqlSchemaIndex(registry), [registry]);
-
-  const isSelected = useValue(
-    "isSelected",
-    () => {
-      return editor.getSelectedShapeIds().includes(shapeId);
+  const setScrollArea = useCallback(
+    (element: HTMLElement | null) => {
+      scrollArea.current = element;
+      element?.scrollTo(scrollPosition.current);
+      onScrollAreaChange?.(element);
     },
-    [editor, shapeId]
+    [onScrollAreaChange]
   );
 
-  const [isHovered, setIsHovered] = useState(false);
-  const [isFocused, setIsFocused] = useState(false);
-  const [activeTooltipCount, setActiveTooltipCount] = useState(0);
+  useLayoutEffect(() => {
+    if (isActive && onScrollAreaChange) return () => setScrollArea(null);
+  }, [isActive, onScrollAreaChange, setScrollArea]);
 
-  const isActive = forceLive || (activateOnSelection && isSelected) || isHovered || isFocused || activeTooltipCount > 0;
-  const shouldRenderLive = isActive || mountHack;
-  const shouldShowLive = isActive;
+  const handleCreateEditor = (view: EditorView) => {
+    if (activeCodeEditor.get() !== instance) return;
+    if (onScrollAreaChange) setScrollArea(view.scrollDOM);
+    if (pointer.current) {
+      const position = view.posAtCoords(pointer.current, false);
+      if (position !== null) view.dispatch({ selection: { anchor: position } });
+      pointer.current = null;
+    }
+    view.focus();
+  };
 
-  const handleTooltipChange = useCallback((isOpen: boolean) => {
-    setActiveTooltipCount((prev) => Math.max(0, prev + (isOpen ? 1 : -1)));
-  }, []);
+  const { tableNames, sources, queries, columnMapping, tableNameToId } = useMemo(
+    () => buildSqlSchemaIndex(registry),
+    [registry]
+  );
+  const handleNavigateTable = useCallback(
+    (tableName: string) => {
+      const id = tableNameToId.get(tableName);
+      const bounds = id && editor.getShapePageBounds(id);
+      if (!id || !bounds) return;
+      editor.zoomToBounds(bounds, { targetZoom: editor.getZoomLevel(), animation: { duration: 200 } });
+      editor.select(id);
+    },
+    [editor, tableNameToId]
+  );
 
   // Connected sources rank first in autocomplete.
   const upstreamTableNames = useMemo(() => {
@@ -94,41 +112,44 @@ export const LazySQLEditor = ({
   return (
     <div
       style={{ width: "100%", height: "100%", borderBottomLeftRadius: "inherit" }}
-      onPointerEnter={() => setIsHovered(true)}
-      onPointerLeave={() => setIsHovered(false)}
-      onPointerDown={(e) => e.stopPropagation()}
-      onDoubleClick={(e) => e.stopPropagation()}
-      onFocus={() => {
-        setIsFocused(true);
+      tabIndex={isActive ? -1 : 0}
+      onPointerDown={(e) => {
+        e.stopPropagation();
+        if (isActive || e.button !== 0 || e.ctrlKey || e.metaKey) return;
+        e.preventDefault();
+        pointer.current = { x: e.clientX, y: e.clientY };
+        e.currentTarget.focus({ preventScroll: true });
       }}
-      onBlur={(e) => {
-        if (!e.currentTarget.contains(e.relatedTarget as Node)) {
-          setIsFocused(false);
-          if (onFormat) onFormat();
+      onDoubleClick={(e) => e.stopPropagation()}
+      onFocus={(e) => {
+        if (e.target === e.currentTarget && activeCodeEditor.get() !== instance) {
+          rememberScrollPosition();
+          activeCodeEditor.set(instance);
         }
       }}
+      onBlur={(e) => {
+        if (e.currentTarget.contains(e.relatedTarget) || activeCodeEditor.get() !== instance) return;
+        rememberScrollPosition();
+        pointer.current = null;
+        activeCodeEditor.set(null);
+        onFormat?.();
+      }}
     >
-      {shouldRenderLive ? (
-        <div
-          style={
-            shouldShowLive ? { width: "100%", height: "100%", borderBottomLeftRadius: "inherit" } : { display: "none" }
-          }
-        >
-          <LiveCodeMirror
-            shapeId={shapeId}
-            value={text}
-            onChange={onChange}
-            language={language}
-            onRun={onRun}
-            onFormat={onFormat}
-            onTooltipActive={handleTooltipChange}
-            upstreamTableNames={upstreamTableNames}
-            validator={validator}
-            onCreateEditor={onCreateEditor}
-          />
-        </div>
+      {isActive ? (
+        <LiveCodeMirror
+          shapeId={shapeId}
+          value={text}
+          onChange={onChange}
+          language={language}
+          onRun={onRun}
+          onFormat={onFormat}
+          onNavigateTable={handleNavigateTable}
+          upstreamTableNames={upstreamTableNames}
+          validator={validator}
+          onCreateEditor={handleCreateEditor}
+        />
       ) : !isSqlMode ? (
-        <StaticCodeHighlighter code={text} />
+        <StaticCodeHighlighter code={text} scrollRef={onScrollAreaChange ? setScrollArea : undefined} />
       ) : (
         <StaticSQLHighlighter
           sql={text}
@@ -137,6 +158,8 @@ export const LazySQLEditor = ({
           queries={queries}
           columnMapping={columnMapping}
           upstreamTableNames={upstreamTableNames}
+          scrollRef={onScrollAreaChange ? setScrollArea : undefined}
+          onNavigateTable={handleNavigateTable}
         />
       )}
     </div>
