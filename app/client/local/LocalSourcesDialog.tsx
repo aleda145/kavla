@@ -30,6 +30,7 @@ import { getUniqueName } from "../../util/getUniqueName";
 import { getColumnTypeColor } from "../../util/column-colors";
 import { toValidSqlName } from "../../util/sql";
 import { quoteDottedIdentifier } from "../../src/duckdb/sql";
+import { useEscapeKey } from "../../util/useEscapeKey";
 import {
   createCliSource,
   deleteCliSource,
@@ -133,24 +134,18 @@ export function LocalSourcesDialog({ onClose }: LocalSourcesDialogProps) {
     };
   }, []);
 
-  useEffect(() => {
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key !== "Escape" || saving) return;
-      event.preventDefault();
-      if (showPathBrowser) {
-        setShowPathBrowser(false);
-      } else if (showEditor) {
-        setShowEditor(false);
-        setEditingName(null);
-      } else if (browsingSource) {
-        setBrowsingSource(null);
-      } else {
-        onClose();
-      }
-    };
-    window.addEventListener("keydown", handleKeyDown);
-    return () => window.removeEventListener("keydown", handleKeyDown);
-  }, [browsingSource, onClose, saving, showEditor, showPathBrowser]);
+  useEscapeKey(() => {
+    if (showPathBrowser) {
+      setShowPathBrowser(false);
+    } else if (showEditor) {
+      setShowEditor(false);
+      setEditingName(null);
+    } else if (browsingSource) {
+      setBrowsingSource(null);
+    } else {
+      onClose();
+    }
+  }, !saving);
 
   const beginCreate = () => {
     const sourceType = configuration?.definitions[0]?.type ?? "duckdb";

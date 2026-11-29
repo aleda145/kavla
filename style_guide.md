@@ -76,7 +76,16 @@ Menus, submenus, and tool panels stay minimal:
 - **Focus**: Menu items use the gray highlight rather than an additional black outline.
 - **Controls**: No individual borders between menu items or tools.
 
-Modals use the hard shadow `boxShadow: "4px 4px 0px 0px rgba(0,0,0,1)"` and a `2px solid #000` border.
+### Modals
+
+Modals use the hard shadow `boxShadow: "4px 4px 0px 0px rgba(0,0,0,1)"` and a `2px solid #000` border. Keep the backdrop muted (`rgba(15, 23, 42, 0.32)`) so the canvas stays visible behind the dialog.
+
+- **Dismissal**: Every modal must close on `Escape`. This applies to New, Save, Load, History, Sources, Assets, Agent settings, and any future modal. Do not rely on the close button alone.
+- **Focus independent**: `Escape` must work even after focus moves outside the dialog (for example after clicking a non-focusable part of it). Use `useEscapeKey` from `app/util/useEscapeKey.ts` instead of a per-dialog `onKeyDown` handler.
+- **Backdrop**: Clicking the backdrop closes the modal too. Do not close when the click started inside the dialog.
+- **Nested views**: When a modal has an inner view (e.g. a source path browser or editor), the first `Escape` closes the inner view; the next closes the modal.
+- **Busy state**: Block `Escape` while closing would lose work or corrupt state (`saving`, `restoring`, deleting). Otherwise keep it enabled.
+- **Canvas isolation**: The modal's `Escape` handler should stop the event so the canvas does not also process it (deselect shapes, cancel tools, etc.). `useEscapeKey` handles this.
 
 ---
 

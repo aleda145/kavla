@@ -5,6 +5,7 @@ import { useEditor, useValue, type Editor, type TLAsset, type TLShapeId } from "
 import type { DataSourceShape } from "../../DataSource/data-source-types";
 import { backendRequest, withBackendActivity } from "../backendCompute";
 import { deleteSessionBlob, type KavlaBlobDescriptor, type KavlaLocalSession } from "./localSession";
+import { useEscapeKey } from "../../util/useEscapeKey";
 
 type CanvasAsset = {
   id: string;
@@ -84,6 +85,7 @@ export function LocalAssetsDialog({ onClose }: { onClose: () => void }) {
   const rows = useValue("canvas assets", () => getCanvasAssets(editor, blobs), [editor, blobs]);
   const readonly = useValue("assets readonly", () => editor.getIsReadonly(), [editor]);
   const busy = deletingId !== null;
+  useEscapeKey(onClose, !busy);
 
   useEffect(() => {
     const previouslyFocused = document.activeElement;
@@ -174,7 +176,6 @@ export function LocalAssetsDialog({ onClose }: { onClose: () => void }) {
       onWheel={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         event.stopPropagation();
-        if (event.key === "Escape" && !busy) onClose();
         if (event.key !== "Tab") return;
         const elements = dialogRef.current?.querySelectorAll<HTMLButtonElement>("button:not(:disabled)");
         if (!elements?.length) {
