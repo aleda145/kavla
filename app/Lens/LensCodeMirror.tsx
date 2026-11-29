@@ -1,4 +1,3 @@
-import { useEffect } from "react";
 import type { TLShapeId } from "tldraw";
 import { TldrawScrollAreaIndicator } from "../DataSource/TldrawScrollAreaIndicator";
 import { useTldrawScrollArea } from "../DataSource/useTldrawScrollArea";
@@ -19,10 +18,6 @@ interface LensCodeMirrorProps {
 export function LensCodeMirror({ shapeId, value, onChange, language, onFormat, validator }: LensCodeMirrorProps) {
   const { ref: setScrollAreaRef, indicator } = useTldrawScrollArea();
 
-  useEffect(() => {
-    return () => setScrollAreaRef(null);
-  }, [setScrollAreaRef]);
-
   return (
     <div
       style={{ width: "100%", height: "100%" }}
@@ -36,11 +31,9 @@ export function LensCodeMirror({ shapeId, value, onChange, language, onFormat, v
         text={value}
         onChange={onChange}
         language={language}
-        activateOnSelection={false}
-        forceLive
         onFormat={onFormat}
         validator={validator}
-        onCreateEditor={(view) => setScrollAreaRef(view.scrollDOM)}
+        onScrollAreaChange={setScrollAreaRef}
       />
       <TldrawScrollAreaIndicator indicator={indicator} />
     </div>

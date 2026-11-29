@@ -15,6 +15,7 @@ import {
 } from "./sql-identifiers";
 
 const parser = DuckDBDialect.language.parser;
+const syntaxStyles = defaultHighlightStyle.module?.getRules();
 
 export type SQLHighlightTarget =
   | { kind: "column"; column: SqlColumnDefinition }
@@ -31,6 +32,8 @@ interface StaticSQLHighlighterProps {
   queries?: Set<string>;
   columnMapping?: Record<string, SqlColumnDefinition[]>;
   upstreamTableNames?: string[];
+  scrollRef?: (element: HTMLDivElement | null) => void;
+  onNavigateTable?: (tableName: string) => void;
 }
 
 export const StaticSQLHighlighter = memo(
@@ -44,6 +47,8 @@ export const StaticSQLHighlighter = memo(
     queries,
     columnMapping,
     upstreamTableNames,
+    scrollRef,
+    onNavigateTable,
   }: StaticSQLHighlighterProps) => {
     const spansByLine = useMemo(() => {
       const tableNames = createSqlNameLookup(validTableNames ?? []);
@@ -133,7 +138,8 @@ export const StaticSQLHighlighter = memo(
                 upstreamTables,
                 mentionedTables,
                 sql,
-                renderIdentifier
+                renderIdentifier,
+                onNavigateTable
               );
 
               const mergedNodes = highlighted.map((node, _i) => {
@@ -164,12 +170,27 @@ export const StaticSQLHighlighter = memo(
 
         return lineNodes;
       });
-    }, [sql, contextSql, renderIdentifier, validTableNames, sources, queries, columnMapping, upstreamTableNames]);
+    }, [
+      sql,
+      contextSql,
+      renderIdentifier,
+      validTableNames,
+      sources,
+      queries,
+      columnMapping,
+      upstreamTableNames,
+      onNavigateTable,
+    ]);
 
+    const styles = (
+      <style href="kavla-sql-highlighting" precedence="default">
+        {syntaxStyles}
+      </style>
+    );
     if (inline) {
       return (
         <span style={{ fontFamily: "monospace", color: "#000" }}>
-          <style>{defaultHighlightStyle.module?.getRules()}</style>
+          {styles}
           {spansByLine.map((line, index) => (
             <React.Fragment key={index}>
               {index > 0 && <br />}
@@ -186,10 +207,11 @@ export const StaticSQLHighlighter = memo(
 
     return (
       <div
+        ref={scrollRef}
         style={{
           width: "100%",
           height: "100%",
-          overflow: "hidden",
+          overflow: scrollRef ? "auto" : "hidden",
           backgroundColor: "#fff",
           color: "#000",
           fontFamily: "monospace",
@@ -200,6 +222,7 @@ export const StaticSQLHighlighter = memo(
           borderBottomLeftRadius: "inherit",
         }}
       >
+        {styles}
         <div style={{ display: "flex", flexDirection: "row", minHeight: "2px" }}>
           <div
             style={{
@@ -313,7 +336,8 @@ const renderWithHighlights = (
   upstreamTableNames?: ReadonlySet<string>,
   mentionedTables?: ReadonlySet<string>,
   fullSql?: string,
-  renderIdentifier?: StaticSQLHighlighterProps["renderIdentifier"]
+  renderIdentifier?: StaticSQLHighlighterProps["renderIdentifier"],
+  onNavigateTable?: StaticSQLHighlighterProps["onNavigateTable"]
 ) => {
   const hasTables = tableNames.size > 0;
   const hasColumns = columnMapping && Object.keys(columnMapping).length > 0;
@@ -360,7 +384,22 @@ const renderWithHighlights = (
         // Source tables use the default blue style.
       }
 
-      const content = <span style={style}>{text.slice(identifier.from, identifier.to)}</span>;
+      const content = (
+        <span
+          style={style}
+          title={onNavigateTable ? "Ctrl+click to go to" : undefined}
+          onMouseDown={
+            onNavigateTable &&
+            ((event) => {
+              if (!event.ctrlKey && !event.metaKey) return;
+              event.preventDefault();
+              onNavigateTable(tableName);
+            })
+          }
+        >
+          {text.slice(identifier.from, identifier.to)}
+        </span>
+      );
       parts.push(
         <React.Fragment key={keyOffset + identifier.from}>
           {renderIdentifier ? renderIdentifier(content, { kind: "table", tableName }) : content}
