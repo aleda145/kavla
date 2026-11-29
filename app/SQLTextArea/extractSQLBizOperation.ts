@@ -1,8 +1,17 @@
-import { atom, createShapeId, getArrowBindings, type Editor, type TLArrowShape, type TLShapeId } from "tldraw";
+import {
+  atom,
+  createShapeId,
+  getArrowBindings,
+  type Editor,
+  type TLArrowBinding,
+  type TLArrowShape,
+  type TLShapeId,
+} from "tldraw";
 import { getUniqueName } from "../util/getUniqueName";
 import { extractTableNames } from "../util/parseSql";
 import { setShapeUpstreamConnections } from "../util/shapeConnections";
 import { getSQLKnobs } from "../Knob/knobSQL";
+import { cancelPendingAutoPlacement, getAdjacentPlacement } from "../client/canvas/autoPlacement";
 import { isBizMode, setQueryBizMode } from "../client/canvas/bizMode";
 import { getOrderedDependenciesForSQL, type SQLDependencyShape } from "./sqlDependencies";
 import { getSQLBizStep, getSQLBizSummary } from "./sqlBizSummary";
@@ -51,7 +60,7 @@ export function getSQLBizExtractionPlan(
   const disabled = (reason: string): CanvasExtractionPlan => ({ enabled: false, reason });
   const shape = editor.getShape<SQLTextAreaShape>(shapeId);
   if (!shape || shape.type !== "sql-text-area") return disabled("The query is no longer available.");
-  if (editor.getInstanceState().isReadonly || shape.isLocked)
+  if (editor.getInstanceState().isReadonly || editor.isShapeOrAncestorLocked(shape))
     return disabled("Unlock this query to extract an operation.");
   if (shape.props.isRunning) return disabled("Wait for this query to finish running.");
   const summary = getSQLBizSummary(shape.props.text);
@@ -129,60 +138,47 @@ export function getSQLBizExtractionPlan(
   return plan.enabled ? { ...plan, upstreamName, original: shape, source } : plan;
 }
 
-function extractionPosition(
-  editor: Editor,
-  original: SQLTextAreaShape,
-  direction: "upstream" | "downstream",
-  size: { w: number; h: number },
-  retainedSize: { w: number; h: number }
-) {
-  const bounds = editor.getShapePageBounds(original)!;
-  const arrows = editor.getCurrentPageShapes().flatMap((shape) => {
-    if (shape.type !== "arrow" || shape.meta.kavlaConnector !== true) return [];
-    const bindings = getArrowBindings(editor, shape as TLArrowShape);
-    const current = direction === "upstream" ? bindings.end : bindings.start;
-    const other = direction === "upstream" ? bindings.start : bindings.end;
-    if (current?.toId !== original.id || !other || editor.getShape(other.toId)?.type !== "sql-text-area") return [];
-    const neighbor = editor.getShapePageBounds(other.toId);
-    if (!neighbor) return [];
-    return [
-      {
-        id: shape.id,
-        center: neighbor.center,
-        distance: (neighbor.center.x - bounds.center.x) ** 2 + (neighbor.center.y - bounds.center.y) ** 2,
-      },
-    ];
+function getDownstreamTarget(editor: Editor, original: SQLTextAreaShape, center: { x: number; y: number }) {
+  const linkedIds = new Set(original.props.downstreamShapeIds ?? []);
+  if (original.props.linkedTableId) linkedIds.add(original.props.linkedTableId);
+  for (const binding of editor.getBindingsToShape<TLArrowBinding>(original.id, "arrow")) {
+    if (binding.props.terminal !== "start") continue;
+    const arrow = editor.getShape<TLArrowShape>(binding.fromId);
+    const end = arrow && getArrowBindings(editor, arrow).end;
+    if (end) linkedIds.add(end.toId);
+  }
+  const name = original.props.name.toLowerCase();
+  const neighbors = editor.getCurrentPageShapes().flatMap((shape) => {
+    if (shape.id === original.id) return [];
+    let priority: number;
+    if (shape.type === "sql-text-area") {
+      const props = (shape as SQLTextAreaShape).props;
+      if (
+        !linkedIds.has(shape.id) &&
+        !props.upstreamShapeIds?.includes(original.id) &&
+        !extractTableNames(props.text).some((table) => table.toLowerCase() === name)
+      ) {
+        return [];
+      }
+      priority = 0;
+    } else if (shape.type === "chart-shape" || shape.type === "sql-result-table") {
+      if (
+        !linkedIds.has(shape.id) &&
+        (!("sourceShapeId" in shape.props) || shape.props.sourceShapeId !== original.id)
+      ) {
+        return [];
+      }
+      priority = shape.type === "sql-result-table" ? 2 : 1;
+    } else {
+      return [];
+    }
+    const bounds = editor.getShapePageBounds(shape);
+    if (!bounds) return [];
+    const distance = (bounds.center.x - center.x) ** 2 + (bounds.center.y - center.y) ** 2;
+    return [{ id: shape.id, priority, distance }];
   });
-  arrows.sort((a, b) => a.distance - b.distance || a.id.localeCompare(b.id));
-  const fallback = direction === "upstream" ? -1 : 1;
-  const dx = arrows[0] ? arrows[0].center.x - bounds.center.x : fallback;
-  const dy = arrows[0] ? arrows[0].center.y - bounds.center.y : 0;
-  const length = Math.hypot(dx, dy);
-  const ux = length ? dx / length : fallback;
-  const uy = length ? dy / length : 0;
-  const rotation = editor.getShapePageTransform(original).rotation();
-  const cos = Math.cos(rotation);
-  const sin = Math.sin(rotation);
-  const extractedCos = direction === "downstream" ? cos : 1;
-  const extractedSin = direction === "downstream" ? sin : 0;
-  const halfWidth =
-    (Math.abs(cos) * retainedSize.w +
-      Math.abs(sin) * retainedSize.h +
-      Math.abs(extractedCos) * size.w +
-      Math.abs(extractedSin) * size.h) /
-    2;
-  const halfHeight =
-    (Math.abs(sin) * retainedSize.w +
-      Math.abs(cos) * retainedSize.h +
-      Math.abs(extractedSin) * size.w +
-      Math.abs(extractedCos) * size.h) /
-    2;
-  // Stay beside the retained stage, regardless of how far away the connected query is.
-  const distance = Math.min(ux ? halfWidth / Math.abs(ux) : Infinity, uy ? halfHeight / Math.abs(uy) : Infinity) + 40;
-  return {
-    x: bounds.center.x + ux * distance - (extractedCos * size.w - extractedSin * size.h) / 2,
-    y: bounds.center.y + uy * distance - (extractedSin * size.w + extractedCos * size.h) / 2,
-  };
+  neighbors.sort((a, b) => a.priority - b.priority || a.distance - b.distance);
+  return neighbors[0]?.id;
 }
 
 export async function extractSQLBizOperation(
@@ -272,22 +268,21 @@ function applySQLBizExtraction(
   const bounds = editor.getShapePageBounds(original);
   if (!bounds) throw new Error("The query cannot be positioned on the canvas.");
   const upstreamId = createShapeId();
-  const upstreamSize = getAutoExpandedSQLShapeSize(plan.upstreamSQL);
-  const outputSize = getAutoExpandedSQLShapeSize(plan.outputSQL);
-  const retainedSize = plan.direction === "upstream" ? outputSize : upstreamSize;
-  const target = extractionPosition(
+  const downstream = plan.direction === "downstream";
+  const extractedSize = getAutoExpandedSQLShapeSize(downstream ? plan.outputSQL : plan.upstreamSQL);
+  const rotation = downstream ? editor.getShapePageTransform(original).rotation() : 0;
+  const cos = Math.abs(Math.cos(rotation));
+  const sin = Math.abs(Math.sin(rotation));
+  const pageSize = {
+    w: cos * extractedSize.w + sin * extractedSize.h,
+    h: sin * extractedSize.w + cos * extractedSize.h,
+  };
+  const target = getAdjacentPlacement(
     editor,
     original,
-    plan.direction,
-    plan.direction === "upstream" ? upstreamSize : outputSize,
-    retainedSize
-  );
-  const retainedPosition = editor.getPointInParentSpace(
-    original,
-    editor.getShapePageTransform(original).applyToPoint({
-      x: (original.props.w - retainedSize.w) / 2,
-      y: (original.props.h - retainedSize.h) / 2,
-    })
+    pageSize,
+    downstream ? getDownstreamTarget(editor, original, bounds.center) : plan.source.id,
+    downstream ? "RIGHT" : "LEFT"
   );
   const mark = editor.markHistoryStoppingPoint("extract-query-operation");
   const bizMode = isBizMode(editor, original.id);
@@ -298,29 +293,46 @@ function applySQLBizExtraction(
       editor.createShape<SQLTextAreaShape>({
         id: upstreamId,
         type: "sql-text-area",
-        parentId: plan.direction === "upstream" ? editor.getCurrentPageId() : original.parentId,
-        x: plan.direction === "upstream" ? target.x : retainedPosition.x,
-        y: plan.direction === "upstream" ? target.y : retainedPosition.y,
-        rotation: plan.direction === "upstream" ? 0 : original.rotation,
+        parentId: downstream ? original.parentId : editor.getCurrentPageId(),
+        x: downstream ? original.x : target.x,
+        y: downstream ? original.y : target.y,
+        rotation: downstream ? original.rotation : 0,
+        opacity: downstream ? original.opacity : undefined,
+        meta: { autoPlacement: false },
         props: {
           name: plan.upstreamName,
           text: plan.upstreamSQL,
-          ...upstreamSize,
+          ...(downstream ? { w: original.props.w, h: original.props.h } : extractedSize),
           isManuallyResized: true,
           isDirty: true,
           showTable: false,
           outputSchema: plan.upstreamSchema,
         },
       });
-      const outputPosition =
-        plan.direction === "downstream" ? editor.getPointInParentSpace(original, target) : retainedPosition;
-      editor.updateShape<SQLTextAreaShape>({
-        id: original.id,
-        type: "sql-text-area",
-        x: outputPosition.x,
-        y: outputPosition.y,
-        props: { text: plan.outputSQL, ...outputSize, isManuallyResized: true },
-      });
+      const upstream = editor.getShape<SQLTextAreaShape>(upstreamId);
+      if (!upstream) throw new Error("The extracted query could not be created.");
+      const outputProps = { text: plan.outputSQL, isManuallyResized: true };
+      if (downstream) {
+        const center = editor.getPointInParentSpace(original, {
+          x: target.x + pageSize.w / 2,
+          y: target.y + pageSize.h / 2,
+        });
+        const localCos = Math.cos(original.rotation);
+        const localSin = Math.sin(original.rotation);
+        editor.updateShapes<SQLTextAreaShape>([
+          {
+            id: original.id,
+            type: "sql-text-area",
+            x: center.x - (localCos * extractedSize.w - localSin * extractedSize.h) / 2,
+            y: center.y - (localSin * extractedSize.w + localCos * extractedSize.h) / 2,
+            index: upstream.index,
+            props: { ...outputProps, ...extractedSize },
+          },
+          { id: upstreamId, type: "sql-text-area", index: original.index },
+        ]);
+      } else {
+        editor.updateShape<SQLTextAreaShape>({ id: original.id, type: "sql-text-area", props: outputProps });
+      }
       for (const [id, sql] of [
         [upstreamId, plan.upstreamSQL],
         [original.id, plan.outputSQL],
@@ -331,6 +343,8 @@ function applySQLBizExtraction(
           ...getSQLKnobs(editor, sql).map((knob) => knob.id),
         ]);
       }
+      // The new connection can make an unplaced query eligible for auto placement.
+      cancelPendingAutoPlacement(editor, original.id);
     });
   } catch (error) {
     editor.bailToMark(mark);

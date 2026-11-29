@@ -7,8 +7,9 @@ import {
   type TLShapeId,
 } from "tldraw";
 import { extractTableNames } from "../../util/parseSql";
-import { crosses, readRoute, type Bounds, type Route } from "./arrowGeometry";
+import { crosses, readRoute, type Bounds, type Point, type Route } from "./arrowGeometry";
 import { captureConnectorLanes, resetConnectorLane } from "./connectorLanes";
+import { findEmptyPosition } from "./layoutAnnotations";
 import type { LayoutDirection } from "./layoutQueryBranches";
 import { createLayoutBudget } from "./layoutBudget";
 
@@ -20,15 +21,15 @@ export function getAutoPlacementRadius(
   return Math.hypot((parent.w + child.w) / 2 + gap, (parent.h + child.h) / 2 + gap);
 }
 
-// Shared by insertion and the read-only debug preview. Arrow routing and flow
-// preferences rank positions afterwards; only lack of space expands the circle.
+// Arrow routing and flow preferences rank positions afterwards; only lack of
+// space expands the circle.
 export function getAutoPlacementSearch(
   center: Bounds,
   child: Pick<Bounds, "w" | "h">,
   obstacles: Bounds[],
   routes: Route[],
   gap: number,
-  options: { firstOnly?: boolean; canContinue?: () => boolean } = {}
+  options: { firstOnly?: boolean; canContinue?: () => boolean; preferredPositions?: Point[] } = {}
 ): { initialRadius: number; radius: number; candidates: Bounds[]; limited: boolean } {
   const canContinue = options.canContinue ?? createLayoutBudget(20, 100_000);
   const originX = center.x + (center.w - child.w) / 2;
@@ -41,8 +42,18 @@ export function getAutoPlacementSearch(
   // is no shape-sized empty space inside it, never to satisfy flow preference.
   while (true) {
     if (!canContinue()) return { initialRadius, radius, candidates: [], limited: true };
-    const xs = new Set([originX, originX - reachX, originX + reachX]);
-    const ys = new Set([originY, originY - reachY, originY + reachY]);
+    const xs = new Set<number>();
+    const ys = new Set<number>();
+    for (const { x, y } of options.preferredPositions ?? []) {
+      xs.add(x);
+      ys.add(y);
+    }
+    xs.add(originX)
+      .add(originX - reachX)
+      .add(originX + reachX);
+    ys.add(originY)
+      .add(originY - reachY)
+      .add(originY + reachY);
     const addEdges = (other: Bounds, clearances: number[]) => {
       if (
         other.x > originX + radius + child.w + 64 ||
@@ -100,9 +111,104 @@ export function getAutoPlacementSearch(
   }
 }
 
-const autoPlacementEditors = new WeakSet<Editor>();
+const nonObstacles = new Set(["group", "frame", "agent-chat", "agent-blob"]);
+
+export function getAdjacentPlacement(
+  editor: Editor,
+  anchor: TLShape,
+  child: Pick<Bounds, "w" | "h">,
+  towardId: TLShapeId | undefined,
+  fallback: "LEFT" | "RIGHT"
+): Point {
+  const center = editor.getShapePageBounds(anchor);
+  if (!center) throw new Error("The query cannot be positioned on the canvas.");
+  const originX = center.x + (center.w - child.w) / 2;
+  const originY = center.y + (center.h - child.h) / 2;
+  const toward = towardId ? editor.getShapePageBounds(towardId) : undefined;
+  const dx = toward ? toward.center.x - center.center.x : 0;
+  const dy = toward ? toward.center.y - center.center.y : 0;
+  const length = Math.hypot(dx, dy);
+  const ux = length ? dx / length : fallback === "LEFT" ? -1 : 1;
+  const uy = length ? dy / length : 0;
+  const halfWidth = (center.w + child.w) / 2;
+  const halfHeight = (center.h + child.h) / 2;
+  const along = (gap: number, x = ux, y = uy, start: Point = center.center) => {
+    const reachX = halfWidth + gap - Math.sign(x) * (start.x - center.center.x);
+    const reachY = halfHeight + gap - Math.sign(y) * (start.y - center.center.y);
+    const distanceX = x === 0 ? Infinity : reachX / Math.abs(x);
+    const distanceY = y === 0 ? Infinity : reachY / Math.abs(y);
+    const distance = Math.max(0, Math.min(distanceX, distanceY));
+    return { x: start.x + x * distance - child.w / 2, y: start.y + y * distance - child.h / 2 };
+  };
+  const gap = 48;
+  const preferred = along(gap);
+  const obstacles: Bounds[] = [];
+  const routes: Route[] = [];
+  let alongArrow: Point | undefined;
+  for (const shape of editor.getCurrentPageShapes()) {
+    if (shape.type === "arrow") {
+      const route = readRoute(editor, shape.id);
+      if (!route) continue;
+      if (!route.ends.has(anchor.id)) {
+        routes.push(route);
+      } else if (!alongArrow && towardId && route.ends.has(towardId)) {
+        // Follow the visible terminal segment when it leads toward the neighbor
+        // and extends far enough to reach the center of the extracted query.
+        const { start } = getArrowBindings(editor, shape as TLArrowShape);
+        const points = start?.toId === anchor.id ? route.points : [...route.points].reverse();
+        const first = points[0];
+        const next = first && points.find((point) => point.x !== first.x || point.y !== first.y);
+        if (!next) continue;
+        const segment = Math.hypot(next.x - first.x, next.y - first.y);
+        const x = (next.x - first.x) / segment;
+        const y = (next.y - first.y) / segment;
+        if (x * ux + y * uy <= 0) continue;
+        const position = along(gap, x, y, first);
+        const distance = Math.hypot(position.x + child.w / 2 - first.x, position.y + child.h / 2 - first.y);
+        if (distance <= segment) alongArrow = position;
+      }
+    } else if (!nonObstacles.has(shape.type)) {
+      const bounds = editor.getShapePageBounds(shape);
+      if (bounds) obstacles.push(bounds);
+    }
+  }
+
+  const preferredPositions = [preferred, along(29)];
+  if (alongArrow) preferredPositions.unshift(alongArrow);
+  const search = getAutoPlacementSearch(center, child, obstacles, routes, gap, { preferredPositions });
+  const canContinue = createLayoutBudget(20, 100_000);
+  let best: Point | undefined;
+  let bestScore = Infinity;
+  for (const candidate of search.candidates) {
+    if (bestScore === 0 || !canContinue()) break;
+    const forward = (candidate.x - originX) * ux + (candidate.y - originY) * uy;
+    // Favor space between the two stages, with a small gap to the clicked query.
+    const pastNeighbor = length ? Math.max(0, forward - length) : 0;
+    const distance = Math.hypot(candidate.x - preferred.x, candidate.y - preferred.y);
+    const offset = alongArrow
+      ? Math.min(Math.hypot(candidate.x - alongArrow.x, candidate.y - alongArrow.y), distance + 24)
+      : distance;
+    let score = offset + 2 * pastNeighbor + 2 * Math.max(0, -forward);
+    for (const route of routes) {
+      if (score >= bestScore || !canContinue()) break;
+      if (crosses(route, anchor.id, candidate)) score += gap;
+    }
+    if (!canContinue()) break;
+    if (score < bestScore) {
+      best = candidate;
+      bestScore = score;
+    }
+  }
+  return best ?? findEmptyPosition({ ...preferred, ...child }, obstacles);
+}
+
+const pendingAutoPlacements = new WeakMap<Editor, Set<TLShapeId>>();
 export function hasAutoPlacement(editor: Editor): boolean {
-  return autoPlacementEditors.has(editor);
+  return pendingAutoPlacements.has(editor);
+}
+
+export function cancelPendingAutoPlacement(editor: Editor, id: TLShapeId): void {
+  pendingAutoPlacements.get(editor)?.delete(id);
 }
 
 const nodeTypes = new Set([
@@ -123,7 +229,6 @@ function directionBetween(a: Bounds, b: Bounds): LayoutDirection {
 }
 
 export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): () => void {
-  autoPlacementEditors.add(editor);
   // Build occupancy once, then maintain it from changes. Placement never runs
   // ELK or walks the existing DAG; only the new batch is dependency-ordered.
   const occupied = new Map<TLShapeId, Bounds>();
@@ -131,6 +236,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
   const names = new Map<string, TLShapeId>();
   const seen = new Set(editor.getCurrentPageShapes().map((shape) => shape.id));
   const pending = new Set<TLShapeId>();
+  pendingAutoPlacements.set(editor, pending);
   const dirty = new Set<TLShapeId>();
   const dirtyArrows = new Set<TLShapeId>();
   const flow = new Map<TLShapeId, LayoutDirection>();
@@ -138,7 +244,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
   const index = (shape: TLShape) => {
     if (editor.getAncestorPageId(shape) !== editor.getCurrentPageId()) return;
     if (shape.type === "arrow") dirtyArrows.add(shape.id);
-    else if (!["group", "frame", "agent-chat", "agent-blob"].includes(shape.type)) {
+    else if (!nonObstacles.has(shape.type)) {
       const box = editor.getShapePageBounds(shape);
       if (box) occupied.set(shape.id, { x: box.x, y: box.y, w: box.w, h: box.h });
     }
@@ -507,6 +613,6 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
   ];
   return () => {
     disposers.forEach((dispose) => dispose());
-    autoPlacementEditors.delete(editor);
+    pendingAutoPlacements.delete(editor);
   };
 }
