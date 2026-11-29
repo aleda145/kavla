@@ -7,6 +7,30 @@ import { TldrawUiToastsProvider } from "tldraw";
 import LocalKavlaApp from "./local/LocalKavlaApp";
 import { CanvasNotFoundPage, type CanvasNotFoundData } from "./local/CanvasNotFoundPage";
 
+// Cancel page zoom even when the canvas is unfocused or a child stops propagation.
+// Leave the events available to tldraw's canvas controls.
+const zoomEventOptions = { capture: true, passive: false };
+window.addEventListener(
+  "wheel",
+  (event) => {
+    if (event.ctrlKey || event.metaKey) event.preventDefault();
+  },
+  zoomEventOptions
+);
+window.addEventListener(
+  "keydown",
+  (event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return;
+    if (["+", "=", "-", "_", "0"].includes(event.key)) event.preventDefault();
+  },
+  zoomEventOptions
+);
+
+// Safari delivers trackpad pinches as gesture events.
+for (const type of ["gesturestart", "gesturechange", "gestureend"]) {
+  window.addEventListener(type, (event) => event.preventDefault(), zoomEventOptions);
+}
+
 initializeJustIcons();
 
 const CANVAS_ACTIVE_CLASS = "room-canvas-active";
