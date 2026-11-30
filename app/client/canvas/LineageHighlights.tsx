@@ -147,7 +147,7 @@ const LineageHighlight = track(function LineageHighlight({
 
   return (
     <svg
-      className={`tl-overlays__item kavla-lineage-highlight${shape.type === "arrow" ? " kavla-lineage-arrow" : ""}${focused ? " kavla-lineage-focused" : ""}`}
+      className={`tl-overlays__item kavla-lineage-highlight${shape.type === "arrow" ? " kavla-lineage-arrow" : ""}`}
       aria-hidden="true"
       style={{
         transform: editor.getShapePageTransform(shape).toCssString(),

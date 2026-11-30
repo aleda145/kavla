@@ -51,11 +51,6 @@ body.room-canvas-active {
     );
 }
 
-.kavla-lineage-focused .kavla-lineage-outline {
-  stroke: var(--color-selected);
-  filter: none;
-}
-
 .kavla-connector-menu {
   position: absolute;
   left: 0;
