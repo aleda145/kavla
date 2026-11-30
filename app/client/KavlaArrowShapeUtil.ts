@@ -1,7 +1,10 @@
+import { createElement, type ReactElement } from "react";
 import {
   ArrowBindingUtil,
   ArrowShapeUtil,
+  computed,
   getArrowBindings,
+  type SvgExportContext,
   type BindingOnChangeOptions,
   type BindingOnCreateOptions,
   type BindingOnDeleteOptions,
@@ -12,6 +15,8 @@ import {
   type TLShape,
   type TLShapeId,
 } from "tldraw";
+import { ArrowCrossingView } from "./canvas/ArrowCrossingView";
+import { getPageArrowCrossings } from "./canvas/arrowCrossings";
 import { isRoutingConnectorLanes, routeConnectorLanes } from "./canvas/connectorLanes";
 
 function getArrowBindableTargetAtPointer(editor: Editor): TLShape | undefined {
@@ -29,7 +34,7 @@ function getArrowBindableTargetAtPointer(editor: Editor): TLShape | undefined {
   });
 }
 
-export const KavlaArrowShapeUtil = ArrowShapeUtil.configure({
+const ConfiguredArrow = ArrowShapeUtil.configure({
   shouldBeExact: (editor: Editor) => {
     if (editor.inputs.altKey) {
       return true;
@@ -39,6 +44,49 @@ export const KavlaArrowShapeUtil = ArrowShapeUtil.configure({
     return target?.type === "chart-shape";
   },
 });
+
+export class KavlaArrowShapeUtil extends ConfiguredArrow {
+  private crossings = computed("arrow crossings", () => getPageArrowCrossings(this.editor));
+
+  private shapeForCrossingStroke(shape: TLArrowShape): TLArrowShape {
+    // The draw style offsets the native stroke from its route. At a jump the
+    // native stroke and the bridge shoulders need the same centerline.
+    if (shape.props.dash === "draw" && this.crossings.get().get(shape.id)?.steps.length) {
+      return { ...shape, props: { ...shape.props, dash: "solid" } };
+    }
+    return shape;
+  }
+
+  private drawCrossings(shape: TLArrowShape, children: ReactElement, mode: "canvas" | "indicator" | "export") {
+    const marks = this.crossings.get().get(shape.id);
+    if (!marks) return children;
+    return createElement(ArrowCrossingView, {
+      children,
+      shape,
+      marks,
+      mode,
+      bounds: this.editor
+        .getShapeGeometry(shape)
+        .bounds.clone()
+        .expandBy(100 * shape.props.scale),
+      pageToLocal: this.editor.getShapePageTransform(shape).clone().invert().toCssString(),
+    });
+  }
+
+  override component(shape: TLArrowShape) {
+    const arrow = super.component(this.shapeForCrossingStroke(shape));
+    return arrow && this.drawCrossings(shape, arrow, "canvas");
+  }
+
+  override indicator(shape: TLArrowShape) {
+    const arrow = super.indicator(shape);
+    return arrow && this.drawCrossings(shape, arrow, "indicator");
+  }
+
+  override toSvg(shape: TLArrowShape, ctx: SvgExportContext) {
+    return this.drawCrossings(shape, super.toSvg(this.shapeForCrossingStroke(shape), ctx), "export");
+  }
+}
 
 export class KavlaArrowBindingUtil extends ArrowBindingUtil {
   private laneNodes = new Set<TLShapeId>();

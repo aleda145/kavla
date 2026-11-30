@@ -20,6 +20,11 @@ body.room-canvas-active {
   pointer-events: none;
 }
 
+/* Cut only the native SVG strokes. The HTML arrow label stays editable. */
+.kavla-crossing-arrow > .tl-svg-container > g {
+  mask: var(--kavla-crossing-mask);
+}
+
 .kavla-lineage-outline {
   fill: none;
   stroke: currentColor;
