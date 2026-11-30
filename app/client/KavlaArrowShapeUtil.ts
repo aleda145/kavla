@@ -12,12 +12,33 @@ import {
   type Editor,
   type TLArrowBinding,
   type TLArrowShape,
+  type TLInstancePageState,
   type TLShape,
   type TLShapeId,
 } from "tldraw";
 import { ArrowCrossingView } from "./canvas/ArrowCrossingView";
 import { getPageArrowCrossings } from "./canvas/arrowCrossings";
 import { isRoutingConnectorLanes, routeConnectorLanes } from "./canvas/connectorLanes";
+
+function isKavlaConnector(shape: TLShape | undefined) {
+  return shape?.type === "arrow" && shape.meta.kavlaConnector === true;
+}
+
+export function excludeConnectorsFromSelection(editor: Editor) {
+  // Marquee and Select All can include a shape solely from its bounds.
+  function filterSelection(state: TLInstancePageState) {
+    const selectedShapeIds = state.selectedShapeIds.filter((id) => !isKavlaConnector(editor.getShape(id)));
+    return selectedShapeIds.length === state.selectedShapeIds.length ? state : { ...state, selectedShapeIds };
+  }
+  const onCreate = editor.sideEffects.registerBeforeCreateHandler("instance_page_state", filterSelection);
+  const onChange = editor.sideEffects.registerBeforeChangeHandler("instance_page_state", (prev, next) =>
+    prev.selectedShapeIds === next.selectedShapeIds ? next : filterSelection(next)
+  );
+  return () => {
+    onCreate();
+    onChange();
+  };
+}
 
 function getArrowBindableTargetAtPointer(editor: Editor): TLShape | undefined {
   return editor.getShapeAtPoint(editor.inputs.currentPagePoint, {
@@ -47,6 +68,29 @@ const ConfiguredArrow = ArrowShapeUtil.configure({
 
 export class KavlaArrowShapeUtil extends ConfiguredArrow {
   private crossings = computed("arrow crossings", () => getPageArrowCrossings(this.editor));
+
+  override canTabTo(shape: TLArrowShape) {
+    return !isKavlaConnector(shape) && super.canTabTo(shape);
+  }
+
+  override canEdit(shape?: TLArrowShape) {
+    return !isKavlaConnector(shape) && super.canEdit();
+  }
+
+  override getGeometry(shape: TLArrowShape) {
+    const geometry = super.getGeometry(shape);
+    if (isKavlaConnector(shape)) {
+      // Keep the route and label bounds for rendering. tldraw picks groups by
+      // querying each child's distance, and tests labels by their bounds.
+      for (const child of geometry.children) {
+        child.distanceToPoint = () => Infinity;
+        child.hitTestPoint = () => false;
+        child.hitTestLineSegment = () => false;
+        if (child.isLabel) child.isPointInBounds = () => false;
+      }
+    }
+    return geometry;
+  }
 
   private shapeForCrossingStroke(shape: TLArrowShape): TLArrowShape {
     // The draw style offsets the native stroke from its route. At a jump the
@@ -193,8 +237,7 @@ export class KavlaArrowBindingUtil extends ArrowBindingUtil {
   }
 
   private isKavlaConnectorArrow(shapeId: TLShape["id"]) {
-    const shape = this.editor.getShape<TLArrowShape>(shapeId);
-    return shape?.type === "arrow" && shape.meta?.kavlaConnector === true;
+    return isKavlaConnector(this.editor.getShape(shapeId));
   }
 
   private releaseLane(arrowId: TLShapeId) {
