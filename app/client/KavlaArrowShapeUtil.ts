@@ -4,6 +4,13 @@ import {
   ArrowShapeUtil,
   computed,
   getArrowBindings,
+  intersectLineSegmentPolygon,
+  pointInPolygon,
+  STROKE_SIZES,
+  Vec,
+  type Box,
+  type Group2d,
+  type VecLike,
   type SvgExportContext,
   type BindingOnChangeOptions,
   type BindingOnCreateOptions,
@@ -18,6 +25,7 @@ import {
 } from "tldraw";
 import { ArrowCrossingView } from "./canvas/ArrowCrossingView";
 import { getPageArrowCrossings } from "./canvas/arrowCrossings";
+import { clipSegmentToBox, readRoute, type Bounds } from "./canvas/arrowGeometry";
 import { isRoutingConnectorLanes, routeConnectorLanes } from "./canvas/connectorLanes";
 
 function isKavlaConnector(shape: TLShape | undefined) {
@@ -68,6 +76,92 @@ const ConfiguredArrow = ArrowShapeUtil.configure({
 
 export class KavlaArrowShapeUtil extends ConfiguredArrow {
   private crossings = computed("arrow crossings", () => getPageArrowCrossings(this.editor));
+
+  // Kavla picks the visible wire for lineage actions independently of tldraw selection.
+  distanceToWire(shape: TLArrowShape, point: VecLike) {
+    const body = this.editor.getShapeGeometry<Group2d>(shape).children[0];
+    const nearest = body.nearestPoint(this.editor.getPointInShapeSpace(shape, point));
+    const base = this.editor.getShapePageTransform(shape).applyToPoint(nearest);
+    const marks = this.crossings.get().get(shape.id);
+    let distance = Vec.Dist(point, base);
+    if (!marks) return distance;
+    if (
+      marks.cuts.some((cut) => cut.containsPoint(base)) ||
+      marks.steps.some(({ left, right, y }) => Math.abs(base.y - y) < 0.01 && base.x > left && base.x < right)
+    ) {
+      distance = Infinity;
+    }
+    for (const { left, right, y, height } of marks.steps) {
+      const top = y - height;
+      distance = Math.min(
+        distance,
+        Vec.DistanceToLineSegment({ x: left, y }, { x: left, y: top }, point),
+        Vec.DistanceToLineSegment({ x: left, y: top }, { x: right, y: top }, point),
+        Vec.DistanceToLineSegment({ x: right, y: top }, { x: right, y }, point)
+      );
+    }
+    return distance;
+  }
+
+  getWirePointInBox(shape: TLArrowShape, box: Box): Vec | undefined {
+    const route = readRoute(this.editor, shape.id);
+    if (!route) return;
+    const stroke = STROKE_SIZES[shape.props.size] * shape.props.scale;
+    const marks = this.crossings.get().get(shape.id);
+    const frame = this.editor.getShapeMask(shape);
+    const gaps: Bounds[] = [...(marks?.cuts ?? [])];
+    for (const { left, right, y } of marks?.steps ?? []) {
+      gaps.push({ x: left, y: y - stroke * 2, w: right - left, h: stroke * 4 });
+    }
+
+    function pointOnSegment(a: VecLike, b: VecLike, cuts: Bounds[]) {
+      const interval = clipSegmentToBox(a, b, box, stroke / 2);
+      if (!interval) return;
+      const [start, end] = interval;
+      function visiblePoint(from: number, to: number) {
+        if (!frame) return Vec.Lrp(a, b, (from + to) / 2);
+        const first = Vec.Lrp(a, b, from);
+        const last = Vec.Lrp(a, b, to);
+        const intersections = intersectLineSegmentPolygon(first, last, frame) ?? [];
+        if (pointInPolygon(first, frame)) intersections.push(first);
+        if (pointInPolygon(last, frame)) intersections.push(last);
+        if (intersections.length) return Vec.Lrp(intersections[0], intersections[intersections.length - 1], 0.5);
+      }
+
+      // Check the part of the stroke inside the brush, skipping masked gaps.
+      const hidden = cuts
+        .flatMap((cut) => {
+          const range = clipSegmentToBox(a, b, cut);
+          return range ? [range] : [];
+        })
+        .sort((a, b) => a[0] - b[0]);
+      let next = start;
+      for (const [from, to] of hidden) {
+        if (to < next) continue;
+        if (from > end) break;
+        if (from > next) {
+          const point = visiblePoint(next, from);
+          if (point) return point;
+        }
+        next = Math.max(next, to);
+        if (next >= end) return;
+      }
+      return visiblePoint(next, end);
+    }
+
+    for (let i = 1; i < route.points.length; i++) {
+      const point = pointOnSegment(route.points[i - 1], route.points[i], gaps);
+      if (point) return point;
+    }
+    for (const { left, right, y, height } of marks?.steps ?? []) {
+      const top = y - height;
+      const point =
+        pointOnSegment({ x: left, y }, { x: left, y: top }, []) ??
+        pointOnSegment({ x: left, y: top }, { x: right, y: top }, []) ??
+        pointOnSegment({ x: right, y: top }, { x: right, y }, []);
+      if (point) return point;
+    }
+  }
 
   override canTabTo(shape: TLArrowShape) {
     return !isKavlaConnector(shape) && super.canTabTo(shape);
