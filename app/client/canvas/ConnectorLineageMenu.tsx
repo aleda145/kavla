@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
-import { ArrowDown, ArrowUp, ArrowUpDown } from "lucide-react";
+import { ArrowDown, ArrowDownToLine, ArrowUp, ArrowUpDown, ArrowUpToLine } from "lucide-react";
 import {
   Box,
   clamp,
@@ -14,8 +14,11 @@ import {
   type Editor,
   type TLArrowShape,
   type TLEventInfo,
+  type TLShape,
   type TLShapeId,
 } from "tldraw";
+import type { SQLResultTableShape } from "../../SQLResultArea/sql-result-table-types";
+import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import type { KavlaArrowShapeUtil } from "../KavlaArrowShapeUtil";
 import { useJustIcons } from "../justIcons";
 import type { LineageDirection } from "./LineageHighlights";
@@ -89,8 +92,9 @@ function getBrushedConnectors(editor: Editor, brush: Box): Focus[] {
   return hits;
 }
 
-const menuHeight = 34;
+const menuHeight = 61;
 const menuGap = 4;
+const wireGap = 6;
 
 function placeMenus(editor: Editor, focuses: Focus[], width: number, height: number, menuWidth: number) {
   const placed: { id: TLShapeId; anchor: Vec; box: Box }[] = [];
@@ -103,8 +107,9 @@ function placeMenus(editor: Editor, focuses: Focus[], width: number, height: num
     if (anchor.x < 0 || anchor.y < 0 || anchor.x > width || anchor.y > height) continue;
 
     const x = clamp(anchor.x - menuWidth / 2, menuGap, Math.max(menuGap, width - menuWidth - menuGap));
+    const above = anchor.y - menuHeight - wireGap;
     const y = clamp(
-      anchor.y < 48 ? anchor.y + 6 : anchor.y - 40,
+      above < menuGap ? anchor.y + wireGap : above,
       menuGap,
       Math.max(menuGap, height - menuHeight - menuGap)
     );
@@ -134,6 +139,23 @@ const actions = [
   { direction: "downstream", label: "Downstream", Icon: ArrowDown },
   { direction: "all", label: "All", Icon: ArrowUpDown },
 ] as const;
+
+const jumpActions = [
+  { terminal: "start", direction: "upstream", Icon: ArrowUpToLine },
+  { terminal: "end", direction: "downstream", Icon: ArrowDownToLine },
+] as const;
+
+function getNodeLabel(editor: Editor, shape: TLShape) {
+  const { props } = shape;
+  if ("title" in props && typeof props.title === "string" && props.title.trim()) return props.title.trim();
+  if ("name" in props && typeof props.name === "string" && props.name.trim()) return props.name.trim();
+  if (shape.type === "sql-result-table") {
+    const { sourceShapeId } = (shape as SQLResultTableShape).props;
+    const source = sourceShapeId && editor.getShape<SQLTextAreaShape>(sourceShapeId as TLShapeId);
+    const name = source && source.type === "sql-text-area" && source.props.name?.trim();
+    return name ? `${name} results` : "Results";
+  }
+}
 
 export function ConnectorLineageMenu(props: Props) {
   const editor = useEditor();
@@ -290,6 +312,9 @@ const PageMenu = track(function PageMenu({ onSelect, highlight }: Props) {
       {!!menus.length &&
         createPortal(
           menus.map(({ id, anchor, box }) => {
+            const arrow = editor.getShape<TLArrowShape>(id);
+            if (arrow?.type !== "arrow") return null;
+            const bindings = getArrowBindings(editor, arrow);
             const dx = clamp(anchor.x, box.minX, box.maxX) - anchor.x;
             const dy = clamp(anchor.y, box.minY, box.maxY) - anchor.y;
             return (
@@ -308,7 +333,7 @@ const PageMenu = track(function PageMenu({ onSelect, highlight }: Props) {
                 )}
                 <div
                   role="group"
-                  aria-label="Select connected nodes"
+                  aria-label="Connector actions"
                   className="kavla-connector-menu"
                   style={{
                     left: box.x,
@@ -322,27 +347,64 @@ const PageMenu = track(function PageMenu({ onSelect, highlight }: Props) {
                   onClick={(event) => event.stopPropagation()}
                   onDoubleClick={(event) => event.stopPropagation()}
                 >
-                  {actions.map(({ direction, label, Icon }) => {
-                    const description =
-                      direction === "all" ? "Select upstream and downstream nodes" : `Select ${direction} nodes`;
-                    return (
-                      <button
-                        key={direction}
-                        type="button"
-                        tabIndex={brush ? -1 : undefined}
-                        aria-label={description}
-                        title={description}
-                        onClick={() => {
-                          onSelect(id, direction);
-                          if (!pinned.current) setFocuses([]);
-                          editor.focus();
-                        }}
-                      >
-                        <Icon size={16} aria-hidden="true" />
-                        <span className="kavla-control-label">{label}</span>
-                      </button>
-                    );
-                  })}
+                  <div className="kavla-connector-menu-row">
+                    {actions.map(({ direction, label, Icon }) => {
+                      const description =
+                        direction === "all" ? "Select upstream and downstream nodes" : `Select ${direction} nodes`;
+                      return (
+                        <button
+                          key={direction}
+                          type="button"
+                          tabIndex={brush ? -1 : undefined}
+                          aria-label={description}
+                          title={description}
+                          onClick={() => {
+                            onSelect(id, direction);
+                            if (!pinned.current) setFocuses([]);
+                            editor.focus();
+                          }}
+                        >
+                          <Icon size={16} aria-hidden="true" />
+                          <span className="kavla-control-label">{label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                  <div className="kavla-connector-menu-row kavla-connector-menu-jumps">
+                    {jumpActions.map(({ terminal, direction, Icon }) => {
+                      const binding = bindings[terminal];
+                      const target = binding && editor.getShape(binding.toId);
+                      const bounds =
+                        target && editor.isShapeInPage(target) && !editor.isShapeHidden(target)
+                          ? editor.getShapeMaskedPageBounds(target)
+                          : undefined;
+                      const label = target && getNodeLabel(editor, target);
+                      const description = label ? `Jump to ${label} (${direction})` : `Jump to ${direction} node`;
+                      return (
+                        <button
+                          key={terminal}
+                          type="button"
+                          disabled={!bounds}
+                          tabIndex={brush ? -1 : undefined}
+                          aria-label={description}
+                          title={description}
+                          onClick={() => {
+                            if (!target || !bounds) return;
+                            if (!editor.isShapeOrAncestorLocked(target)) editor.select(target.id);
+                            editor.zoomToBounds(bounds, {
+                              targetZoom: editor.getZoomLevel(),
+                              animation: { duration: 200 },
+                            });
+                            if (!pinned.current) setFocuses([]);
+                            editor.focus();
+                          }}
+                        >
+                          <Icon size={16} aria-hidden="true" />
+                          <span className="kavla-control-label">{label || `Go ${direction}`}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
                 </div>
               </Fragment>
             );
