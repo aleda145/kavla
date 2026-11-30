@@ -70,7 +70,8 @@ type Client struct {
 	restoredViews   map[string]bool
 
 	historyDone       chan struct{}
-	previousWorkerPID int // Protected by mu.
+	frameSample       *FrameSample // Pending until the next stats history tick. Protected by mu.
+	previousWorkerPID int          // Protected by mu.
 }
 
 func New(ctx context.Context, sources map[string]kavlaconfig.SourceConfig, logf, verbosef func(string, ...interface{}), directories []string, historyPath string, onWorkerFailure func(WorkerFailure)) (*Client, error) {

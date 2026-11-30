@@ -1,4 +1,5 @@
 import {
+  createComputedCache,
   getArrowBindings,
   STROKE_SIZES,
   track,
@@ -40,22 +41,50 @@ function getLineageColor(shape: TLShape | undefined): string {
   }
 }
 
+// A move changes the shape transform, but only changes to these edges need
+// to invalidate the page-wide graph. Each outline tracks its own geometry.
+const lineageEdges = createComputedCache<Editor, LineageEdge[], TLShape>(
+  "Shape lineage edges",
+  (editor, shape) => {
+    if (shape.type === "arrow") {
+      const { start, end } = getArrowBindings(editor, shape as TLArrowShape);
+      if (start && end) return [{ from: start.toId, to: end.toId, arrowId: shape.id }];
+    } else if (shape.type === "data-source" || shape.type === "sql-text-area" || shape.type === "knob") {
+      const { upstreamShapeIds, downstreamShapeIds } = (shape as DataSourceShape | SQLTextAreaShape | KnobShape).props;
+      return [
+        ...(upstreamShapeIds ?? []).map((from) => ({ from: from as TLShapeId, to: shape.id })),
+        ...(downstreamShapeIds ?? []).map((to) => ({ from: shape.id, to: to as TLShapeId })),
+      ];
+    } else if (shape.type === "chart-shape" || shape.type === "sql-result-table" || shape.type === "lens-shape") {
+      const { sourceShapeId } = (shape as ChartShape | SQLResultTableShape | LensShape).props;
+      if (sourceShapeId) return [{ from: sourceShapeId as TLShapeId, to: shape.id }];
+    }
+  },
+  {
+    areRecordsEqual: (a, b) => a.type === b.type && a.props === b.props,
+    areResultsEqual: (a, b) => {
+      if (a === b) return true;
+      if (!a || !b || a.length !== b.length) return false;
+      return a.every((edge, i) => edge.from === b[i].from && edge.to === b[i].to && edge.arrowId === b[i].arrowId);
+    },
+  }
+);
+
 function getLineageShapeIds(editor: Editor): Set<TLShapeId> {
   const selectedIds = new Set(editor.getSelectedShapeIds());
   const highlightedIds = new Set<TLShapeId>();
   if (selectedIds.size === 0) return highlightedIds;
 
-  const shapes = editor.getCurrentPageShapes();
-  const pageIds = new Set(shapes.map((shape) => shape.id));
+  const pageIds = editor.getCurrentPageShapeIds();
   const upstream = new Map<TLShapeId, LineageEdge[]>();
   const downstream = new Map<TLShapeId, LineageEdge[]>();
   const upstreamSeeds = new Set(selectedIds);
   const downstreamSeeds = new Set(selectedIds);
 
-  function addEdge(from: TLShapeId, to: TLShapeId, arrowId?: TLShapeId) {
+  function addEdge(edge: LineageEdge) {
+    const { from, to } = edge;
     // Older documents may retain references to deleted shapes.
     if (!pageIds.has(from) || !pageIds.has(to) || from === to) return;
-    const edge = { from, to, arrowId };
     const outgoing = downstream.get(from) ?? [];
     outgoing.push(edge);
     downstream.set(from, outgoing);
@@ -64,25 +93,14 @@ function getLineageShapeIds(editor: Editor): Set<TLShapeId> {
     upstream.set(to, incoming);
   }
 
-  for (const shape of shapes) {
-    if (shape.type === "arrow") {
-      const bindings = getArrowBindings(editor, shape as TLArrowShape);
-      const from = bindings.start?.toId;
-      const to = bindings.end?.toId;
-      if (from && to) {
-        addEdge(from, to, shape.id);
-        if (selectedIds.has(shape.id)) {
-          upstreamSeeds.add(from);
-          downstreamSeeds.add(to);
-        }
+  for (const id of pageIds) {
+    for (const edge of lineageEdges.get(editor, id) ?? []) {
+      addEdge(edge);
+      const { from, to, arrowId } = edge;
+      if (arrowId && selectedIds.has(arrowId)) {
+        upstreamSeeds.add(from);
+        downstreamSeeds.add(to);
       }
-    } else if (shape.type === "data-source" || shape.type === "sql-text-area" || shape.type === "knob") {
-      const { upstreamShapeIds, downstreamShapeIds } = (shape as DataSourceShape | SQLTextAreaShape | KnobShape).props;
-      for (const id of upstreamShapeIds ?? []) addEdge(id as TLShapeId, shape.id);
-      for (const id of downstreamShapeIds ?? []) addEdge(shape.id, id as TLShapeId);
-    } else if (shape.type === "chart-shape" || shape.type === "sql-result-table" || shape.type === "lens-shape") {
-      const { sourceShapeId } = (shape as ChartShape | SQLResultTableShape | LensShape).props;
-      if (sourceShapeId) addEdge(sourceShapeId as TLShapeId, shape.id);
     }
   }
 

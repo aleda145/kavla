@@ -651,6 +651,10 @@ func (s *Session) EstimateQuery(ctx context.Context, executionEngine, sourceName
 }
 
 // ComputeStats observes the worker without starting it or waiting for SQL.
+func (s *Session) RecordFrameSample(sample compute.FrameSample) {
+	s.engine.RecordFrameSample(sample)
+}
+
 func (s *Session) ComputeStats() compute.Stats {
 	if s.engine == nil {
 		return compute.Stats{State: "standby"}

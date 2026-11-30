@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 
+	"github.com/aleda145/kavla/cli/internal/compute"
 	kavlaconfig "github.com/aleda145/kavla/cli/internal/config"
 	"github.com/aleda145/kavla/cli/internal/session"
 )
@@ -15,6 +16,24 @@ func (s *Server) handleComputeStats(w http.ResponseWriter, r *http.Request) {
 	s.queriesMu.RUnlock()
 	w.Header().Set("Cache-Control", "no-store")
 	writeJSON(w, http.StatusOK, stats)
+}
+
+func (s *Server) handleFrameStats(w http.ResponseWriter, r *http.Request) {
+	var sample compute.FrameSample
+	decoder := json.NewDecoder(http.MaxBytesReader(w, r.Body, 2048))
+	decoder.DisallowUnknownFields()
+	if decoder.Decode(&sample) != nil || decoder.Decode(new(interface{})) != io.EOF ||
+		sample.Frames < 1 || sample.Frames > 10000 || sample.WindowMS <= 0 ||
+		sample.MaxFrameMS <= 0 || sample.MaxFrameMS > sample.WindowMS ||
+		sample.SlowFrames < 0 || sample.SlowFrames > sample.Frames ||
+		sample.WorstAt.IsZero() || len(sample.CanvasState) > 128 {
+		http.Error(w, "Invalid canvas frame sample", http.StatusBadRequest)
+		return
+	}
+	s.queriesMu.RLock()
+	s.queries.RecordFrameSample(sample)
+	s.queriesMu.RUnlock()
+	w.WriteHeader(http.StatusNoContent)
 }
 
 func (s *Server) handleComputeSettings(w http.ResponseWriter, r *http.Request) {
