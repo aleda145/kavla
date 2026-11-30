@@ -4,7 +4,7 @@ import type { ChartSelection } from "./selection";
 import { ScatterMarks } from "./ScatterMarks";
 import { ScatterAxes } from "./ScatterAxes";
 import { SeriesMarks } from "./SeriesMarks";
-import { densityScale, densityOpacity, groupColor } from "./appearance";
+import { densityScale, densityOpacity, groupColor, groupLabel } from "./appearance";
 
 export async function exportNativeChart(
   data: ChartData,
@@ -36,13 +36,13 @@ export async function exportNativeChart(
         </text>
         {data.groups.map((group, i) => (
           <g
-            key={JSON.stringify(group)}
+            key={JSON.stringify(group) ?? "other"}
             transform={`translate(${16 + (i % columns) * 150},${40 + Math.floor(i / columns) * 22})`}
           >
             <rect width={10} height={10} fill={groupColor(group)} stroke="#000" />
             <text x={16} y={9} fontSize={10}>
-              <title>{group ?? "(null)"}</title>
-              {(group ?? "(null)").slice(0, 20)}
+              <title>{groupLabel(group)}</title>
+              {groupLabel(group).slice(0, 20)}
             </text>
           </g>
         ))}

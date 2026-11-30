@@ -1,4 +1,5 @@
 import { interpolateRgbBasis, scaleSequentialLog } from "d3";
+import type { ColorGroup } from "./chart-data";
 
 // The legend and both renderers share the same count-to-color mapping.
 export const densityColors = ["#bfdbfe", "#60a5fa", "#2563eb", "#1e3a8a"];
@@ -17,7 +18,14 @@ export function pointStyle(count: number) {
 }
 
 export const chartPalette = ["#8b5cf6", "#ec4899", "#3b82f6", "#eab308", "#22c55e", "#06b6d4", "#f97316", "#6366f1"];
-export function groupColor(group: string | null | undefined) {
+export function groupLabel(group: ColorGroup) {
+  if (group === undefined) return "Other values";
+  if (group === "Other values") return '"Other values"';
+  return group ?? "(null)";
+}
+
+export function groupColor(group: ColorGroup) {
+  if (group === undefined) return "#94a3b8";
   let hash = 2166136261;
   for (const character of JSON.stringify(group ?? null)) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
   return chartPalette[(hash >>> 0) % chartPalette.length];
