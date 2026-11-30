@@ -7,6 +7,40 @@ import (
 	"time"
 )
 
+// FrameSample summarizes visible editor frames on the browser's monotonic clock.
+type FrameSample struct {
+	Frames      int       `json:"frame_count"`
+	WindowMS    float64   `json:"frame_window_ms"`
+	MaxFrameMS  float64   `json:"max_frame_ms"`
+	SlowFrames  int       `json:"frames_over_50ms"`
+	WorstAt     time.Time `json:"worst_frame_at"`
+	CanvasState string    `json:"canvas_state"`
+}
+
+func (c *Client) RecordFrameSample(sample FrameSample) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	// Browser windows and history ticks use independent clocks. If two arrive
+	// between ticks, preserve their combined rate and the worse of the two gaps.
+	if old := c.frameSample; old != nil {
+		sample.Frames += old.Frames
+		sample.WindowMS += old.WindowMS
+		sample.SlowFrames += old.SlowFrames
+		if old.MaxFrameMS > sample.MaxFrameMS {
+			sample.MaxFrameMS, sample.WorstAt, sample.CanvasState = old.MaxFrameMS, old.WorstAt, old.CanvasState
+		}
+	}
+	c.frameSample = &sample
+}
+
+func (c *Client) takeFrameSample() *FrameSample {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	sample := c.frameSample
+	c.frameSample = nil
+	return sample
+}
+
 type Stats struct {
 	State           string   `json:"state"`
 	PID             int      `json:"pid,omitempty"`
@@ -68,7 +102,7 @@ func (c *Client) startStatsHistory(path string) error {
 	var previousPID int
 	var previousTime time.Time
 	var previousCPU time.Duration
-	record := func() error {
+	record := func(sample *FrameSample) error {
 		stats := c.Stats()
 		now := time.Now()
 		if stats.PID != 0 {
@@ -91,9 +125,10 @@ func (c *Client) startStatsHistory(path string) error {
 		return encoder.Encode(struct {
 			Timestamp time.Time `json:"timestamp"`
 			Stats
-		}{now.UTC(), stats})
+			*FrameSample
+		}{now.UTC(), stats, sample})
 	}
-	if err := record(); err != nil {
+	if err := record(nil); err != nil {
 		_ = file.Close()
 		return err
 	}
@@ -111,9 +146,14 @@ func (c *Client) startStatsHistory(path string) error {
 		for {
 			select {
 			case <-c.ctx.Done():
+				if sample := c.takeFrameSample(); sample != nil {
+					if err := record(sample); err != nil {
+						c.logf("Append final canvas frame stats: %v", err)
+					}
+				}
 				return
 			case <-ticker.C:
-				err := record()
+				err := record(c.takeFrameSample())
 				if err != nil && !failed {
 					c.logf("Append DuckDB stats history: %v", err)
 				}

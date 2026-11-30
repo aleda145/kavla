@@ -245,6 +245,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
   // Build occupancy once, then maintain it from changes. Placement never runs
   // ELK or walks the existing DAG; only the new batch is dependency-ordered.
   const occupied = new Map<TLShapeId, Bounds>();
+  const dirtyStrokes = new Set<TLShapeId>();
   const paths = new Map<TLShapeId, Route>();
   const names = new Map<string, TLShapeId>();
   const seen = new Set(editor.getCurrentPageShapes().map((shape) => shape.id));
@@ -318,6 +319,13 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
     return upstream && box ? directionBetween(upstream, box) : (flow.get(id) ?? "RIGHT");
   };
   const insert = (shape: TLShape, inputs: TLShapeId[], canContinue: () => boolean) => {
+    // Drawing changes a stroke on every pointer move. Only placement needs
+    // its latest obstacle bounds, so measure each changed stroke once here.
+    for (const id of dirtyStrokes) {
+      const stroke = editor.getShape(id);
+      if (stroke) index(stroke);
+    }
+    dirtyStrokes.clear();
     const box = occupied.get(shape.id);
     if (!box) return;
     const bindings = editor.getBindingsToShape<TLArrowBinding>(shape.id, "arrow");
@@ -551,7 +559,8 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
         beforeSize.w !== afterSize.w ||
         beforeSize.h !== afterSize.h;
       // Native text/drawings can change bounds without explicit dimensions.
-      if (geometryChanged || !nodeTypes.has(after.type)) index(after);
+      if (after.type === "draw" || after.type === "highlight") dirtyStrokes.add(after.id);
+      else if (geometryChanged || !nodeTypes.has(after.type)) index(after);
       else if (after.type === "sql-text-area" || after.type === "data-source") {
         names.set(String((after.props as { name: string }).name).toLowerCase(), after.id);
       }
@@ -585,6 +594,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
       if (binding.type === "arrow") dirtyArrows.add(binding.fromId);
     }),
     editor.sideEffects.registerAfterDeleteHandler("shape", (shape) => {
+      dirtyStrokes.delete(shape.id);
       occupied.delete(shape.id);
       paths.delete(shape.id);
       pending.delete(shape.id);

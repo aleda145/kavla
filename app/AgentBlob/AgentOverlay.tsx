@@ -158,7 +158,11 @@ function AgentChatOverlay() {
   const chatPanelRef = useRef<HTMLElement>(null);
   const endRef = useRef<HTMLDivElement>(null);
   const agent = useValue("Kavla agent", () => getAgentChat(editor), [editor]);
-  const canvasBadges = useValue("Kavla agent canvas references", () => getCanvasBadges(editor), [editor]);
+  const isOpen = isMobile ? isMobileOpen : (agent?.props.isOpen ?? false);
+  const canvasBadges = useValue("Kavla agent canvas references", () => (isOpen ? getCanvasBadges(editor) : []), [
+    editor,
+    isOpen,
+  ]);
   const selectedIds = useValue("Kavla agent selection", () => editor.getSelectedShapeIds(), [editor]);
   const selectedBadges = canvasBadges.filter((badge) => selectedIds.includes(badge.id as TLShapeId));
   const badgesById = useMemo(() => new Map(canvasBadges.map((badge) => [badge.id, badge])), [canvasBadges]);
@@ -253,7 +257,6 @@ function AgentChatOverlay() {
     });
   };
   const ready = agentStatus.state === "ready";
-  const isOpen = isMobile ? isMobileOpen : (agent?.props.isOpen ?? false);
   const toggleChat = () => {
     if (isMobile) {
       if (!isOpen) createOrFocusAgentChat(editor);

@@ -43,6 +43,16 @@ export const KavlaArrowShapeUtil = ArrowShapeUtil.configure({
 export class KavlaArrowBindingUtil extends ArrowBindingUtil {
   private laneNodes = new Set<TLShapeId>();
 
+  private waitingForDrag = false;
+
+  private finishDragRouting = () => {
+    if (this.editor.inputs.isDragging) return;
+    this.editor.off("tick", this.finishDragRouting);
+    this.waitingForDrag = false;
+    // This pass only adjusts derived lanes after the user's move.
+    this.editor.run(() => this.onOperationComplete(), { history: "ignore" });
+  };
+
   private queueLanes(binding: TLArrowBinding) {
     if (isRoutingConnectorLanes(this.editor)) return;
     if (!this.isKavlaConnectorArrow(binding.fromId)) return;
@@ -56,6 +66,15 @@ export class KavlaArrowBindingUtil extends ArrowBindingUtil {
 
   override onOperationComplete(): void {
     if (!this.laneNodes.size) return;
+    // Bound arrows follow their targets throughout a drag. Repack overlapping
+    // lanes once the gesture ends, including when its last move was cancelled.
+    if (this.editor.inputs.isDragging) {
+      if (!this.waitingForDrag) {
+        this.waitingForDrag = true;
+        this.editor.on("tick", this.finishDragRouting);
+      }
+      return;
+    }
     const nodes = this.laneNodes;
     this.laneNodes = new Set();
     routeConnectorLanes(this.editor, nodes);
