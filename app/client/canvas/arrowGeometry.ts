@@ -6,6 +6,10 @@ export type Route = { id: TLShapeId; ends: Set<TLShapeId>; points: Point[] };
 const arrowGap = 20;
 
 export function hitsBox(a: Point, b: Point, box: Bounds, padding: number): boolean {
+  return clipSegmentToBox(a, b, box, padding) !== undefined;
+}
+
+export function clipSegmentToBox(a: Point, b: Point, box: Bounds, padding = 0): [number, number] | undefined {
   // Clip the segment to the padded rectangle (also handles diagonal arrows).
   let enter = 0;
   let exit = 1;
@@ -14,16 +18,16 @@ export function hitsBox(a: Point, b: Point, box: Bounds, padding: number): boole
     const max = box[axis] + (axis === "x" ? box.w : box.h) + padding;
     const delta = b[axis] - a[axis];
     if (Math.abs(delta) < 0.000001) {
-      if (a[axis] < min || a[axis] > max) return false;
+      if (a[axis] < min || a[axis] > max) return;
     } else {
       const first = (min - a[axis]) / delta;
       const last = (max - a[axis]) / delta;
       enter = Math.max(enter, Math.min(first, last));
       exit = Math.min(exit, Math.max(first, last));
-      if (enter > exit) return false;
+      if (enter > exit) return;
     }
   }
-  return true;
+  return [enter, exit];
 }
 
 export function readRoute(editor: Editor, id: TLShapeId): Route | undefined {
