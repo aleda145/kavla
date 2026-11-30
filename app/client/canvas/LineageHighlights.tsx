@@ -15,6 +15,9 @@ import type { KnobShape } from "../../Knob/knob-types";
 import type { ChartShape } from "../../Chart/chart-shape-types";
 import type { SQLResultTableShape } from "../../SQLResultArea/sql-result-table-types";
 import type { LensShape } from "../../Lens/lens-shape-types";
+import { ConnectorLineageMenu } from "./ConnectorLineageMenu";
+
+export type LineageDirection = "upstream" | "downstream" | "all";
 
 interface LineageEdge {
   from: TLShapeId;
@@ -40,8 +43,8 @@ function getLineageColor(shape: TLShape | undefined): string {
   }
 }
 
-function getLineageShapeIds(editor: Editor): Set<TLShapeId> {
-  const selectedIds = new Set(editor.getSelectedShapeIds());
+function getLineageShapeIds(editor: Editor, seeds: readonly TLShapeId[], direction: LineageDirection): Set<TLShapeId> {
+  const selectedIds = new Set(seeds);
   const highlightedIds = new Set<TLShapeId>();
   if (selectedIds.size === 0) return highlightedIds;
 
@@ -105,8 +108,8 @@ function getLineageShapeIds(editor: Editor): Set<TLShapeId> {
 
   // Keep the walks separate: an ancestor's other outputs and a descendant's
   // other inputs are not part of the selected node's lineage.
-  walk(upstreamSeeds, upstream, "from");
-  walk(downstreamSeeds, downstream, "to");
+  if (direction !== "downstream") walk(upstreamSeeds, upstream, "from");
+  if (direction !== "upstream") walk(downstreamSeeds, downstream, "to");
   return highlightedIds;
 }
 
@@ -116,7 +119,13 @@ const LineageOutline = track(function LineageOutline({ shape }: { shape: TLShape
   return editor.getShapeUtil(shape).indicator(shape);
 });
 
-const LineageHighlight = track(function LineageHighlight({ shapeId }: { shapeId: TLShapeId }) {
+const LineageHighlight = track(function LineageHighlight({
+  shapeId,
+  focused,
+}: {
+  shapeId: TLShapeId;
+  focused?: boolean;
+}) {
   const editor = useEditor();
   const shape = editor.getShape(shapeId);
   if (!shape) return null;
@@ -132,13 +141,13 @@ const LineageHighlight = track(function LineageHighlight({ shapeId }: { shapeId:
     const normalWidth = STROKE_SIZES[arrow.props.size] * arrow.props.scale;
     // Clamp the added emphasis in screen pixels, while following the original
     // stroke at high zoom so the highlight never disappears underneath it.
-    const extraScreenWidth = Math.min(1.25, Math.max(0.5, zoom));
+    const extraScreenWidth = focused ? 3 : Math.min(1.25, Math.max(0.5, zoom));
     arrowStrokeWidth = Math.max(1, normalWidth * zoom + extraScreenWidth) / zoom;
   }
 
   return (
     <svg
-      className={`tl-overlays__item kavla-lineage-highlight${shape.type === "arrow" ? " kavla-lineage-arrow" : ""}`}
+      className={`tl-overlays__item kavla-lineage-highlight${shape.type === "arrow" ? " kavla-lineage-arrow" : ""}${focused ? " kavla-lineage-focused" : ""}`}
       aria-hidden="true"
       style={{
         transform: editor.getShapePageTransform(shape).toCssString(),
@@ -155,7 +164,11 @@ const LineageHighlight = track(function LineageHighlight({ shapeId }: { shapeId:
 
 export function LineageHighlights() {
   const editor = useEditor();
-  const lineageIds = useValue("Selected shape lineage", () => getLineageShapeIds(editor), [editor]);
+  const lineageIds = useValue(
+    "Selected shape lineage",
+    () => getLineageShapeIds(editor, editor.getSelectedShapeIds(), "all"),
+    [editor]
+  );
   const visibleIds = useValue(
     "Visible lineage shapes",
     () => {
@@ -165,5 +178,20 @@ export function LineageHighlights() {
     [editor, lineageIds]
   );
 
-  return visibleIds.map((shapeId) => <LineageHighlight key={shapeId} shapeId={shapeId} />);
+  function selectBranch(arrowId: TLShapeId, direction: LineageDirection) {
+    const ids = [...getLineageShapeIds(editor, [arrowId], direction)].filter((id) => {
+      const shape = editor.getShape(id);
+      return shape && shape.type !== "arrow" && !editor.isShapeHidden(shape) && !editor.isShapeOrAncestorLocked(shape);
+    });
+    editor.setSelectedShapes(ids);
+  }
+
+  return (
+    <>
+      {visibleIds.map((shapeId) => (
+        <LineageHighlight key={shapeId} shapeId={shapeId} />
+      ))}
+      <ConnectorLineageMenu onSelect={selectBranch} highlight={(id) => <LineageHighlight shapeId={id} focused />} />
+    </>
+  );
 }
