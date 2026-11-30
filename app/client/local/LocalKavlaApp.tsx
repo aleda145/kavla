@@ -49,7 +49,7 @@ import { QueryScheduler } from "../../SQLTextArea/QueryScheduler";
 import source from "../../util/source.svg";
 import sql from "../../util/sql.svg";
 import { SourceTextAreaTool } from "../../DataSource/DataSourceTool";
-import { KavlaArrowBindingUtil, KavlaArrowShapeUtil } from "../KavlaArrowShapeUtil";
+import { excludeConnectorsFromSelection, KavlaArrowBindingUtil, KavlaArrowShapeUtil } from "../KavlaArrowShapeUtil";
 import { getBookmarkAsset } from "../getBookmarkAsset";
 import { enableRightClickDragPan } from "../canvas/enableRightClickDragPan";
 import { useCanvasFileDrop } from "../canvas/useCanvasFileDrop";
@@ -629,6 +629,8 @@ function SessionLifecycle({ session }: { session: KavlaLocalSession | null }) {
   const onMount = useCallback(
     async (editor: Editor) => {
       editorRef.current = editor;
+      for (const cleanup of shapeSideEffectCleanupRef.current) cleanup();
+      shapeSideEffectCleanupRef.current = [excludeConnectorsFromSelection(editor)];
       applyCanvasPreferences(editor);
       rightDragCleanupRef.current?.();
       rightDragCleanupRef.current = enableRightClickDragPan(editor);
@@ -668,8 +670,7 @@ function SessionLifecycle({ session }: { session: KavlaLocalSession | null }) {
         isReadonly: !loadedRef.current || getCanvasConnection().status !== "ready" || loadingDocumentRef.current,
       });
 
-      for (const cleanup of shapeSideEffectCleanupRef.current) cleanup();
-      shapeSideEffectCleanupRef.current = [
+      shapeSideEffectCleanupRef.current.push(
         registerAutoPlacement(editor, () => loadedRef.current && !loadingDocumentRef.current),
         editor.sideEffects.registerAfterDeleteHandler("shape", (shape) => {
           if (loadingDocumentRef.current || !loadedRef.current) return;
@@ -708,8 +709,8 @@ function SessionLifecycle({ session }: { session: KavlaLocalSession | null }) {
               stale: false,
             },
           };
-        }),
-      ];
+        })
+      );
 
       storeCleanupRef.current?.();
       const queueCanvasStage = () => {
