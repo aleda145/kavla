@@ -62,11 +62,12 @@ body.room-canvas-active {
   z-index: var(--layer-canvas-overlays);
   display: flex;
   flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
   background: white;
   color: black;
   border: 2px solid black;
   border-radius: 6px;
-  padding: 2px;
   pointer-events: auto;
 }
 
@@ -80,46 +81,46 @@ body.room-canvas-active {
 }
 
 .kavla-connector-menu-row {
-  display: flex;
+  --connector-actions: 3;
+  display: grid;
+  grid-template-columns: minmax(56px, max-content) repeat(var(--connector-actions), minmax(0, 1fr));
   flex: 1;
   min-height: 0;
+  font:
+    600 12px/16px Inter,
+    sans-serif;
+}
+
+.kavla-connector-menu-label {
+  align-self: center;
+  padding-inline: 8px 10px;
+  color: #475569;
+  white-space: nowrap;
 }
 
 .kavla-connector-menu-jumps {
+  --connector-actions: 2;
   border-top: 1px solid #e2e8f0;
 }
 
 .kavla-connector-menu button {
   display: flex;
-  flex: 1 1 auto;
+  min-width: 0;
   align-items: center;
   justify-content: center;
-  gap: 4px;
-  padding: 4px 6px;
-  border-radius: 3px;
-  font:
-    600 12px/16px Inter,
-    sans-serif;
+  padding: 0 4px;
+  font: inherit;
   white-space: nowrap;
   cursor: pointer;
 }
 
 .kavla-connector-menu button:enabled:is(:hover, :focus-visible) {
   background: #e2e8f0;
+  outline: none;
 }
 
-.kavla-connector-menu-jumps button {
-  flex: 1 1 0;
-  min-width: 0;
-}
-
-.kavla-connector-menu-jumps svg {
-  flex-shrink: 0;
-}
-
-.kavla-connector-menu-jumps .kavla-control-label {
-  overflow: hidden;
-  text-overflow: ellipsis;
+html[data-kavla-just-icons] .kavla-connector-menu-row {
+  grid-template-columns: repeat(var(--connector-actions), minmax(0, 1fr));
 }
 
 .kavla-connector-menu button:disabled {
