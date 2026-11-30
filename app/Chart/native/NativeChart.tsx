@@ -34,7 +34,7 @@ import {
   BarChart3,
   AreaChart,
 } from "lucide-react";
-import { densityScale, densityOpacity, groupColor } from "./appearance";
+import { densityScale, densityOpacity, groupColor, groupLabel } from "./appearance";
 import "./native-scatter.css";
 import { Priority } from "@uwdata/mosaic-core";
 import { barAggregations, barAggregationLabels, type BarAggregation, type ChartShape } from "../chart-shape-types";
@@ -760,14 +760,16 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
 
   const errorText = sourceInfo.error || (source && error);
   const chartNotice = selectionError || saved.error || (currentPlot?.valid ? errorText : null);
+  const autoRenderer = useMemo(() => {
+    let shapes = 0;
+    for (const mark of currentPlot?.marks ?? []) {
+      shapes += mark.groups?.length ?? 1;
+      if (shapes >= 1000) return "canvas";
+    }
+    return "svg";
+  }, [currentPlot]);
   const renderer =
-    shape.meta.nativeRenderer === "svg"
-      ? "svg"
-      : shape.meta.nativeRenderer === "canvas"
-        ? "canvas"
-        : (currentPlot?.marks.length ?? 0) < 1000
-          ? "svg"
-          : "canvas";
+    shape.meta.nativeRenderer === "svg" ? "svg" : shape.meta.nativeRenderer === "canvas" ? "canvas" : autoRenderer;
   const maximum = useMemo(
     () => currentPlot?.marks.reduce((max, mark) => Math.max(max, mark.count), 1) ?? 1,
     [currentPlot]
@@ -1200,9 +1202,9 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                   aria-label={`Color: ${shape.props.color}`}
                 >
                   {currentPlot?.groups.map((group) => (
-                    <span key={JSON.stringify(group)} title={group ?? "(null)"}>
+                    <span key={JSON.stringify(group) ?? "other"} title={groupLabel(group)}>
                       <i style={{ background: groupColor(group) }} />
-                      {group ?? "(null)"}
+                      {groupLabel(group)}
                     </span>
                   ))}
                 </div>

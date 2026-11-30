@@ -2,6 +2,7 @@ import { memo, useEffect, useId, useMemo, useRef } from "react";
 import { selectsPoint, type ChartSelection, type Point } from "./selection";
 import type { chartGeometry } from "./geometry";
 import type { ScatterPlan } from "./planner";
+import type { ColorGroup } from "./chart-data";
 import { densityScale, densityOpacity, pointStyle, groupColor } from "./appearance";
 
 export type Mark = Point & {
@@ -9,9 +10,10 @@ export type Mark = Point & {
   xValue?: string | null;
   yValue?: string;
   group?: string | null;
+  colorValue?: string | null;
   run?: number;
   y0?: number;
-  groups?: { key: string | null; count: number }[];
+  groups?: { key: ColorGroup; count: number }[];
 };
 export const ScatterMarks = memo(function ScatterMarks({
   marks,

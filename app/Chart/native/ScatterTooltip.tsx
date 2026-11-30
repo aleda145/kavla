@@ -11,7 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useValue, type Editor, type TLShapeId } from "tldraw";
-import { pointStyle, groupColor } from "./appearance";
+import { pointStyle, groupColor, groupLabel } from "./appearance";
 import { barRectangles, type selectionBounds, type chartGeometry } from "./geometry";
 import type { ScatterPlan } from "./planner";
 import type { Mark } from "./ScatterMarks";
@@ -262,15 +262,15 @@ export const ScatterTooltip = memo(function ScatterTooltip({
               {data?.groups.length && plan.mode === "points" ? (
                 <p>
                   <i className="kavla-chart__swatch" style={{ background: groupColor(mark.group) }} />
-                  {mark.group ?? "(null)"}
+                  {groupLabel(mark.colorValue === undefined ? mark.group : mark.colorValue)}
                 </p>
               ) : null}
               {mark.groups && (
                 <div className="kavla-chart__tooltip-groups">
                   {mark.groups.slice(0, 5).map((group) => (
-                    <p key={JSON.stringify(group.key)}>
+                    <p key={JSON.stringify(group.key) ?? "other"}>
                       <i className="kavla-chart__swatch" style={{ background: groupColor(group.key) }} />
-                      {group.key ?? "(null)"}: {Number(group.count).toLocaleString()}
+                      {groupLabel(group.key)}: {Number(group.count).toLocaleString()}
                     </p>
                   ))}
                   {mark.groups.length > 5 && <p>+{mark.groups.length - 5} more groups</p>}
