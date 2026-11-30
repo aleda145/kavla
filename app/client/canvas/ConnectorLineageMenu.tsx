@@ -135,14 +135,14 @@ function placeMenus(editor: Editor, focuses: Focus[], width: number, height: num
 }
 
 const actions = [
-  { direction: "upstream", label: "Upstream", Icon: ArrowUp },
-  { direction: "downstream", label: "Downstream", Icon: ArrowDown },
+  { direction: "upstream", label: "Up", Icon: ArrowUp },
+  { direction: "downstream", label: "Down", Icon: ArrowDown },
   { direction: "all", label: "All", Icon: ArrowUpDown },
 ] as const;
 
 const jumpActions = [
-  { terminal: "start", direction: "upstream", Icon: ArrowUpToLine },
-  { terminal: "end", direction: "downstream", Icon: ArrowDownToLine },
+  { terminal: "start", direction: "upstream", label: "Up", Icon: ArrowUpToLine },
+  { terminal: "end", direction: "downstream", label: "Down", Icon: ArrowDownToLine },
 ] as const;
 
 function getNodeLabel(editor: Editor, shape: TLShape) {
@@ -302,7 +302,7 @@ const PageMenu = track(function PageMenu({ onSelect, highlight }: Props) {
   );
   if (!visible.length) return null;
   const viewport = editor.getViewportScreenBounds();
-  const menuWidth = Math.min(justIcons ? 106 : 254, Math.max(1, viewport.w - 2 * menuGap));
+  const menuWidth = Math.min(justIcons ? 106 : 196, Math.max(1, viewport.w - 2 * menuGap));
   const menus = placeMenus(editor, visible, viewport.w, viewport.h, menuWidth);
   return (
     <>
@@ -347,7 +347,10 @@ const PageMenu = track(function PageMenu({ onSelect, highlight }: Props) {
                   onClick={(event) => event.stopPropagation()}
                   onDoubleClick={(event) => event.stopPropagation()}
                 >
-                  <div className="kavla-connector-menu-row">
+                  <div role="group" aria-label="Select" className="kavla-connector-menu-row">
+                    <span className="kavla-control-label kavla-connector-menu-label" aria-hidden="true">
+                      Select
+                    </span>
                     {actions.map(({ direction, label, Icon }) => {
                       const description =
                         direction === "all" ? "Select upstream and downstream nodes" : `Select ${direction} nodes`;
@@ -364,22 +367,25 @@ const PageMenu = track(function PageMenu({ onSelect, highlight }: Props) {
                             editor.focus();
                           }}
                         >
-                          <Icon size={16} aria-hidden="true" />
+                          <Icon className="kavla-icon-only" size={16} aria-hidden="true" />
                           <span className="kavla-control-label">{label}</span>
                         </button>
                       );
                     })}
                   </div>
-                  <div className="kavla-connector-menu-row kavla-connector-menu-jumps">
-                    {jumpActions.map(({ terminal, direction, Icon }) => {
+                  <div role="group" aria-label="Jump" className="kavla-connector-menu-row kavla-connector-menu-jumps">
+                    <span className="kavla-control-label kavla-connector-menu-label" aria-hidden="true">
+                      Jump
+                    </span>
+                    {jumpActions.map(({ terminal, direction, label, Icon }) => {
                       const binding = bindings[terminal];
                       const target = binding && editor.getShape(binding.toId);
                       const bounds =
                         target && editor.isShapeInPage(target) && !editor.isShapeHidden(target)
                           ? editor.getShapeMaskedPageBounds(target)
                           : undefined;
-                      const label = target && getNodeLabel(editor, target);
-                      const description = label ? `Jump to ${label} (${direction})` : `Jump to ${direction} node`;
+                      const name = target && getNodeLabel(editor, target);
+                      const description = name ? `Jump to ${name} (${direction})` : `Jump to ${direction} node`;
                       return (
                         <button
                           key={terminal}
@@ -399,8 +405,8 @@ const PageMenu = track(function PageMenu({ onSelect, highlight }: Props) {
                             editor.focus();
                           }}
                         >
-                          <Icon size={16} aria-hidden="true" />
-                          <span className="kavla-control-label">{label || `Go ${direction}`}</span>
+                          <Icon className="kavla-icon-only" size={16} aria-hidden="true" />
+                          <span className="kavla-control-label">{label}</span>
                         </button>
                       );
                     })}
