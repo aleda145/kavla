@@ -61,6 +61,7 @@ body.room-canvas-active {
   left: 0;
   z-index: var(--layer-canvas-overlays);
   display: flex;
+  flex-direction: column;
   background: white;
   color: black;
   border: 2px solid black;
@@ -78,6 +79,16 @@ body.room-canvas-active {
   pointer-events: none;
 }
 
+.kavla-connector-menu-row {
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+.kavla-connector-menu-jumps {
+  border-top: 1px solid #e2e8f0;
+}
+
 .kavla-connector-menu button {
   display: flex;
   flex: 1 1 auto;
@@ -93,8 +104,27 @@ body.room-canvas-active {
   cursor: pointer;
 }
 
-.kavla-connector-menu button:is(:hover, :focus-visible) {
+.kavla-connector-menu button:enabled:is(:hover, :focus-visible) {
   background: #e2e8f0;
+}
+
+.kavla-connector-menu-jumps button {
+  flex: 1 1 0;
+  min-width: 0;
+}
+
+.kavla-connector-menu-jumps svg {
+  flex-shrink: 0;
+}
+
+.kavla-connector-menu-jumps .kavla-control-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.kavla-connector-menu button:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 @theme inline {
