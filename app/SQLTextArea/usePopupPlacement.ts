@@ -1,7 +1,9 @@
 import { useLayoutEffect, useState, type RefObject } from "react";
 import { useEditor, type TLShapeId } from "tldraw";
+import { getTooltipSidePositions } from "./tooltip-position";
 
 type Rect = { left: number; top: number; right: number; bottom: number };
+const popupGap = 8;
 
 function overlap(a: Rect, b: Rect) {
   return (
@@ -18,7 +20,7 @@ export function findPopupPosition(
   viewport: { w: number; h: number },
   preferred?: Rect
 ) {
-  const gap = 8;
+  const gap = popupGap;
   const maxLeft = Math.max(gap, viewport.w - width - gap);
   const maxTop = Math.max(gap, viewport.h - height - gap);
   let best = { left: gap, top: gap };
@@ -85,7 +87,8 @@ export function findPopupPosition(
 export function usePopupPlacement(
   anchor: HTMLElement | null,
   popup: RefObject<HTMLDivElement | null>,
-  ownerShapeId: TLShapeId
+  ownerShapeId: TLShapeId,
+  besideOwner = false
 ) {
   const editor = useEditor();
   const [position, setPosition] = useState({ left: 0, top: 0 });
@@ -114,15 +117,18 @@ export function usePopupPlacement(
       if (parentPopup && parentPopup !== element && !parentPopup.hasAttribute("data-sql-popup-pinned")) {
         obstacles.push(parentPopup.getBoundingClientRect());
       }
+      if (besideOwner && ownerBounds) {
+        const { leftEdge, rightEdge } = getTooltipSidePositions(ownerBounds, popupGap);
+        const sideWidth = Math.floor(Math.max(rightEdge, viewport.w - leftEdge) - popupGap);
+        // Fit on the side when a narrower panel still has room for column names.
+        element.style.maxWidth = sideWidth >= 160 ? `${sideWidth}px` : "";
+      }
       const rect = element.getBoundingClientRect();
-      const next = findPopupPosition(
-        anchor.getBoundingClientRect(),
-        rect.width,
-        rect.height,
-        obstacles,
-        viewport,
-        ownerBounds
-      );
+      const anchorBounds = anchor.getBoundingClientRect();
+      const next =
+        besideOwner && ownerBounds
+          ? findPositionBesideNode(anchorBounds, ownerBounds, rect, obstacles, viewport)
+          : findPopupPosition(anchorBounds, rect.width, rect.height, obstacles, viewport, ownerBounds);
       setPosition((previous) => (previous.left === next.left && previous.top === next.top ? previous : next));
     };
     const schedule = () => {
@@ -142,7 +148,31 @@ export function usePopupPlacement(
       window.removeEventListener("resize", schedule);
       window.removeEventListener("scroll", schedule, true);
     };
-  }, [anchor, popup, editor, ownerShapeId]);
+  }, [anchor, popup, editor, ownerShapeId, besideOwner]);
 
   return position;
+}
+
+function findPositionBesideNode(
+  anchor: Rect,
+  owner: Rect,
+  popup: DOMRect,
+  obstacles: Rect[],
+  viewport: { w: number; h: number }
+) {
+  const gap = popupGap;
+  const top = Math.max(gap, Math.min(anchor.top, viewport.h - popup.height - gap));
+  const { leftEdge, rightEdge } = getTooltipSidePositions(owner, gap);
+  const candidates = [Math.max(gap, leftEdge), Math.min(viewport.w - gap, rightEdge) - popup.width].filter(
+    (left) => left >= gap && left + popup.width <= viewport.w - gap
+  );
+  const covered = (left: number) => {
+    const rect = { left, top, right: left + popup.width, bottom: top + popup.height };
+    return obstacles.reduce((area, obstacle) => area + overlap(rect, obstacle), 0);
+  };
+  if (candidates.length) {
+    const left = candidates.reduce((best, candidate) => (covered(candidate) < covered(best) ? candidate : best));
+    return { left, top };
+  }
+  return findPopupPosition(anchor, popup.width, popup.height, [owner, ...obstacles], viewport);
 }

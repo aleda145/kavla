@@ -129,6 +129,8 @@ export const LazySQLEditor = ({
       }}
       onBlur={(e) => {
         if (e.currentTarget.contains(e.relatedTarget) || activeCodeEditor.get() !== instance) return;
+        // Clicking the picker background or scrollbar can blur its search field.
+        if (!e.relatedTarget && e.currentTarget.querySelector("[data-column-picker]")) return;
         rememberScrollPosition();
         pointer.current = null;
         activeCodeEditor.set(null);
