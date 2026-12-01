@@ -1,4 +1,5 @@
 import { ast, Dialect, parse, tokenize } from "@polyglot-sql/sdk";
+import { ChangeSet, Text, type ChangeSpec } from "@codemirror/state";
 import { DuckDBDialect } from "./duckdb-dialect";
 import { mapKnobParameters } from "../Knob/knobSQL";
 import { quoteIdentifier } from "../src/duckdb/sql";
@@ -6,6 +7,10 @@ import { quoteIdentifier } from "../src/duckdb/sql";
 const keywords = new Set(DuckDBDialect.spec.keywords?.toLowerCase().split(/\s+/));
 
 type ProjectionToken = { from: number; to: number; text: string };
+export type PickerExpression = { id: string; label: string; sql: string; sourceColumn: string; aliased: boolean };
+// A SQL identifier cannot contain NUL. Keep authored rows distinct even when
+// their alias matches an input name or two expressions differ only in case.
+export const projectionKey = (name: string) => (name.startsWith("\0") ? name : name.toLowerCase());
 type RemovableColumn = {
   index: number;
   tokens: ProjectionToken[];
@@ -14,7 +19,7 @@ type RemovableColumn = {
   nextColumn?: ProjectionToken;
 };
 
-export function readColumnProjection(sql: string) {
+function parseColumnProjection(sql: string, columns?: { name: string }[]) {
   // Keep offsets identical when making Kavla's knobs parseable.
   const withKnobs = sql.includes("{") ? mapKnobParameters(sql, (name) => "0".repeat(name.length + 2)) : sql;
   const input = withKnobs.replaceAll("\r", "\n");
@@ -22,53 +27,70 @@ export function readColumnProjection(sql: string) {
   const root = parsed.ast?.[0];
   if (!parsed.success || parsed.ast?.length !== 1 || !root || !("select" in root)) return null;
   const query: ast.ExpressionInner<"select"> = root.select;
-  const source = query.from?.expressions[0];
-  if (
-    !source ||
-    !("table" in source) ||
-    query.from?.expressions.length !== 1 ||
-    source.table.catalog ||
-    source.table.schema ||
-    source.table.column_aliases?.length ||
-    query.with ||
-    query.joins.length ||
-    query.lateral_views.length ||
-    query.group_by ||
-    query.having ||
-    query.into ||
-    ast.getAggregateFunctions(root).length
-  )
-    return null;
+  if (query.into) return null;
+  const firstSource = query.from?.expressions[0];
+  const singleInput =
+    firstSource &&
+    "table" in firstSource &&
+    query.from?.expressions.length === 1 &&
+    !query.with &&
+    !query.joins.length &&
+    !query.lateral_views.length &&
+    !firstSource.table.catalog &&
+    !firstSource.table.schema &&
+    !firstSource.table.column_aliases?.length;
+  const source = singleInput ? firstSource.table : undefined;
 
   // SDK spans count Unicode code points. CodeMirror transactions use UTF-16 offsets.
   const offsets = [0];
   for (const char of sql) offsets.push(offsets[offsets.length - 1] + char.length);
-  const tokens = tokenize(input, Dialect.DuckDB).tokens?.map(({ span }) => {
+  const statement = tokenize(input, Dialect.DuckDB).tokens?.map(({ span }) => {
     const from = offsets[span.start];
     const to = offsets[span.end];
     return { from, to, text: input.slice(from, to).toUpperCase() };
   });
-  if (!tokens || tokens[0]?.text !== "SELECT") return null;
-  // Only accept one outer FROM. A FROM inside EXTRACT(...) is part of the expression.
+  if (!statement) return null;
   let depth = 0;
+  const select = statement.findIndex(({ text }) => {
+    if (text === "(") depth++;
+    if (text === ")") depth--;
+    return depth === 0 && text === "SELECT";
+  });
+  if (select < 0) return null;
+  const tokens = statement.slice(select);
+  // Only accept one outer FROM. A FROM inside EXTRACT(...) is part of the expression.
   let fromIndex = -1;
   const commas: number[] = [];
   const sortTerms: number[] = [];
-  let firstItemIndex = /^(DISTINCT|ALL)$/.test(tokens[1].text) ? 2 : 1;
+  const groupTerms: number[] = [];
+  let firstItemIndex = /^(DISTINCT|ALL)$/.test(tokens[1]?.text) ? 2 : 1;
   for (const [index, token] of tokens.entries()) {
-    if (token.text === "SELECT" && index > 0) return null;
+    if (token.text === "SELECT" && depth === 0 && index > 0) return null;
     if (token.text === "FROM" && depth === 0) {
       if (fromIndex !== -1) return null;
       fromIndex = index;
     }
+    if (
+      !firstSource &&
+      depth === 0 &&
+      fromIndex === -1 &&
+      ["WHERE", "ORDER", "LIMIT", "OFFSET", "QUALIFY", "WINDOW", ";"].includes(token.text)
+    )
+      fromIndex = index;
     if (token.text === "," && depth === 0 && fromIndex === -1) commas.push(index);
     if (depth === 0 && fromIndex !== -1) {
       if (token.text === "ORDER" && tokens[index + 1]?.text === "BY") sortTerms.push(index + 2);
       if (token.text === "," && sortTerms.length) sortTerms.push(index + 1);
+      if (token.text === "GROUP" && tokens[index + 1]?.text === "BY") groupTerms.push(index + 2);
+      if (token.text === "," && groupTerms.length && !sortTerms.length) groupTerms.push(index + 1);
     }
     if (["(", "[", "{"].includes(token.text)) depth++;
     if ([")", "]", "}"].includes(token.text)) depth--;
     if (query.distinct_on && firstItemIndex === 2 && depth === 0 && token.text === ")") firstItemIndex = index + 1;
+  }
+  if (!firstSource && fromIndex === -1) {
+    fromIndex = tokens.length;
+    tokens.push({ from: sql.length, to: sql.length, text: "" });
   }
   if (fromIndex < 2) return null;
 
@@ -81,19 +103,19 @@ export function readColumnProjection(sql: string) {
   if (wildcard) {
     // Replace only a bare star, never a qualified or modified expansion.
     if (!["SELECT", "DISTINCT", "ALL"].includes(tokens[fromIndex - 2].text)) return null;
-  } else if (
-    ast.findFirst(
-      root,
-      (node) => "star" in node || ("function" in node && node.function.name.toLowerCase() === "columns")
-    )
-  ) {
+  } else if (ast.findFirst(root, (node) => "function" in node && node.function.name.toLowerCase() === "columns")) {
     return null;
   }
 
   const projected = new Set<string>();
+  const authored = new Map<string, PickerExpression>();
+  const dependencies: { alias: number; reader: number }[] = [];
+  const occurrences = new Map<string, number>();
+  const stars: { from: number; to: number }[] = [];
+  const outputOnly = !source || Boolean(query.group_by || query.having || ast.getAggregateFunctions(root).length);
   const positions = new Map<string, number[]>();
   const removable = new Map<string, RemovableColumn>();
-  const qualifier = (source.table.alias ?? source.table.name).name.toLowerCase();
+  const qualifier = source && (source.alias ?? source.name).name.toLowerCase();
   const trailingComma = last.text === ",";
   const canMapItems = commas.length + (trailingComma ? 0 : 1) === query.expressions.length;
   const items = canMapItems
@@ -109,34 +131,64 @@ export function readColumnProjection(sql: string) {
   // Keep the sort key attached to its column when the SELECT list moves.
   const sortPositions: { token: ProjectionToken; position: number }[] = [];
   // Removing an earlier item would shift the meaning of ORDER BY <position>.
-  const lastSortPosition =
-    query.order_by?.expressions.reduce((position, order, index) => {
-      let first = sortTerms[index];
-      let expression = order.this;
-      while ("paren" in expression) {
-        first++;
-        expression = expression.paren.this;
+  let lastSortPosition = 0;
+  let canShift = true;
+  const recordOrdinal = (expression: ast.Expression, first: number, grouping: boolean) => {
+    while ("paren" in expression) {
+      first++;
+      expression = expression.paren.this;
+    }
+    if (
+      "literal" in expression &&
+      expression.literal.literal_type === "number" &&
+      /^\d+$/.test(expression.literal.value)
+    ) {
+      if (tokens[first]?.text !== expression.literal.value) {
+        canShift = false;
+        lastSortPosition = Infinity;
+        return;
       }
-      if (
-        "literal" in expression &&
-        expression.literal.literal_type === "number" &&
-        /^\d+$/.test(expression.literal.value)
-      ) {
-        const ordinal = Number(expression.literal.value);
-        if (tokens[first]?.text !== expression.literal.value) return Infinity;
-        sortPositions.push({ token: tokens[first], position: ordinal });
-        return Math.max(position, ordinal);
-      }
-      return position;
-    }, 0) ?? 0;
+      const ordinal = Number(expression.literal.value);
+      sortPositions.push({ token: tokens[first], position: ordinal });
+      lastSortPosition = Math.max(lastSortPosition, ordinal);
+    } else if (
+      grouping &&
+      ast.findFirst(expression, (node) => "literal" in node && node.literal.literal_type === "number")
+    ) {
+      canShift = false;
+    }
+  };
+  query.order_by?.expressions.forEach((order, index) => recordOrdinal(order.this, sortTerms[index], false));
+  query.group_by?.expressions.forEach((group, index) => recordOrdinal(group, groupTerms[index], true));
   for (const [index, expression] of expressions.entries()) {
-    const name =
-      "column" in expression
-        ? expression.column.name.name.toLowerCase()
-        : "alias" in expression
-          ? expression.alias.alias.name.toLowerCase()
-          : undefined;
-    if (name === undefined) continue;
+    const slot = items[index];
+    if ("star" in expression) {
+      if (wildcard) continue;
+      const { table, except, replace, rename } = expression.star;
+      if (!slot || except || replace || rename || (table && qualifier && table.name.toLowerCase() !== qualifier))
+        return null;
+      stars.push({ from: slot.first.from, to: slot.last.to });
+      continue;
+    }
+    let name: string;
+    if ("column" in expression) {
+      name = expression.column.name.name.toLowerCase();
+    } else {
+      if (!slot) return null;
+      const raw = sql.slice(slot.first.from, slot.last.to);
+      const occurrence = occurrences.get(raw) ?? 0;
+      occurrences.set(raw, occurrence + 1);
+      name = "\0" + JSON.stringify([raw, occurrence]);
+      const aliased = "alias" in expression;
+      const operand = aliased ? expression.alias.this : expression;
+      authored.set(name, {
+        id: name,
+        sql: raw,
+        label: aliased ? expression.alias.alias.name : raw,
+        sourceColumn: "column" in operand ? operand.column.name.name : "",
+        aliased,
+      });
+    }
     const duplicate = projected.has(name);
     projected.add(name);
     if (canMapItems) {
@@ -146,23 +198,45 @@ export function readColumnProjection(sql: string) {
     }
     if (duplicate) removable.delete(name);
 
-    // Only remove unambiguous source column references. Authored expressions and aliases
-    // may share an output name with a source column and need to stay editable as SQL.
-    if (!canMapItems || query.distinct_on || duplicate || !("column" in expression) || index < lastSortPosition)
-      continue;
-    const table = expression.column.table?.name.toLowerCase();
+    // Keep an authored expression together when its alias matches an input name.
+    if (!canMapItems || outputOnly || query.distinct_on || duplicate || index < lastSortPosition) continue;
+    const table = "column" in expression ? expression.column.table?.name.toLowerCase() : undefined;
     if (table && table !== qualifier) continue;
     const previous = commas[index - 1];
     const next = commas[index];
     const item = tokens.slice(previous === undefined ? firstItemIndex : previous + 1, next ?? fromIndex);
-    if (table ? item.length !== 3 || item[1].text !== "." : item.length !== 1) continue;
+    if ("column" in expression && (table ? item.length !== 3 || item[1].text !== "." : item.length !== 1)) continue;
     removable.set(name, {
       index,
-      tokens: item,
+      tokens: authored.has(name) ? [{ from: slot.first.from, to: slot.last.to, text: authored.get(name)!.sql }] : item,
       previousComma: tokens[previous],
       nextComma: tokens[next],
       nextColumn: next !== undefined && next + 1 < fromIndex ? tokens[next + 1] : undefined,
     });
+  }
+  // Preserve aliases that other SELECT items or query clauses still reference.
+  if (authored.size) {
+    const inputs = new Set(columns?.map(({ name }) => name.toLowerCase()));
+    const referenced = new Map<string, Set<number>>();
+    for (const [index, item] of [...expressions, { select: { ...query, expressions: [] } }].entries()) {
+      for (const node of ast.getColumns(item)) {
+        if (!("column" in node) || node.column.table) continue;
+        const key = node.column.name.name.toLowerCase();
+        const readers = referenced.get(key);
+        if (readers) readers.add(index);
+        else referenced.set(key, new Set([index]));
+      }
+    }
+    for (const entry of authored.values()) {
+      const alias = entry.label.toLowerCase();
+      if ((occurrences.get(entry.sql) ?? 0) > 1) removable.delete(entry.id);
+      const index = positions.get(entry.id)?.[0];
+      if (!entry.aliased || inputs.has(alias) || index === undefined) continue;
+      for (const reader of referenced.get(alias) ?? []) {
+        if (reader !== index) removable.delete(entry.id);
+        if (reader > index && reader < expressions.length) dependencies.push({ alias: index, reader });
+      }
+    }
   }
 
   const { from, to } = last;
@@ -171,13 +245,18 @@ export function readColumnProjection(sql: string) {
   const multiline = sql.slice(tokens[0].to, tokens[fromIndex].from).includes("\n");
   const indent = /^[ \t]*$/.test(firstLinePrefix) ? firstLinePrefix : "  ";
   return {
-    table: source.table.name.name,
+    sql,
+    authored,
+    dependencies,
+    outputOnly,
+    stars,
+    table: source?.name.name ?? "",
     selectEnd: tokens[0].to,
     wildcard,
     projected,
     positions,
     sortPositions,
-    canShift: Number.isFinite(lastSortPosition),
+    canShift,
     removable,
     items,
     expressionCount: query.expressions.length,
@@ -190,7 +269,63 @@ export function readColumnProjection(sql: string) {
   };
 }
 
+export function readColumnProjection(sql: string, columns?: { name: string }[], expandWildcard = false) {
+  const plan = parseColumnProjection(sql, columns);
+  if (!plan) return null;
+  const stars = expandWildcard && plan.wildcard ? [{ from: plan.from, to: plan.to }] : plan.stars;
+  if (!stars.length || !columns?.length) return { ...plan, expansion: null };
+  const changes = stars.map(({ from, to }) => {
+    const qualifier = sql.slice(from, to - 1);
+    const list = columns.map(({ name }) => qualifier + columnIdentifier(name)).join(", ");
+    const before = /\w/.test(sql[from - 1] ?? "") && /^\w/.test(list) ? " " : "";
+    const after = /\w$/.test(list) && /\w/.test(sql[to] ?? "") ? " " : "";
+    return { from, to, insert: before + list + after };
+  });
+  let expanded = sql;
+  for (const { from, to, insert } of changes.slice().reverse())
+    expanded = expanded.slice(0, from) + insert + expanded.slice(to);
+  const result = parseColumnProjection(expanded, columns);
+  return result && { ...result, expansion: ChangeSet.of(changes, sql.length) };
+}
+
 export type ColumnProjection = NonNullable<ReturnType<typeof readColumnProjection>>;
+
+export function pickerExpressionProfile(plan: ColumnProjection, expression: PickerExpression, order: string[]) {
+  let active = plan;
+  if (!active.authored.has(expression.id)) {
+    const expressions = new Map([[expression.id, expression]]);
+    const changes = columnProjectionChanges(plan.sql, plan, [expression.id], order, expressions);
+    const restored = ChangeSet.of(changes, plan.sql.length).apply(Text.of(plan.sql.split("\n")));
+    active = readColumnProjection(restored.toString()) ?? plan;
+  }
+  const index = active.positions.get(expression.id)?.[0];
+  const label = expression.label.toLowerCase();
+  const collision =
+    active.projected.has(label) ||
+    [...active.authored.values()].some((other) => other.id !== expression.id && other.label.toLowerCase() === label);
+  if (index === undefined || (expression.aliased && !collision)) return { sql: active.sql, name: expression.label };
+  // Give an anonymous or duplicate output a unique name only in the profiling query.
+  let name = "kavla_picker_value";
+  while (active.sql.toLowerCase().includes(name)) name += "_";
+  const last = active.items[index].last;
+  const before = active.sql.slice(0, expression.aliased ? last.from : last.to);
+  const rest = active.sql.slice(last.to);
+  return { name, sql: before + (expression.aliased ? "" : " AS ") + name + (/^\w/.test(rest) ? " " : "") + rest };
+}
+
+export function pickerDocumentChanges(plan: ColumnProjection, changes: ChangeSpec) {
+  const expansion = plan.expansion;
+  if (!expansion) return changes;
+  const edit = ChangeSet.of(changes, plan.sql.length);
+  let editsWildcard = false;
+  expansion.iterChangedRanges((_, __, start, end) => {
+    edit.iterChangedRanges((from, to) => {
+      if (from < end && to > start) editsWildcard = true;
+    });
+  });
+  // Editing only a derived column should keep the original * live.
+  return editsWildcard ? expansion.compose(edit) : edit.map(expansion.invertedDesc);
+}
 
 function endOfInlineComments(sql: string, start: number, limit: number) {
   let end = start;
@@ -238,13 +373,17 @@ export function moveColumnProjection(
   target: string,
   after: boolean
 ) {
-  const source = plan.positions.get(name.toLowerCase());
-  const destination = plan.positions.get(target.toLowerCase())?.[0];
+  const source = plan.positions.get(projectionKey(name));
+  const destination = plan.positions.get(projectionKey(target))?.[0];
   if (!plan.canShift || !source || destination === undefined || source.includes(destination)) return [];
   const slots = projectionSlots(sql, plan);
   const moved = new Set(source.map((index) => slots[index]));
   const order = slots.filter((slot) => !moved.has(slot));
   order.splice(order.indexOf(slots[destination]) + Number(after), 0, ...moved);
+  if (plan.dependencies.length) {
+    const rank = new Map(order.map((slot, index) => [slot, index]));
+    if (plan.dependencies.some(({ alias, reader }) => rank.get(slots[alias])! > rank.get(slots[reader])!)) return [];
+  }
   const changes = slots.flatMap((slot, i) => {
     const item = order[i];
     if (item === slot) return [];
@@ -270,7 +409,7 @@ export function moveColumnProjection(
 }
 
 export function removeColumnProjections(sql: string, plan: ColumnProjection, names: string[]) {
-  const wanted = new Set(names.map((name) => name.toLowerCase()));
+  const wanted = new Set(names.map(projectionKey));
   const columns = [...plan.removable].filter(([name]) => wanted.has(name)).map(([, column]) => column);
   const removedPositions = new Set(columns.map(({ index }) => index));
   let lastRetained = plan.expressionCount - 1;
@@ -309,16 +448,25 @@ function columnIdentifier(name: string) {
   return /^[a-z_][a-z0-9_]*$/.test(name) && !keywords.has(name) ? name : quoteIdentifier(name);
 }
 
-export function columnProjectionChanges(sql: string, plan: ColumnProjection, names: string[], order = names) {
+export function columnProjectionChanges(
+  sql: string,
+  plan: ColumnProjection,
+  names: string[],
+  order = names,
+  expressions = plan.authored
+) {
   if (!names.length) return [];
   const separator = plan.multiline ? "\n" + plan.indent : " ";
   const wanted = new Set(names);
+  const render = (name: string) => expressions.get(name)?.sql ?? columnIdentifier(name);
   if (plan.wildcard) {
     const list = order
       .filter((name) => wanted.has(name))
-      .map(columnIdentifier)
+      .map(render)
       .join("," + separator);
-    return [{ from: plan.from, to: plan.to, insert: list }];
+    const before = /\w/.test(sql[plan.from - 1] ?? "") && /^\w/.test(list) ? " " : "";
+    const after = /\w$/.test(list) && /\w/.test(sql[plan.to] ?? "") ? " " : "";
+    return [{ from: plan.from, to: plan.to, insert: before + list + after }];
   }
 
   const changes: { from: number; to?: number; insert: string }[] = [];
@@ -326,8 +474,8 @@ export function columnProjectionChanges(sql: string, plan: ColumnProjection, nam
   const slots = plan.items.length && plan.canShift ? projectionSlots(sql, plan) : [];
   const insertedBefore = new Map<number, number>();
   for (const name of order) {
-    if (wanted.has(name)) pending.push(columnIdentifier(name));
-    const index = plan.positions.get(name.toLowerCase())?.[0];
+    if (wanted.has(name)) pending.push(render(name));
+    const index = plan.positions.get(projectionKey(name))?.[0];
     const slot = index === undefined ? undefined : slots[index];
     if (pending.length && slot && index !== undefined) {
       const gap = /\w/.test(sql[slot.from - 1]) ? " " : "";

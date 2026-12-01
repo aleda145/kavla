@@ -784,6 +784,12 @@ export const LiveCodeMirror = ({
     const matches = Object.entries(registry).filter(
       ([, entry]) => entry.tableName.toLowerCase() === projection.table.toLowerCase()
     );
+    if (!matches.length && projection.authored.size) {
+      const columns = [...projection.projected]
+        .filter((name) => !projection.authored.has(name))
+        .map((name) => ({ name, type: "" }));
+      return { tableName: projection.table, columns };
+    }
     if (matches.length !== 1 || matches[0][0] === shapeId) return null;
     const entry = matches[0][1];
     const names = new Set(entry.columns.map((column) => column.name.toLowerCase()));

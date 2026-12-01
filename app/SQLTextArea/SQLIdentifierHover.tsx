@@ -225,9 +225,13 @@ function KnobDetails({ name }: { name: string }) {
 export function ColumnDetails({
   column,
   tableId,
+  querySql,
+  profileName = column.name,
 }: {
   column: { name: string; type: string; tableName: string };
   tableId?: TLShapeId;
+  querySql?: string;
+  profileName?: string;
 }) {
   const editor = useEditor();
   const { runRemoteQuery, cancelRemoteQuery } = useData();
@@ -253,7 +257,9 @@ export function ColumnDetails({
       }
       const queryId = shape.type === "sql-text-area" ? shape.id : undefined;
       const sql =
-        shape.type === "sql-text-area" ? shape.props.text : `SELECT * FROM ${quoteIdentifier(shape.props.name)}`;
+        shape.type === "sql-text-area"
+          ? (querySql ?? shape.props.text)
+          : `SELECT * FROM ${quoteIdentifier(shape.props.name)}`;
       const dag = walkSQLDag(editor, sql, queryId);
       if (!dag.ok) return { stats: { type: "other", error: dag.error.message } };
       const { executionState, orderedDependencies } = dag.plan;
@@ -273,13 +279,14 @@ export function ColumnDetails({
         return { stats: { type: "other", error: error instanceof Error ? error.message : String(error) } };
       }
     },
-    [editor, tableId, column.name, runRemoteQuery, cancelRemoteQuery]
+    [editor, tableId, column.name, querySql, runRemoteQuery, cancelRemoteQuery]
   );
 
   return (
     <ColumnHoverTooltip
       key={profile.source?.fullTableRef}
-      columnName={column.name}
+      columnName={profileName}
+      displayName={column.name}
       type={column.type}
       tableName={column.tableName}
       precomputedStats={profile.stats}
