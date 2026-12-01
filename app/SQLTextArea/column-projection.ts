@@ -53,6 +53,8 @@ export function readColumnProjection(sql: string) {
   let depth = 0;
   let fromIndex = -1;
   const commas: number[] = [];
+  const sortTerms: number[] = [];
+  let firstItemIndex = /^(DISTINCT|ALL)$/.test(tokens[1].text) ? 2 : 1;
   for (const [index, token] of tokens.entries()) {
     if (token.text === "SELECT" && index > 0) return null;
     if (token.text === "FROM" && depth === 0) {
@@ -60,8 +62,13 @@ export function readColumnProjection(sql: string) {
       fromIndex = index;
     }
     if (token.text === "," && depth === 0 && fromIndex === -1) commas.push(index);
+    if (depth === 0 && fromIndex !== -1) {
+      if (token.text === "ORDER" && tokens[index + 1]?.text === "BY") sortTerms.push(index + 2);
+      if (token.text === "," && sortTerms.length) sortTerms.push(index + 1);
+    }
     if (["(", "[", "{"].includes(token.text)) depth++;
     if ([")", "]", "}"].includes(token.text)) depth--;
+    if (query.distinct_on && firstItemIndex === 2 && depth === 0 && token.text === ")") firstItemIndex = index + 1;
   }
   if (fromIndex < 2) return null;
 
@@ -84,22 +91,41 @@ export function readColumnProjection(sql: string) {
   }
 
   const projected = new Set<string>();
+  const positions = new Map<string, number[]>();
   const removable = new Map<string, RemovableColumn>();
-  const firstItemIndex = /^(DISTINCT|ALL)$/.test(tokens[1].text) ? 2 : 1;
   const qualifier = (source.table.alias ?? source.table.name).name.toLowerCase();
   const trailingComma = last.text === ",";
-  const canMapItems = commas.length + (trailingComma ? 0 : 1) === query.expressions.length && !query.distinct_on;
+  const canMapItems = commas.length + (trailingComma ? 0 : 1) === query.expressions.length;
+  const items = canMapItems
+    ? expressions.map((_, index) => {
+        const commaIndex = commas[index];
+        return {
+          first: tokens[index ? commas[index - 1] + 1 : firstItemIndex],
+          last: tokens[(commaIndex ?? fromIndex) - 1],
+          comma: commaIndex !== undefined ? tokens[commaIndex] : undefined,
+        };
+      })
+    : [];
+  // Keep the sort key attached to its column when the SELECT list moves.
+  const sortPositions: { token: ProjectionToken; position: number }[] = [];
   // Removing an earlier item would shift the meaning of ORDER BY <position>.
   const lastSortPosition =
-    query.order_by?.expressions.reduce((position, order) => {
+    query.order_by?.expressions.reduce((position, order, index) => {
+      let first = sortTerms[index];
       let expression = order.this;
-      while ("paren" in expression) expression = expression.paren.this;
+      while ("paren" in expression) {
+        first++;
+        expression = expression.paren.this;
+      }
       if (
         "literal" in expression &&
         expression.literal.literal_type === "number" &&
         /^\d+$/.test(expression.literal.value)
       ) {
-        return Math.max(position, Number(expression.literal.value));
+        const ordinal = Number(expression.literal.value);
+        if (tokens[first]?.text !== expression.literal.value) return Infinity;
+        sortPositions.push({ token: tokens[first], position: ordinal });
+        return Math.max(position, ordinal);
       }
       return position;
     }, 0) ?? 0;
@@ -113,11 +139,17 @@ export function readColumnProjection(sql: string) {
     if (name === undefined) continue;
     const duplicate = projected.has(name);
     projected.add(name);
+    if (canMapItems) {
+      const indices = positions.get(name);
+      if (indices) indices.push(index);
+      else positions.set(name, [index]);
+    }
     if (duplicate) removable.delete(name);
 
     // Only remove unambiguous source column references. Authored expressions and aliases
     // may share an output name with a source column and need to stay editable as SQL.
-    if (!canMapItems || duplicate || !("column" in expression) || index < lastSortPosition) continue;
+    if (!canMapItems || query.distinct_on || duplicate || !("column" in expression) || index < lastSortPosition)
+      continue;
     const table = expression.column.table?.name.toLowerCase();
     if (table && table !== qualifier) continue;
     const previous = commas[index - 1];
@@ -143,7 +175,11 @@ export function readColumnProjection(sql: string) {
     selectEnd: tokens[0].to,
     wildcard,
     projected,
+    positions,
+    sortPositions,
+    canShift: Number.isFinite(lastSortPosition),
     removable,
+    items,
     expressionCount: query.expressions.length,
     from,
     to,
@@ -155,6 +191,83 @@ export function readColumnProjection(sql: string) {
 }
 
 export type ColumnProjection = NonNullable<ReturnType<typeof readColumnProjection>>;
+
+function endOfInlineComments(sql: string, start: number, limit: number) {
+  let end = start;
+  let cursor = start;
+  while (cursor < limit) {
+    if (sql[cursor] === " " || sql[cursor] === "\t") {
+      cursor++;
+    } else if (sql.startsWith("--", cursor)) {
+      const newline = sql.indexOf("\n", cursor);
+      return newline < 0 ? limit : Math.min(newline, limit);
+    } else if (sql.startsWith("/*", cursor)) {
+      let depth = 1;
+      cursor += 2;
+      while (depth && cursor < limit) {
+        if (sql.startsWith("/*", cursor)) {
+          depth++;
+          cursor += 2;
+        } else if (sql.startsWith("*/", cursor)) {
+          depth--;
+          cursor += 2;
+        } else cursor++;
+      }
+      end = cursor;
+    } else break;
+  }
+  return end;
+}
+
+function projectionSlots(sql: string, plan: ColumnProjection) {
+  // Keep the whitespace of each slot. A comment on the comma's line travels with
+  // the preceding expression; standalone comments introduce the following one.
+  let boundary = plan.items[0].first.from;
+  return plan.items.map(({ first, last, comma }, i) => {
+    const from = boundary + sql.slice(boundary, first.from).search(/\S|$/);
+    const end = comma?.to ?? last.to;
+    boundary = endOfInlineComments(sql, end, plan.items[i + 1]?.first.from ?? plan.fromKeyword);
+    return { from, to: boundary, last, comma };
+  });
+}
+
+export function moveColumnProjection(
+  sql: string,
+  plan: ColumnProjection,
+  name: string,
+  target: string,
+  after: boolean
+) {
+  const source = plan.positions.get(name.toLowerCase());
+  const destination = plan.positions.get(target.toLowerCase())?.[0];
+  if (!plan.canShift || !source || destination === undefined || source.includes(destination)) return [];
+  const slots = projectionSlots(sql, plan);
+  const moved = new Set(source.map((index) => slots[index]));
+  const order = slots.filter((slot) => !moved.has(slot));
+  order.splice(order.indexOf(slots[destination]) + Number(after), 0, ...moved);
+  const changes = slots.flatMap((slot, i) => {
+    const item = order[i];
+    if (item === slot) return [];
+    let insert = sql.slice(item.from, item.to);
+    if (item.comma && !slot.comma) {
+      insert = (sql.slice(item.from, item.comma.from) + sql.slice(item.comma.to, item.to)).trimEnd();
+    } else if (!item.comma && slot.comma) {
+      insert = sql.slice(item.from, item.last.to) + "," + sql.slice(item.last.to, item.to);
+    }
+    // A moved line comment needs a line break even in a single-line destination.
+    const gap = sql.slice(slot.to, slots[i + 1]?.from ?? plan.fromKeyword);
+    if (sql.slice(item.last.to, item.to).includes("--") && !gap.includes("\n")) insert += "\n" + plan.indent;
+    if (i === 0 && /\w/.test(sql[slot.from - 1]) && /^\w/.test(insert)) insert = " " + insert;
+    if (slot.to === plan.fromKeyword && /\w$/.test(insert)) insert += " ";
+    return [{ from: slot.from, to: slot.to, insert }];
+  });
+  for (const { token, position } of plan.sortPositions) {
+    if (position < 1 || position > slots.length) continue;
+    const updated = order.indexOf(slots[position - 1]) + 1;
+    if (position !== updated) changes.push({ from: token.from, to: token.to, insert: String(updated) });
+  }
+  return changes;
+}
 
 export function removeColumnProjections(sql: string, plan: ColumnProjection, names: string[]) {
   const wanted = new Set(names.map((name) => name.toLowerCase()));
@@ -192,15 +305,48 @@ export function removeColumnProjections(sql: string, plan: ColumnProjection, nam
   });
 }
 
-export function columnProjectionChanges(sql: string, plan: ColumnProjection, names: string[]) {
-  if (!names.length) return [];
-  const identifiers = names.map((name) =>
-    /^[a-z_][a-z0-9_]*$/.test(name) && !keywords.has(name) ? name : quoteIdentifier(name)
-  );
-  const separator = plan.multiline ? "\n" + plan.indent : " ";
-  const list = identifiers.join("," + separator);
-  if (plan.wildcard) return [{ from: plan.from, to: plan.to, insert: list }];
+function columnIdentifier(name: string) {
+  return /^[a-z_][a-z0-9_]*$/.test(name) && !keywords.has(name) ? name : quoteIdentifier(name);
+}
 
+export function columnProjectionChanges(sql: string, plan: ColumnProjection, names: string[], order = names) {
+  if (!names.length) return [];
+  const separator = plan.multiline ? "\n" + plan.indent : " ";
+  const wanted = new Set(names);
+  if (plan.wildcard) {
+    const list = order
+      .filter((name) => wanted.has(name))
+      .map(columnIdentifier)
+      .join("," + separator);
+    return [{ from: plan.from, to: plan.to, insert: list }];
+  }
+
+  const changes: { from: number; to?: number; insert: string }[] = [];
+  const pending: string[] = [];
+  const slots = plan.items.length && plan.canShift ? projectionSlots(sql, plan) : [];
+  const insertedBefore = new Map<number, number>();
+  for (const name of order) {
+    if (wanted.has(name)) pending.push(columnIdentifier(name));
+    const index = plan.positions.get(name.toLowerCase())?.[0];
+    const slot = index === undefined ? undefined : slots[index];
+    if (pending.length && slot && index !== undefined) {
+      const gap = /\w/.test(sql[slot.from - 1]) ? " " : "";
+      changes.push({ from: slot.from, insert: gap + pending.join("," + separator) + "," + separator });
+      insertedBefore.set(index, pending.length);
+      pending.length = 0;
+    }
+  }
+  const list = pending.join("," + separator);
+  if (list) changes.push(...appendProjection(sql, plan, separator, list));
+  for (const { token, position } of plan.sortPositions) {
+    let updated = position;
+    for (const [index, count] of insertedBefore) if (index < position) updated += count;
+    if (updated !== position) changes.push({ from: token.from, to: token.to, insert: String(updated) });
+  }
+  return changes;
+}
+
+function appendProjection(sql: string, plan: ColumnProjection, separator: string, list: string) {
   // Keep a trailing comment attached to the expression it describes.
   if (sql.slice(plan.to, plan.fromKeyword).trim()) {
     const changes = plan.trailingComma ? [] : [{ from: plan.to, insert: "," }];
