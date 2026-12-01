@@ -1,4 +1,4 @@
-import { useMemo, useRef, useCallback, useEffect } from "react";
+import { useMemo, useRef, useCallback, useEffect, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { javascript } from "@codemirror/lang-javascript";
 import { sql } from "@codemirror/lang-sql";
@@ -10,7 +10,7 @@ import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/lang
 import { tags } from "@lezer/highlight";
 import { useSchemaRegistry } from "../hooks/useSchemaRegistry";
 import { linter, Diagnostic } from "@codemirror/lint";
-import { useEditor, TLShapeId } from "tldraw";
+import { useEditor, useValue, TLShapeId } from "tldraw";
 import { DataSourceShape } from "../DataSource/data-source-types";
 import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
 import type { RemoteSourceInfo } from "./remote-column-stats";
@@ -37,6 +37,8 @@ import {
   shouldSuppressColumn,
   type SqlColumnDefinition,
 } from "./sql-identifiers";
+import { ColumnPicker, columnPickerExtension } from "./ColumnPicker";
+import { readColumnProjection } from "./column-projection";
 import { buildSqlSchemaIndex } from "./schema-index";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { buildRemoteSQLFromDag, walkSQLDag } from "./walkSQLDag";
@@ -295,7 +297,7 @@ export const LiveCodeMirror = ({
     const el = wrapperRef.current;
     if (!el) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !(e.target instanceof Element && e.target.closest("[data-column-picker]"))) {
         const cmEl = el.querySelector(".cm-editor") as HTMLElement | null;
         if (cmEl) {
           const view = EditorView.findFromDOM(cmEl);
@@ -764,6 +766,48 @@ export const LiveCodeMirror = ({
     language,
   ]);
 
+  const [picker, setPicker] = useState<EditorView | null>(null);
+  const closePicker = useCallback(() => setPicker(null), []);
+  const canEditQuery = useValue(
+    "Can choose query columns",
+    () =>
+      editor.getShape(shapeId)?.type === "sql-text-area" &&
+      !editor.getIsReadonly() &&
+      !editor.isShapeOrAncestorLocked(shapeId),
+    [editor, shapeId]
+  );
+  // CodeMirror normalizes line endings on load, including for previously saved SQL.
+  const pickerSql = language === "sql" && !readOnly && canEditQuery ? value.replace(/\r\n?/g, "\n") : null;
+  const projection = useMemo(() => (pickerSql ? readColumnProjection(pickerSql) : null), [pickerSql]);
+  const input = useMemo(() => {
+    if (!projection) return null;
+    const matches = Object.entries(registry).filter(
+      ([, entry]) => entry.tableName.toLowerCase() === projection.table.toLowerCase()
+    );
+    if (matches.length !== 1 || matches[0][0] === shapeId) return null;
+    const entry = matches[0][1];
+    const names = new Set(entry.columns.map((column) => column.name.toLowerCase()));
+    return names.size === entry.columns.length ? entry : null;
+  }, [registry, projection, shapeId]);
+  const pickerOpen = Boolean(picker && input);
+  const editorExtensions = useMemo(
+    () =>
+      pickerSql && projection && input
+        ? [...extensions, columnPickerExtension(pickerSql, projection.selectEnd, setPicker, pickerOpen)]
+        : extensions,
+    [extensions, projection, input, pickerSql, pickerOpen]
+  );
+
+  useEffect(() => {
+    if (picker && !input) closePicker();
+  }, [input, picker, closePicker]);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    onTooltipActive?.(true);
+    return () => onTooltipActive?.(false);
+  }, [pickerOpen, onTooltipActive]);
+
   return (
     <div ref={wrapperRef} style={{ height: "100%", borderBottomLeftRadius: "inherit" }}>
       <style>
@@ -779,6 +823,30 @@ export const LiveCodeMirror = ({
         }
         .cm-gutter {
           border-bottom-left-radius: 8px !important;
+        }
+        .cm-choose-columns {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          vertical-align: middle;
+          width: 20px;
+          height: 16px;
+          margin: 0 3px;
+          color: #475569;
+          border-radius: 3px;
+          cursor: pointer;
+        }
+        .cm-choose-columns-icon {
+          width: 12px;
+          height: 10px;
+          border: 1px solid currentColor;
+          border-radius: 2px;
+          background: linear-gradient(to right, transparent 30%, currentColor 30% 40%, transparent 40% 60%, currentColor 60% 70%, transparent 70%);
+        }
+        .cm-choose-columns:hover, .cm-choose-columns:focus-visible, .cm-choose-columns[aria-expanded="true"] {
+          color: black;
+          background: #e2e8f0;
+          outline: none;
         }
         .cm-spatial-link {
           background-color: rgba(59, 130, 246, 0.1);
@@ -805,7 +873,7 @@ export const LiveCodeMirror = ({
       <CodeMirror
         value={value}
         height="100%"
-        extensions={extensions}
+        extensions={editorExtensions}
         onChange={handleCodeMirrorChange}
         onCreateEditor={onCreateEditor}
         readOnly={readOnly}
@@ -817,6 +885,9 @@ export const LiveCodeMirror = ({
         }
         basicSetup={basicSetupOptions}
       />
+      {picker && projection && input && (
+        <ColumnPicker view={picker} shapeId={shapeId} plan={projection} columns={input.columns} close={closePicker} />
+      )}
     </div>
   );
 };
