@@ -886,7 +886,14 @@ export const LiveCodeMirror = ({
         basicSetup={basicSetupOptions}
       />
       {picker && projection && input && (
-        <ColumnPicker view={picker} shapeId={shapeId} plan={projection} columns={input.columns} close={closePicker} />
+        <ColumnPicker
+          view={picker}
+          shapeId={shapeId}
+          inputId={tableNameToId.get(input.tableName)}
+          plan={projection}
+          columns={input.columns}
+          close={closePicker}
+        />
       )}
     </div>
   );

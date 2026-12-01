@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { Decoration, EditorView, keymap, WidgetType } from "@codemirror/view";
 import { isolateHistory } from "@codemirror/commands";
 import { Check, Search } from "lucide-react";
@@ -11,6 +11,7 @@ import {
 } from "./column-projection";
 import { usePopupPlacement } from "./usePopupPlacement";
 import { getColumnTypeColor } from "../util/column-colors";
+import { ColumnDetails } from "./SQLIdentifierHover";
 
 class ChooseColumnsWidget extends WidgetType {
   constructor(
@@ -85,12 +86,14 @@ const bulkButtonClass =
 export function ColumnPicker({
   view,
   shapeId,
+  inputId,
   plan,
   columns,
   close,
 }: {
   view: EditorView;
   shapeId: TLShapeId;
+  inputId?: TLShapeId;
   plan: ColumnProjection;
   columns: Column[];
   close: () => void;
@@ -98,6 +101,18 @@ export function ColumnPicker({
   const popup = useRef<HTMLDivElement>(null);
   const search = useRef<HTMLInputElement>(null);
   const [filter, setFilter] = useState("");
+  const [profileRow, setProfileRow] = useState<HTMLButtonElement | null>(null);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelClose = () => clearTimeout(closeTimer.current);
+  const openProfile = (row: HTMLButtonElement) => {
+    cancelClose();
+    setProfileRow(row);
+  };
+  const closeProfileSoon = () => {
+    cancelClose();
+    closeTimer.current = setTimeout(() => setProfileRow(null), 400);
+  };
+  useEffect(() => () => clearTimeout(closeTimer.current), []);
   const matches = columns.filter(({ name }) => name.toLowerCase().includes(filter.trim().toLowerCase()));
   const columnNames = columns.map(({ name }) => name);
   const canAdd = columnNames.some((name) => !plan.projected.has(name.toLowerCase()));
@@ -175,13 +190,23 @@ export function ColumnPicker({
         <input
           ref={search}
           value={filter}
-          onChange={(e) => setFilter(e.target.value)}
+          onChange={(e) => {
+            cancelClose();
+            setProfileRow(null);
+            setFilter(e.target.value);
+          }}
           aria-label="Find columns"
           placeholder="Find columns…"
           className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-slate-600"
         />
       </label>
-      <div className="min-h-0 overflow-y-auto overscroll-contain p-1">
+      <div
+        className="min-h-0 overflow-y-auto overscroll-contain p-1"
+        onScroll={() => {
+          cancelClose();
+          setProfileRow(null);
+        }}
+      >
         {matches.map(({ name, type }) => {
           const key = name.toLowerCase();
           const included = plan.projected.has(key);
@@ -195,30 +220,47 @@ export function ColumnPicker({
                 : `Add ${name}`;
           const typeColor = getColumnTypeColor(type);
           return (
-            <button
-              key={name}
-              type="button"
-              tabIndex={locked ? -1 : undefined}
-              aria-disabled={locked}
-              aria-pressed={included}
-              aria-label={name}
-              title={action}
-              onClick={() => {
-                if (!locked) editColumns([name], "toggle");
-              }}
-              className={`flex w-full items-center gap-2 rounded-sm px-1.5 py-1.5 text-left font-mono outline-none focus-visible:bg-slate-200 ${locked ? "cursor-default text-slate-600" : "cursor-pointer hover:bg-slate-200"}`}
-            >
-              <span
-                className="flex size-4 shrink-0 items-center justify-center border-2 border-black bg-white"
-                aria-hidden
+            <Fragment key={name}>
+              <button
+                type="button"
+                data-profile-column={name}
+                onPointerEnter={(event) => {
+                  if (event.pointerType !== "touch") openProfile(event.currentTarget);
+                }}
+                onPointerLeave={closeProfileSoon}
+                onFocus={(event) => openProfile(event.currentTarget)}
+                onBlur={closeProfileSoon}
+                aria-disabled={locked}
+                aria-pressed={included}
+                aria-label={name}
+                title={action}
+                onClick={() => {
+                  if (!locked) editColumns([name], "toggle");
+                }}
+                className={`flex w-full items-center gap-2 rounded-sm px-1.5 py-1.5 text-left font-mono outline-none focus-visible:bg-slate-200 ${locked ? "cursor-default text-slate-600" : "cursor-pointer hover:bg-slate-200"}`}
               >
-                {included && <Check size={12} strokeWidth={3} />}
-              </span>
-              <span className="min-w-0 flex-1 truncate font-bold">{name}</span>
-              <span className={`max-w-24 truncate px-1 text-[10px] ${typeColor || "text-slate-600"}`} title={type}>
-                {type}
-              </span>
-            </button>
+                <span
+                  className="flex size-4 shrink-0 items-center justify-center border-2 border-black bg-white"
+                  aria-hidden
+                >
+                  {included && <Check size={12} strokeWidth={3} />}
+                </span>
+                <span className="min-w-0 flex-1 truncate font-bold">{name}</span>
+                <span className={`max-w-24 truncate px-1 text-[10px] ${typeColor || "text-slate-600"}`} title={type}>
+                  {type}
+                </span>
+              </button>
+              {profileRow?.dataset.profileColumn === name && (
+                <PickerColumnProfile
+                  anchor={profileRow}
+                  shapeId={shapeId}
+                  inputId={inputId}
+                  column={{ name, type, tableName: plan.table }}
+                  keepOpen={cancelClose}
+                  closeSoon={closeProfileSoon}
+                />
+              )}
+            </Fragment>
           );
         })}
         {!matches.length && <p className="px-2 py-2">No matching columns</p>}
@@ -248,6 +290,49 @@ export function ColumnPicker({
           None
         </button>
       </div>
+    </div>
+  );
+}
+
+function PickerColumnProfile({
+  anchor,
+  shapeId,
+  inputId,
+  column,
+  keepOpen,
+  closeSoon,
+}: {
+  anchor: HTMLButtonElement;
+  shapeId: TLShapeId;
+  inputId?: TLShapeId;
+  column: Column & { tableName: string };
+  keepOpen: () => void;
+  closeSoon: () => void;
+}) {
+  const popup = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    const element = popup.current!;
+    element.showPopover();
+    return () => element.hidePopover();
+  }, []);
+  const position = usePopupPlacement(anchor, popup, shapeId);
+  return (
+    <div
+      ref={popup}
+      popover="manual"
+      role="dialog"
+      aria-label={`${column.name} column details`}
+      data-sql-popup
+      onPointerEnter={keepOpen}
+      onPointerLeave={closeSoon}
+      onFocus={keepOpen}
+      onBlur={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget)) closeSoon();
+      }}
+      className="fixed m-0 max-h-[calc(100dvh-16px)] max-w-[calc(100vw-16px)] overflow-auto overscroll-contain bg-transparent p-0"
+      style={{ inset: "auto", ...position }}
+    >
+      <ColumnDetails column={column} tableId={inputId} />
     </div>
   );
 }
