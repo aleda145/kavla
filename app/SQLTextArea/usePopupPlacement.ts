@@ -125,10 +125,14 @@ export function usePopupPlacement(
       }
       const rect = element.getBoundingClientRect();
       const anchorBounds = anchor.getBoundingClientRect();
-      const next =
-        besideOwner && ownerBounds
-          ? findPositionBesideNode(anchorBounds, ownerBounds, rect, obstacles, viewport)
-          : findPopupPosition(anchorBounds, rect.width, rect.height, obstacles, viewport, ownerBounds);
+      let beside = besideOwner ? ownerBounds : undefined;
+      if (parentPopup?.hasAttribute("data-column-picker")) {
+        beside = parentPopup.getBoundingClientRect();
+        if (ownerBounds) obstacles.push(ownerBounds);
+      }
+      const next = beside
+        ? findPositionBesideNode(anchorBounds, beside, rect, obstacles, viewport)
+        : findPopupPosition(anchorBounds, rect.width, rect.height, obstacles, viewport, ownerBounds);
       setPosition((previous) => (previous.left === next.left && previous.top === next.top ? previous : next));
     };
     const schedule = () => {

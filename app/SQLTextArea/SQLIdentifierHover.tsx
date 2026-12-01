@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useEditor, useValue, type TLShapeId } from "tldraw";
 import { useData } from "../client/useLocalServer";
@@ -6,6 +6,7 @@ import type { DataSourceShape } from "../DataSource/data-source-types";
 import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
 import { getColumnTypeMutedColor } from "../util/column-colors";
 import { ColumnHoverTooltip } from "./ColumnHoverTooltip";
+import type { ColumnStats } from "../src/duckdb/column-stats-types";
 import type { RemoteSourceInfo } from "./remote-column-stats";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import type { SQLHighlightTarget } from "./StaticSQLHighlighter";
@@ -13,6 +14,7 @@ import { buildRemoteSQLFromDag, walkSQLDag } from "./walkSQLDag";
 import { usePopupPlacement } from "./usePopupPlacement";
 import { SQLPopupHoverContext, useExclusivePopup } from "./useExclusivePopup";
 import { describeKnob, findKnob } from "../Knob/knobReferences";
+import { quoteIdentifier } from "../src/duckdb/sql";
 
 export function SQLIdentifierHover({
   target,
@@ -220,7 +222,7 @@ function KnobDetails({ name }: { name: string }) {
   );
 }
 
-function ColumnDetails({
+export function ColumnDetails({
   column,
   tableId,
 }: {
@@ -229,42 +231,59 @@ function ColumnDetails({
 }) {
   const editor = useEditor();
   const { runRemoteQuery, cancelRemoteQuery } = useData();
-  const remoteSource = useMemo<RemoteSourceInfo | null>(() => {
-    const shape = tableId ? editor.getShape(tableId) : undefined;
-    if (shape?.type === "data-source") {
-      const source = getRemoteSourceMetadata(shape as DataSourceShape);
-      return source
-        ? {
+  const profile = useValue<{ source?: RemoteSourceInfo; stats?: ColumnStats }>(
+    "Column profile source",
+    () => {
+      const shape = tableId ? editor.getShape<DataSourceShape | SQLTextAreaShape>(tableId) : undefined;
+      if (!shape) return {};
+      if (shape.type === "data-source" && (shape.props.samplePercent ?? 100) === 100) {
+        const stats = shape.props.columnStats?.[column.name];
+        if (stats) return { stats };
+        const source = getRemoteSourceMetadata(shape);
+        if (!source) return {};
+        return {
+          source: {
             sourceName: source.sourceName,
             sourceType: source.sourceType,
             fullTableRef: source.remoteTableRef,
             runRemoteQuery,
             cancelRemoteQuery,
-          }
-        : null;
-    }
-    if (shape?.type !== "sql-text-area") return null;
-    const query = shape as SQLTextAreaShape;
-    const dag = walkSQLDag(editor, query.props.text, query.id);
-    if (!dag.ok) return null;
-    const { executionState, orderedDependencies } = dag.plan;
-    const tableSql = buildRemoteSQLFromDag(query.props.text, orderedDependencies, editor, query.id);
-    return {
-      sourceName: executionState.sourceName ?? "uploaded_files",
-      sourceType: executionState.sourceNativePreview ? executionState.sourceType : "duckdb",
-      fullTableRef: `query:${query.id}:${tableSql}`,
-      tableSql,
-      runRemoteQuery,
-      cancelRemoteQuery,
-    };
-  }, [editor, tableId, runRemoteQuery, cancelRemoteQuery]);
+          },
+        };
+      }
+      const queryId = shape.type === "sql-text-area" ? shape.id : undefined;
+      const sql =
+        shape.type === "sql-text-area" ? shape.props.text : `SELECT * FROM ${quoteIdentifier(shape.props.name)}`;
+      const dag = walkSQLDag(editor, sql, queryId);
+      if (!dag.ok) return { stats: { type: "other", error: dag.error.message } };
+      const { executionState, orderedDependencies } = dag.plan;
+      try {
+        const tableSql = buildRemoteSQLFromDag(sql, orderedDependencies, editor, queryId);
+        return {
+          source: {
+            sourceName: executionState.sourceName ?? "uploaded_files",
+            sourceType: executionState.sourceNativePreview ? executionState.sourceType : "duckdb",
+            fullTableRef: `query:${shape.id}:${tableSql}`,
+            tableSql,
+            runRemoteQuery,
+            cancelRemoteQuery,
+          },
+        };
+      } catch (error) {
+        return { stats: { type: "other", error: error instanceof Error ? error.message : String(error) } };
+      }
+    },
+    [editor, tableId, column.name, runRemoteQuery, cancelRemoteQuery]
+  );
 
   return (
     <ColumnHoverTooltip
+      key={profile.source?.fullTableRef}
       columnName={column.name}
       type={column.type}
       tableName={column.tableName}
-      remoteSource={remoteSource}
+      precomputedStats={profile.stats}
+      remoteSource={profile.source}
     />
   );
 }
