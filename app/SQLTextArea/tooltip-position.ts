@@ -1,5 +1,9 @@
 import { EditorView } from "@codemirror/view";
 
+export function getTooltipSidePositions(bounds: { left: number; right: number }, gap: number) {
+  return { leftEdge: bounds.right + gap, rightEdge: bounds.left - gap };
+}
+
 export function applyTooltipPlacementStyle(
   view: EditorView,
   pos: number,
@@ -43,6 +47,7 @@ export function applyTooltipPlacementStyle(
     }
 
     const shapeRect = shapeEl.getBoundingClientRect();
+    const { leftEdge, rightEdge } = getTooltipSidePositions(shapeRect, additionalMargin);
 
     const distTop = Math.abs(textRect.top - shapeRect.top);
     const distBottom = Math.abs(shapeRect.bottom - textRect.bottom);
@@ -58,10 +63,10 @@ export function applyTooltipPlacementStyle(
       targetEl.style.setProperty("top", `${shapeRect.bottom + additionalMargin}px`, "important");
       targetEl.style.setProperty("left", `${shapeRect.left}px`, "important");
     } else if (minDist === distLeft) {
-      targetEl.style.setProperty("right", `${window.innerWidth - shapeRect.left + additionalMargin}px`, "important");
+      targetEl.style.setProperty("right", `${window.innerWidth - rightEdge}px`, "important");
       targetEl.style.setProperty("top", `${shapeRect.top}px`, "important");
     } else {
-      targetEl.style.setProperty("left", `${shapeRect.right + additionalMargin}px`, "important");
+      targetEl.style.setProperty("left", `${leftEdge}px`, "important");
       targetEl.style.setProperty("top", `${shapeRect.top}px`, "important");
     }
   };
