@@ -6,7 +6,7 @@ import { quoteIdentifier } from "../src/duckdb/sql";
 
 const keywords = new Set(DuckDBDialect.spec.keywords?.toLowerCase().split(/\s+/));
 
-type ProjectionToken = { from: number; to: number; text: string };
+export type ProjectionToken = { from: number; to: number; text: string };
 export type PickerExpression = { id: string; label: string; sql: string; sourceColumn: string; aliased: boolean };
 // A SQL identifier cannot contain NUL. Keep authored rows distinct even when
 // their alias matches an input name or two expressions differ only in case.
@@ -23,24 +23,6 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
   // Keep offsets identical when making Kavla's knobs parseable.
   const withKnobs = sql.includes("{") ? mapKnobParameters(sql, (name) => "0".repeat(name.length + 2)) : sql;
   const input = withKnobs.replaceAll("\r", "\n");
-  const parsed = parse(input, Dialect.DuckDB);
-  const root = parsed.ast?.[0];
-  if (!parsed.success || parsed.ast?.length !== 1 || !root || !("select" in root)) return null;
-  const query: ast.ExpressionInner<"select"> = root.select;
-  if (query.into) return null;
-  const firstSource = query.from?.expressions[0];
-  const singleInput =
-    firstSource &&
-    "table" in firstSource &&
-    query.from?.expressions.length === 1 &&
-    !query.with &&
-    !query.joins.length &&
-    !query.lateral_views.length &&
-    !firstSource.table.catalog &&
-    !firstSource.table.schema &&
-    !firstSource.table.column_aliases?.length;
-  const source = singleInput ? firstSource.table : undefined;
-
   // SDK spans count Unicode code points. CodeMirror transactions use UTF-16 offsets.
   const offsets = [0];
   for (const char of sql) offsets.push(offsets[offsets.length - 1] + char.length);
@@ -58,6 +40,44 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
   });
   if (select < 0) return null;
   const tokens = statement.slice(select);
+  let parsed = parse(input, Dialect.DuckDB);
+  if (!parsed.success) {
+    // Let a freshly typed BY open its picker before the user supplies a first key.
+    // Mask only empty outer clauses, keeping every editor offset intact.
+    let repaired = input;
+    let nesting = 0;
+    for (const [i, token] of tokens.entries()) {
+      if (
+        !nesting &&
+        ["ORDER", "GROUP"].includes(token.text) &&
+        tokens[i + 1]?.text === "BY" &&
+        (!tokens[i + 2] ||
+          [";", "ORDER", "LIMIT", "OFFSET", "FETCH", "HAVING", "WINDOW", "QUALIFY"].includes(tokens[i + 2].text))
+      ) {
+        const end = tokens[i + 1].to;
+        repaired = repaired.slice(0, token.from) + " ".repeat(end - token.from) + repaired.slice(end);
+      }
+      if (["(", "[", "{"].includes(token.text)) nesting++;
+      if ([")", "]", "}"].includes(token.text)) nesting--;
+    }
+    if (repaired !== input) parsed = parse(repaired, Dialect.DuckDB);
+  }
+  const root = parsed.ast?.[0];
+  if (!parsed.success || parsed.ast?.length !== 1 || !root || !("select" in root)) return null;
+  const query: ast.ExpressionInner<"select"> = root.select;
+  if (query.into) return null;
+  const firstSource = query.from?.expressions[0];
+  const singleInput =
+    firstSource &&
+    "table" in firstSource &&
+    query.from?.expressions.length === 1 &&
+    !query.with &&
+    !query.joins.length &&
+    !query.lateral_views.length &&
+    !firstSource.table.catalog &&
+    !firstSource.table.schema &&
+    !firstSource.table.column_aliases?.length;
+  const source = singleInput ? firstSource.table : undefined;
   // Only accept one outer FROM. A FROM inside EXTRACT(...) is part of the expression.
   let fromIndex = -1;
   const commas: number[] = [];
@@ -74,7 +94,7 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
       !firstSource &&
       depth === 0 &&
       fromIndex === -1 &&
-      ["WHERE", "ORDER", "LIMIT", "OFFSET", "QUALIFY", "WINDOW", ";"].includes(token.text)
+      ["WHERE", "GROUP", "HAVING", "ORDER", "LIMIT", "OFFSET", "QUALIFY", "WINDOW", ";"].includes(token.text)
     )
       fromIndex = index;
     if (token.text === "," && depth === 0 && fromIndex === -1) commas.push(index);
@@ -246,6 +266,8 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
   const indent = /^[ \t]*$/.test(firstLinePrefix) ? firstLinePrefix : "  ";
   return {
     sql,
+    query,
+    tokens,
     authored,
     dependencies,
     outputOnly,
@@ -354,7 +376,9 @@ function endOfInlineComments(sql: string, start: number, limit: number) {
   return end;
 }
 
-function projectionSlots(sql: string, plan: ColumnProjection) {
+type ListLayout = Pick<ColumnProjection, "items" | "fromKeyword" | "indent">;
+
+function projectionSlots(sql: string, plan: ListLayout) {
   // Keep the whitespace of each slot. A comment on the comma's line travels with
   // the preceding expression; standalone comments introduce the following one.
   let boundary = plan.items[0].first.from;
@@ -384,7 +408,27 @@ export function moveColumnProjection(
     const rank = new Map(order.map((slot, index) => [slot, index]));
     if (plan.dependencies.some(({ alias, reader }) => rank.get(slots[alias])! > rank.get(slots[reader])!)) return [];
   }
-  const changes = slots.flatMap((slot, i) => {
+  const changes = reorderSlots(sql, plan, slots, order);
+  for (const { token, position } of plan.sortPositions) {
+    if (position < 1 || position > slots.length) continue;
+    const updated = order.indexOf(slots[position - 1]) + 1;
+    if (position !== updated) changes.push({ from: token.from, to: token.to, insert: String(updated) });
+  }
+  return changes;
+}
+
+export function reorderKeyTerms(sql: string, layout: ListLayout, indices: number[]) {
+  const slots = projectionSlots(sql, layout);
+  return reorderSlots(
+    sql,
+    layout,
+    slots,
+    indices.map((index) => slots[index])
+  );
+}
+
+function reorderSlots(sql: string, plan: ListLayout, slots: ReturnType<typeof projectionSlots>, order: typeof slots) {
+  return slots.flatMap((slot, i) => {
     const item = order[i];
     if (item === slot) return [];
     let insert = sql.slice(item.from, item.to);
@@ -397,15 +441,9 @@ export function moveColumnProjection(
     const gap = sql.slice(slot.to, slots[i + 1]?.from ?? plan.fromKeyword);
     if (sql.slice(item.last.to, item.to).includes("--") && !gap.includes("\n")) insert += "\n" + plan.indent;
     if (i === 0 && /\w/.test(sql[slot.from - 1]) && /^\w/.test(insert)) insert = " " + insert;
-    if (slot.to === plan.fromKeyword && /\w$/.test(insert)) insert += " ";
+    if (slot.to === plan.fromKeyword && /\w$/.test(insert) && /^\w/.test(sql.slice(slot.to))) insert += " ";
     return [{ from: slot.from, to: slot.to, insert }];
   });
-  for (const { token, position } of plan.sortPositions) {
-    if (position < 1 || position > slots.length) continue;
-    const updated = order.indexOf(slots[position - 1]) + 1;
-    if (position !== updated) changes.push({ from: token.from, to: token.to, insert: String(updated) });
-  }
-  return changes;
 }
 
 export function removeColumnProjections(sql: string, plan: ColumnProjection, names: string[]) {
@@ -444,7 +482,7 @@ export function removeColumnProjections(sql: string, plan: ColumnProjection, nam
   });
 }
 
-function columnIdentifier(name: string) {
+export function columnIdentifier(name: string) {
   return /^[a-z_][a-z0-9_]*$/.test(name) && !keywords.has(name) ? name : quoteIdentifier(name);
 }
 
