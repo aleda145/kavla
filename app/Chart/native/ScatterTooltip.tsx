@@ -233,7 +233,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
                 {plan.mode === "density"
                   ? `${mark.count.toLocaleString()} ${mark.count === 1 ? "row" : "rows"} in bin`
                   : data?.kind === "bar"
-                    ? "Bar"
+                    ? `Bar · ${mark.count.toLocaleString()} ${mark.count === 1 ? "row" : "rows"}`
                     : "Point"}
               </strong>
               <dl>

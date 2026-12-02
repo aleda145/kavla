@@ -1,4 +1,4 @@
-import type { ChartShape } from "../chart-shape-types";
+import { barAggregationLabels, type BarAggregation, type ChartShape } from "../chart-shape-types.ts";
 import { domain, pointBudget, type ScatterPlan } from "./planner.ts";
 import { chartValueSQL, identifier, normalize, type Axis } from "./selection.ts";
 import type { Mark } from "./ScatterMarks";
@@ -19,12 +19,18 @@ export type ChartData = {
   categories: { value: number; label: string; key: string | null }[];
   groups: (string | null)[];
   stacked: boolean;
+  barAggregation?: BarAggregation;
   reduced: boolean;
   page: { offset: number; size: number; total: number } | null;
 };
 export type ChartQuery = (sql: Query) => PromiseLike<{ numRows: number; toArray(): Record<string, unknown>[] }>;
 export const isNumericColumn = (type: string) =>
   /^(U?INT|U?BIGINT|HUGEINT|SMALLINT|TINYINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)/i.test(type);
+export function chartYLabel(data: ChartData) {
+  const aggregation = data.barAggregation;
+  if (!aggregation) return data.y.field;
+  return aggregation === "count" ? "Row count" : `${barAggregationLabels[aggregation]} of ${data.y.field}`;
+}
 export function xKindFor(field: string, type: string, kind: ChartKind): XKind {
   if (kind === "bar") return "category";
   if (/^(DATE|TIMESTAMP|DATETIME)/i.test(type)) return "time";
@@ -42,8 +48,11 @@ export async function loadChartData(
   const kind = props.chartType ?? "scatter";
   if (!["scatter", "line", "area", "bar"].includes(kind))
     throw new Error(`Unsupported chart type: ${kind}. Choose a chart type in settings.`);
-  if (!props.x || !props.y) throw new Error("Choose an X and Y column in chart settings.");
-  for (const field of [props.x, props.y, props.color].filter((v): v is string => v !== null)) {
+  const barAggregation = kind === "bar" ? (props.barAggregation ?? "sum") : undefined;
+  const countRows = barAggregation === "count";
+  const yField = countRows ? props.x : props.y;
+  if (!props.x || !yField) throw new Error("Choose an X and Y column in chart settings.");
+  for (const field of [props.x, yField, props.color].filter((v): v is string => v !== null)) {
     if (!source.schema.some((column) => column.name === field))
       throw new Error(`Column “${field}” is no longer available. Choose a column in chart settings.`);
   }
@@ -55,19 +64,37 @@ export async function loadChartData(
   if (props.limit !== null && !Number.isFinite(props.limit))
     throw new Error("The saved row limit must be a finite number.");
   const rawX = `s.${identifier(props.x)}`,
-    rawY = `s.${identifier(props.y)}`;
+    rawY = countRows ? "1" : `s.${identifier(yField)}`;
   const valueX = chartValueSQL(rawX, xKind === "time" ? "time" : "number");
   const group = props.color ? `CAST(s.${identifier(props.color)} AS VARCHAR)` : "NULL::VARCHAR";
   const eligible = `isfinite(vx) AND isfinite(vy)${xLog ? " AND vx > 0" : ""}${yLog ? " AND vy > 0" : ""}`;
+  // Sum numeric columns in their source type so integer and decimal totals keep their precision.
+  const aggregateValues = barAggregation === "sum" || barAggregation === "average";
+  const yType = source.schema.find((c) => c.name === yField)!.type;
+  const nativeMeasure = isNumericColumn(yType) && !yType.includes("[") && !/^INTERVAL/i.test(yType);
+  const measure = nativeMeasure ? rawY : `TRY_CAST(${rawY} AS DOUBLE)`;
+  const rank = "row_number() OVER (PARTITION BY vx, g ORDER BY ord)";
+  let observations = `SELECT *, ${stacked ? rank : "1"} AS duplicate FROM positioned`;
+  if (barAggregation === "first") {
+    observations = `SELECT *, 1 AS duplicate FROM positioned QUALIFY ${rank} = 1`;
+  } else if (barAggregation) {
+    const finite = "FILTER (WHERE isfinite(vy))";
+    const contributors = countRows ? "count(*)" : `count(*) ${finite}`;
+    const aggregate = countRows ? "count(*)" : `${barAggregation === "sum" ? "sum" : "avg"}(measure) ${finite}`;
+    observations = `SELECT *, CAST(bar_value AS DOUBLE) AS vy, CAST(bar_value AS VARCHAR) AS label_y FROM (
+      SELECT vx, label_x, g, min(ord) AS ord, 1 AS duplicate, ${aggregate} AS bar_value,
+        ${contributors} AS contributors
+      FROM positioned GROUP BY vx, label_x, g) AS bars`;
+  }
   const base = `WITH input AS (SELECT * FROM (${source.sql})${limit}),
     raw AS MATERIALIZED (SELECT row_number() OVER () AS ord, CAST(${rawX} AS VARCHAR) AS label_x,
-      CAST(${rawY} AS VARCHAR) AS label_y, ${valueX} AS value_x, TRY_CAST(${rawY} AS DOUBLE) AS vy, ${group} AS g FROM input s),
+      CAST(${rawY} AS VARCHAR) AS label_y, ${valueX} AS value_x, TRY_CAST(${rawY} AS DOUBLE) AS vy,
+      ${aggregateValues ? `${measure} AS measure,` : ""} ${group} AS g FROM input s),
     categories AS (SELECT label_x, min(ord) AS first_ord FROM raw GROUP BY label_x),
     category_ids AS (SELECT *, row_number() OVER (ORDER BY first_ord)-1 AS cid FROM categories),
     positioned AS (SELECT raw.*, ${xKind === "category" ? "cid" : "value_x"} AS vx FROM raw
       ${xKind === "category" ? "JOIN category_ids ON raw.label_x IS NOT DISTINCT FROM category_ids.label_x" : ""}),
-    ranked AS (SELECT *, ${kind === "bar" || stacked ? "row_number() OVER (PARTITION BY vx, g ORDER BY ord)" : "1"} AS duplicate FROM positioned),
-    observations AS (SELECT * FROM ranked ${kind === "bar" ? "WHERE duplicate = 1" : ""}),
+    observations AS (${observations}),
     baselines AS (SELECT *, ${
       stacked
         ? `coalesce(sum(vy) FILTER (WHERE isfinite(vy)) OVER (
@@ -85,7 +112,7 @@ export async function loadChartData(
   const categorical = xKind === "category";
   // The result view can contain SAMPLE, LIMIT or volatile expressions. Bounds, category positions,
   // and both rendering plans must read the very same observations, even if a rerun replaces the view.
-  // Bars discard duplicate representatives before computing their domains. Count their input separately.
+  // A plotted bar can represent many source rows. Count its input separately.
   const totalSQL = kind === "bar" ? "(SELECT count(*) FROM raw)" : "count(*)";
   const excludedSQL =
     kind === "bar"
@@ -119,6 +146,7 @@ export async function loadChartData(
       ${categorical ? `AND vx >= page_offset AND vx < page_offset + ${size}` : ""})`;
 
   const markFields = ["ord", "nx", "ny", "label_x", "label_y", "g", "run", "y0"];
+  if (barAggregation && barAggregation !== "first") markFields.push("contributors");
   let marksSQL = String(Query.from("visible").select(...markFields));
   if (kind !== "bar") {
     const points = Query.from("visible")
@@ -204,7 +232,7 @@ export async function loadChartData(
             : [0, 1],
   };
   const y: Axis = {
-    field: props.y,
+    field: yField,
     type: yLog ? "log" : "linear",
     domain: valid
       ? domain(
@@ -227,7 +255,7 @@ export async function loadChartData(
       : {
           x: Number(r.nx),
           y: Number(r.ny),
-          count: 1,
+          count: Number(r.contributors ?? 1),
           xValue: r.label_x === null ? null : String(r.label_x),
           yValue: r.label_y === null ? "(null)" : String(r.label_y),
           group: r.g === null ? null : String(r.g),
@@ -253,6 +281,7 @@ export async function loadChartData(
     categories,
     groups,
     stacked,
+    barAggregation,
     reduced: density || ((kind === "line" || kind === "area") && valid > pointBudget),
     page,
   };

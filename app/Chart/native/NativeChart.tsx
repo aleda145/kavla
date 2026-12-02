@@ -37,7 +37,7 @@ import {
 import { densityScale, densityOpacity, groupColor } from "./appearance";
 import "./native-scatter.css";
 import { Priority } from "@uwdata/mosaic-core";
-import type { ChartShape } from "../chart-shape-types";
+import { barAggregations, barAggregationLabels, type BarAggregation, type ChartShape } from "../chart-shape-types";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { useData } from "../../client/useLocalServer";
 import { executeSQLShape } from "../../SQLTextArea/executeSQLShape";
@@ -60,6 +60,7 @@ import { chartGeometry, drawingToPlotPoints, firstPlotEntry, selectionBounds, se
 import { useSelectionDrag } from "./useSelectionDrag";
 import {
   loadChartData,
+  chartYLabel,
   isNumericColumn,
   xKindFor,
   type ChartData,
@@ -139,6 +140,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   const compact = shape.props.w < 280 || shape.props.h < 260;
   const [pageOffset, setPageOffset] = useState(0);
   const kind = (shape.props.chartType ?? "scatter") as ChartKind;
+  const barAggregation = kind === "bar" ? (shape.props.barAggregation ?? "sum") : undefined;
   const xKind = xKindFor(
     shape.props.x ?? "",
     source?.schema.find((column) => column.name === shape.props.x)?.type ?? "",
@@ -274,6 +276,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     shape.props.y,
     shape.props.color,
     kind,
+    barAggregation,
     shape.props.isStacked,
     shape.props.yAxisScale,
     shape.props.limit,
@@ -290,7 +293,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       setLoadingPlot(false);
       return;
     }
-    if (!source || !shape.props.x || !shape.props.y) {
+    if (!source || !shape.props.x || (!shape.props.y && barAggregation !== "count")) {
       setLoadingPlot(false);
       setLoaded(null);
       return;
@@ -381,7 +384,12 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     const series = area.series;
     if (!series) return kind === "scatter" && xKind === "number";
     if (series.kind === "bar")
-      return kind === "bar" && series.color === shape.props.color && series.stacked === stacked;
+      return (
+        kind === "bar" &&
+        series.color === shape.props.color &&
+        series.stacked === stacked &&
+        (series.aggregation ?? "first") === barAggregation
+      );
     return kind === series.kind && series.xKind === xKind;
   }
   const selectionCurrent = Boolean(
@@ -872,7 +880,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       width={width}
       height={height}
       xLabel={currentPlot.x.field + (xLog ? " · log" : "")}
-      yLabel={currentPlot.y.field + (yLog ? " · log" : "")}
+      yLabel={chartYLabel(currentPlot) + (yLog ? " · log" : "")}
       selections={displayed}
       previewId={hoveredSelection?.drawingId}
       focusedId={focused?.drawingId}
@@ -988,7 +996,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                     avoid={focused?.inverted ? { left: 0, right: 1, bottom: 0, top: 1 } : bounds}
                     plotOffset={{ x: 4, y: 4 + headerHeight }}
                     xLabel={currentPlot.x.field}
-                    yLabel={currentPlot.y.field}
+                    yLabel={chartYLabel(currentPlot)}
                     data={currentPlot}
                   >
                     {axes}
@@ -1106,11 +1114,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                         <span
                           className="kavla-scatter__selection"
                           role="status"
-                          title={
-                            kind === "bar"
-                              ? "One plotted row per selected category and series."
-                              : "Exact selected count from the original observations."
-                          }
+                          title="Source rows represented by the selection."
                         >
                           {" ("}
                           {drag.draft
@@ -1291,6 +1295,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
         onDoubleClick={(event) => event.stopPropagation()}
       >
         {(["x", "y", "color"] as const).map((field) => {
+          if (field === "y" && barAggregation === "count") return null;
           const value = shape.props[field] ?? "";
           const column = source?.schema.find((column) => column.name === value);
           const columns = field === "y" ? numericColumns : (source?.schema ?? []);
@@ -1323,6 +1328,24 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
             </label>
           );
         })}
+        {kind === "bar" && (
+          <label className="kavla-scatter__field">
+            <span>Aggregation</span>
+            <span className="kavla-chart__axis-select">
+              <select
+                aria-label="Bar aggregation"
+                value={barAggregation}
+                onChange={(event) => updateProps({ barAggregation: event.target.value as BarAggregation })}
+              >
+                {barAggregations.map((mode) => (
+                  <option key={mode} value={mode}>
+                    {barAggregationLabels[mode]}
+                  </option>
+                ))}
+              </select>
+            </span>
+          </label>
+        )}
       </div>
       {settingsOpen && (
         <div
@@ -1423,7 +1446,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
           )}
           <p className="kavla-scatter__settings-note">
             {kind === "bar"
-              ? "Bars keep the first value for each category and color, matching saved charts. Aggregate in SQL to plot totals."
+              ? "Each bar groups rows with the same X value and color. Choose its aggregation beside the axes."
               : "All eligible rows contribute. Large scatterplots use density bins; large lines preserve extrema and gaps."}
           </p>
         </div>

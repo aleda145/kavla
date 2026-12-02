@@ -1,5 +1,14 @@
 import type { TLBaseShape } from "tldraw";
 
+export const barAggregations = ["sum", "average", "count", "first"] as const;
+export type BarAggregation = (typeof barAggregations)[number];
+export const barAggregationLabels: Record<BarAggregation, string> = {
+  sum: "Sum",
+  average: "Average",
+  count: "Count rows",
+  first: "First value",
+};
+
 export type ChartShape = TLBaseShape<
   "chart-shape",
   {
@@ -10,6 +19,7 @@ export type ChartShape = TLBaseShape<
     color: string | null;
     yAxisScale: string;
     isStacked: boolean;
+    barAggregation: BarAggregation;
     limit: number | null;
     w: number;
     h: number;

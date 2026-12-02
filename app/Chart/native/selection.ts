@@ -1,4 +1,5 @@
 import { quoteSqlString } from "../../src/duckdb/sql.ts";
+import { barAggregations, type BarAggregation } from "../chart-shape-types.ts";
 
 // Analytical coordinates, shared by SQL and every renderer. Never use rendered
 // row IDs as the authoritative selection, including when the plot shows bins.
@@ -20,7 +21,7 @@ export type BarKey = [category: string | null, group: string | null];
 export type SeriesSelection =
   | { kind: "line" | "scatter"; xKind: "number" | "time" }
   | { kind: "line" | "scatter"; xKind: "category"; categories: (string | null)[] }
-  | { kind: "bar"; color: string | null; stacked: boolean; keys: BarKey[] };
+  | { kind: "bar"; color: string | null; stacked: boolean; keys: BarKey[]; aggregation?: BarAggregation };
 
 export type ChartSelection = ({ version: 1; series?: undefined } | { version: 2; series: SeriesSelection }) & {
   semantics: "observations";
@@ -176,12 +177,11 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
     );
   const field = identifier(x.field);
   if (series.kind === "bar") {
-    const category = `CAST(numbered.original_row.${field} AS VARCHAR)`;
-    const group =
-      series.color === null ? "NULL::VARCHAR" : `CAST(numbered.original_row.${identifier(series.color)} AS VARCHAR)`;
-    const numbered = `(SELECT struct_pack(*COLUMNS(*)) AS original_row, row_number() OVER () AS ord FROM ${input} AS src) AS numbered`;
-    const rank = `row_number() OVER (PARTITION BY ${category}, ${group} ORDER BY numbered.ord)`;
-    const finite = `isfinite(TRY_CAST(numbered.original_row.${identifier(y.field)} AS DOUBLE))`;
+    const first = (series.aggregation ?? "first") === "first";
+    const row = first ? "numbered.original_row" : "observation";
+    const category = `CAST(${row}.${field} AS VARCHAR)`;
+    const group = series.color === null ? "NULL::VARCHAR" : `CAST(${row}.${identifier(series.color)} AS VARCHAR)`;
+    const finite = `isfinite(TRY_CAST(${row}.${identifier(y.field)} AS DOUBLE))`;
     function barHit(keys: Set<string>) {
       if (!keys.size) return "FALSE";
       return `EXISTS (SELECT 1 FROM (VALUES ${[...keys].join(", ")}) AS hit(category, series)
@@ -191,6 +191,19 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
       if (region.series?.kind !== "bar") throw new Error("Expected a bar selection.");
       return region.series.keys.map(([category, group]) => `(${sqlKey(category)}, ${sqlKey(group)})`);
     });
+    if (!first) {
+      const selectedKeys = grouped ? keys : [keys.flat()];
+      return project(
+        "observation.*",
+        from,
+        selectedKeys.map((hits) => {
+          const hit = barHit(new Set(hits));
+          return series.aggregation === "count" ? hit : `(${finite} AND ${hit})`;
+        })
+      );
+    }
+    const numbered = `(SELECT struct_pack(*COLUMNS(*)) AS original_row, row_number() OVER () AS ord FROM ${input} AS src) AS numbered`;
+    const rank = `row_number() OVER (PARTITION BY ${category}, ${group} ORDER BY numbered.ord)`;
     if (!grouped) {
       return `SELECT original_row.* FROM (SELECT numbered.original_row FROM ${numbered}
         WHERE ${barHit(new Set(keys.flat()))} QUALIFY ${rank} = 1) AS chosen
@@ -350,6 +363,7 @@ function validSeries(series: SeriesSelection | undefined): boolean {
     return (
       isKey(series.color) &&
       typeof series.stacked === "boolean" &&
+      (series.aggregation === undefined || barAggregations.includes(series.aggregation)) &&
       Array.isArray(series.keys) &&
       series.keys.every((key) => Array.isArray(key) && key.length === 2 && key.every(isKey))
     );
