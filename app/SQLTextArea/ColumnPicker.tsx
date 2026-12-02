@@ -10,6 +10,7 @@ import {
   pickerDocumentChanges,
   pickerExpressionProfile,
   projectionKey,
+  savedProjectionName,
   readColumnProjection,
   removeColumnProjections,
   type ColumnProjection,
@@ -26,6 +27,7 @@ import {
   type KeyRow,
 } from "./column-clauses";
 import { scopeAt, type PickerScope } from "./picker-scope";
+import { multilinePickerChanges } from "./picker-list-layout";
 import { localLayout } from "./scoped-column-clause";
 import type { SchemaRegistry } from "../hooks/useSchemaRegistry";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
@@ -154,7 +156,6 @@ type PickerRow = Column & {
   label: string;
   expression?: PickerExpression;
   field?: KeyRow["field"];
-  unavailable?: string;
   skipProfile?: boolean;
 };
 const bulkButtonClass =
@@ -263,13 +264,15 @@ export function ColumnPicker({
     [editor, shapeId, source]
   );
   const expandWildcard = saved.expandWildcard === true;
-  const inputs = inputId ? columns : undefined;
   const plan = useMemo(
-    () => (inputs ? (readColumnProjection(parsed.sql, inputs, expandWildcard) ?? parsed) : parsed),
-    [parsed, inputs, expandWildcard]
+    () => readColumnProjection(parsed.sql, columns, expandWildcard) ?? parsed,
+    [parsed, columns, expandWildcard]
   );
   const preferred = useMemo(
-    () => (Array.isArray(saved.names) ? saved.names.filter((name): name is string => typeof name === "string") : []),
+    () =>
+      Array.isArray(saved.names)
+        ? saved.names.filter((name): name is string => typeof name === "string").map(savedProjectionName)
+        : [],
     [saved]
   );
   const hidden = useMemo(() => {
@@ -285,7 +288,8 @@ export function ColumnPicker({
         typeof sourceColumn === "string" &&
         typeof aliased === "boolean"
       ) {
-        entries.set(id, { id, label, sql, sourceColumn, aliased });
+        const name = savedProjectionName(id);
+        entries.set(name, { id: name, label, sql, sourceColumn, aliased });
       }
     }
     return entries;
@@ -342,8 +346,9 @@ export function ColumnPicker({
       });
   };
   const dispatch = (current: ColumnProjection, changes: ChangeSpec, userEvent: string) => {
+    const edit = pickerDocumentChanges(current, changes);
     view.dispatch({
-      changes: pickerDocumentChanges(current, changes),
+      changes: multilinePickerChanges(view.state.doc, edit, mode, scope?.open.from),
       annotations: isolateHistory.of("full"),
       userEvent,
     });
@@ -378,7 +383,7 @@ export function ColumnPicker({
       saveKeyOrder(order);
       return;
     }
-    const current = readColumnProjection(sql, inputs, expandWildcard);
+    const current = readColumnProjection(sql, columns, expandWildcard);
     if (!current || current.table !== plan.table) return;
     const order = orderedColumns(columns, preferred, current, new Map([...hidden, ...current.authored])).map(
       (column) => column.name
@@ -431,14 +436,11 @@ export function ColumnPicker({
     return () => cancelAnimationFrame(frame);
   }, [dragging]);
   const columnNames = useMemo(() => ordered.map(({ name }) => name), [ordered]);
-  const outputOnly = plan.outputOnly || !inputId;
   const terms = useMemo(() => new Map(keys?.terms.map((term) => [term.id, term])), [keys]);
   const canAdd = keys
-    ? !keys.singleOrder && ordered.some((row) => !row.unavailable && !terms.has(row.name))
-    : !outputOnly && columnNames.some((name) => !plan.projected.has(projectionKey(name)));
-  const canRemove = keys
-    ? !keys.singleOrder && terms.size > 0
-    : !outputOnly && columnNames.some((name) => plan.removable.has(projectionKey(name)));
+    ? ordered.some((row) => !terms.has(row.name))
+    : columnNames.some((name) => !plan.projected.has(projectionKey(name)));
+  const canRemove = keys ? terms.size > 0 : columnNames.some((name) => plan.removable.has(projectionKey(name)));
 
   useLayoutEffect(() => {
     const el = popup.current!;
@@ -468,17 +470,13 @@ export function ColumnPicker({
       if (!current || view.state.readOnly) return;
       const liveScope =
         scope && current.scopes.find((item) => item.open.from === scope.open.from && item.kind === scope.kind);
-      if (isLocalMode(mode) && (!liveScope || sql !== parsed.sql)) return;
+      if (isLocalMode(mode) && !liveScope) return;
       const list = readKeyClause(current, mode, registry, output.schema, uncheckedKeys, liveScope);
       const selected = new Set(list.terms.map((term) => term.id));
       const remove = action === "remove" || (action === "toggle" && selected.has(names[0]));
-      if (list.singleOrder) {
-        if (remove || names.length !== 1) return;
-        selected.clear();
-      }
       for (const name of names) {
         if (remove) selected.delete(name);
-        else if (list.rows.has(name) && !list.rows.get(name)!.unavailable) selected.add(name);
+        else if (list.rows.has(name)) selected.add(name);
       }
       const order = new Set([...columnNames, ...selected]);
       const changes = changeKeyList(
@@ -488,7 +486,7 @@ export function ColumnPicker({
       if (changes.length) {
         const inactive = new Map(uncheckedKeys);
         for (const term of list.terms) {
-          if (!list.singleOrder && !selected.has(term.id) && term.tokens[0].text !== "ALL") {
+          if (!selected.has(term.id) && term.tokens[0].text !== "ALL") {
             inactive.set(term.id, { ...list.rows.get(term.id)!, insert: term.raw });
           }
         }
@@ -499,8 +497,8 @@ export function ColumnPicker({
       }
       return;
     }
-    const current = readColumnProjection(sql, inputs, expandWildcard);
-    if (!current || !inputId || current.outputOnly || current.table !== plan.table || view.state.readOnly) return;
+    const current = readColumnProjection(sql, columns, expandWildcard);
+    if (!current || current.table !== plan.table || view.state.readOnly) return;
     const available = new Map([...hidden, ...current.authored]);
     const order = orderedColumns(columns, preferred, current, available).map((column) => column.name);
     const valid = new Set(order);
@@ -611,25 +609,18 @@ export function ColumnPicker({
           setProfileRow(null);
         }}
       >
-        {matches.map(({ name, label, type, expression, field, unavailable, skipProfile }) => {
+        {matches.map(({ name, label, type, expression, field, skipProfile }) => {
           const key = projectionKey(name);
           const term = terms.get(name);
           const included = keys ? Boolean(term) : plan.projected.has(key);
-          const locked = keys
-            ? (!included && Boolean(unavailable)) || (included && keys.singleOrder)
-            : outputOnly || (included && !plan.removable.has(key));
-          const action =
-            included && keys?.singleOrder
-              ? "Choose another sort column to replace this RANGE key"
-              : locked && unavailable
-                ? unavailable
-                : locked
-                  ? `Edit ${label} in SQL`
-                  : !keys && included && plan.expressionCount === 1
-                    ? "Restore all columns (*)"
-                    : included
-                      ? `Remove ${label}`
-                      : `Add ${label}`;
+          const locked = !keys && included && !plan.removable.has(key);
+          const action = locked
+            ? `Edit ${label} in SQL`
+            : !keys && included && plan.expressionCount === 1
+              ? "Restore all columns (*)"
+              : included
+                ? `Remove ${label}`
+                : `Add ${label}`;
           const typeColor = getColumnTypeColor(type);
           return (
             <div key={name} data-reorder-row={name} className="relative flex items-center">
