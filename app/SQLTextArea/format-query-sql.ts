@@ -1,5 +1,5 @@
 import { format } from "sql-formatter";
-import { findPickerScopes } from "./picker-scope";
+import { parenthesizedLists } from "./picker-scope";
 import { queryTokens } from "./query-tokens";
 
 export function formatQuerySQL(sql: string) {
@@ -10,8 +10,8 @@ export function formatQuerySQL(sql: string) {
     tabWidth: 2,
   });
 
-  // sql-formatter already expands SELECT and BY lists, but inlines short USING lists.
-  if (!/\bUSING\b/i.test(formatted)) return formatted;
+  // sql-formatter already expands SELECT and BY lists, but inlines short USING and EXCLUDE lists.
+  if (!/\b(?:USING|EXCLUDE)\b/i.test(formatted)) return formatted;
   const tokens = queryTokens(formatted);
   if (!tokens) return formatted;
   // Ignore format directives inside strings and quoted identifiers.
@@ -29,11 +29,13 @@ export function formatQuerySQL(sql: string) {
     }
   }
   const edits: { from: number; to: number; insert: string }[] = [];
-  for (const scope of findPickerScopes(tokens)) {
-    if (scope.kind !== "using" || !scope.tokens.length) continue;
-    const { open, close } = scope;
+  for (const scope of parenthesizedLists(tokens, ["USING", "EXCLUDE"])) {
+    if (!scope.tokens.length) continue;
+    const { open, close, keyword } = scope;
     if (protectedRanges.some(({ from, to }) => open.from < to && close.to > from)) continue;
     if (scope.tokens.some((token, i) => i % 2 === 1 && token.text !== ",")) continue;
+    if (keyword.text === "EXCLUDE" && formatted.slice(keyword.from, keyword.to) !== keyword.text)
+      edits.push({ from: keyword.from, to: keyword.to, insert: keyword.text });
     const lineStart = formatted.lastIndexOf("\n", open.from - 1) + 1;
     const indent = formatted.slice(lineStart, open.from).match(/^ */)![0];
     let prev = open;

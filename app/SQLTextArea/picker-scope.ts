@@ -7,18 +7,19 @@ export type PickerScope = {
   tokens: ProjectionToken[];
 };
 
-export function findPickerScopes(statement: ProjectionToken[]): PickerScope[] {
+export function parenthesizedLists(statement: ProjectionToken[], keywords: string[]) {
   const stack: number[] = [];
-  const scopes: PickerScope[] = [];
+  const scopes: (Omit<PickerScope, "kind"> & { keyword: ProjectionToken })[] = [];
   for (const [i, token] of statement.entries()) {
     if (token.text === "(") stack.push(i);
     if (token.text !== ")") continue;
     const start = stack.pop();
     if (start === undefined) continue;
-    const keyword = statement[start - 1]?.text;
-    if (keyword !== "OVER" && keyword !== "USING") continue;
+    const keyword = statement[start - 1];
+    if (!keyword || !keywords.includes(keyword.text)) continue;
+    if (keyword.text === "EXCLUDE" && statement[start - 2]?.text !== "*") continue;
     scopes.push({
-      kind: keyword === "OVER" ? "window" : "using",
+      keyword,
       open: statement[start],
       close: token,
       tokens: statement.slice(start + 1, i),
@@ -26,6 +27,13 @@ export function findPickerScopes(statement: ProjectionToken[]): PickerScope[] {
   }
   // Inner pairs close first, so nested SELECTs can have their own picker.
   return scopes;
+}
+
+export function findPickerScopes(statement: ProjectionToken[]): PickerScope[] {
+  return parenthesizedLists(statement, ["OVER", "USING"]).map(({ keyword, ...scope }) => ({
+    ...scope,
+    kind: keyword.text === "OVER" ? "window" : "using",
+  }));
 }
 
 export function scopeAt(scopes: PickerScope[], cursor: number) {
