@@ -15,24 +15,38 @@ import {
   type ColumnProjection,
   type PickerExpression,
 } from "./column-projection";
+import {
+  keyClauseLayout,
+  readKeyClause,
+  changeKeyList,
+  flipSortDirection,
+  pickerLabels,
+  type PickerMode,
+  type KeyRow,
+} from "./column-clauses";
+import type { SchemaRegistry } from "../hooks/useSchemaRegistry";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { usePopupPlacement } from "./usePopupPlacement";
 import { getColumnTypeColor } from "../util/column-colors";
 import { ColumnDetails } from "./SQLIdentifierHover";
 
+type OpenPicker = (view: EditorView, mode: PickerMode) => void;
+
 class ChooseColumnsWidget extends WidgetType {
   constructor(
-    readonly open: (view: EditorView) => void,
+    readonly mode: PickerMode,
+    readonly open: OpenPicker,
     readonly expanded: boolean
   ) {
     super();
   }
 
   eq(other: ChooseColumnsWidget) {
-    return other.open === this.open && other.expanded === this.expanded;
+    return other.mode === this.mode && other.open === this.open && other.expanded === this.expanded;
   }
 
   updateDOM(button: HTMLElement) {
+    if (button.dataset.pickerMode !== this.mode) return false;
     button.setAttribute("aria-expanded", String(this.expanded));
     return true;
   }
@@ -41,8 +55,10 @@ class ChooseColumnsWidget extends WidgetType {
     const button = document.createElement("button");
     button.type = "button";
     button.className = "cm-choose-columns";
-    button.title = "Choose columns (Alt+Shift+C)";
-    button.setAttribute("aria-label", "Choose columns");
+    button.dataset.pickerMode = this.mode;
+    const label = this.mode === "select" ? "Choose columns" : `Choose ${pickerLabels[this.mode]} columns`;
+    button.title = label + " (Alt+Shift+C)";
+    button.setAttribute("aria-label", label);
     button.setAttribute("aria-haspopup", "dialog");
     button.setAttribute("aria-expanded", String(this.expanded));
     button.setAttribute("aria-keyshortcuts", "Alt+Shift+C");
@@ -53,33 +69,35 @@ class ChooseColumnsWidget extends WidgetType {
     button.onmousedown = (e) => e.preventDefault();
     button.onclick = (e) => {
       e.stopPropagation();
-      this.open(view);
+      this.open(view, this.mode);
     };
     return button;
   }
 }
 
-export function columnPickerExtension(
-  sql: string,
-  selectEnd: number,
-  open: (view: EditorView) => void,
-  expanded: boolean
-) {
-  const button = Decoration.widget({ widget: new ChooseColumnsWidget(open, expanded), side: 1 });
-  const selectPrefix = sql.slice(0, selectEnd);
-  return [
-    EditorView.decorations.compute(["doc"], (state) =>
-      state.sliceDoc(0, Math.min(selectEnd, state.doc.length)) === selectPrefix
-        ? Decoration.set([button.range(selectEnd)])
-        : Decoration.none
+export function columnPickerExtension(plan: ColumnProjection, open: OpenPicker, active?: PickerMode) {
+  const anchors: { mode: PickerMode; end: number }[] = [{ mode: "select", end: plan.selectEnd }];
+  for (const mode of ["group", "order"] as const) {
+    const by = keyClauseLayout(plan, mode).by;
+    if (by) anchors.push({ mode, end: by.to });
+  }
+  const widgets = Decoration.set(
+    anchors.map(({ mode, end }) =>
+      Decoration.widget({ widget: new ChooseColumnsWidget(mode, open, active === mode), side: 1 }).range(end)
     ),
+    true
+  );
+  return [
+    EditorView.decorations.compute(["doc"], (state) => (state.doc.toString() === plan.sql ? widgets : Decoration.none)),
     keymap.of([
       {
         key: "Alt-Shift-c",
         run: (view) => {
-          const trigger = view.dom.querySelector<HTMLButtonElement>(".cm-choose-columns");
-          trigger?.click();
-          return Boolean(trigger);
+          if (view.state.doc.toString() !== plan.sql) return false;
+          const cursor = view.state.selection.main.head;
+          const anchor = [...anchors].reverse().find(({ end }) => end <= cursor) ?? anchors[0];
+          open(view, anchor.mode);
+          return true;
         },
       },
     ]),
@@ -87,7 +105,12 @@ export function columnPickerExtension(
 }
 
 type Column = { name: string; type: string };
-type PickerRow = Column & { label: string; expression?: PickerExpression };
+type PickerRow = Column & {
+  label: string;
+  expression?: PickerExpression;
+  field?: KeyRow["field"];
+  unavailable?: string;
+};
 const bulkButtonClass =
   "rounded-sm border-2 border-black px-2 py-0.5 font-bold outline-none enabled:hover:bg-slate-200 focus-visible:bg-slate-200 disabled:opacity-40";
 
@@ -132,6 +155,9 @@ function orderedColumns(
 
 export function ColumnPicker({
   view,
+  mode,
+  changeMode,
+  registry,
   shapeId,
   inputId,
   plan: parsed,
@@ -139,6 +165,9 @@ export function ColumnPicker({
   close,
 }: {
   view: EditorView;
+  mode: PickerMode;
+  changeMode: (mode: PickerMode) => void;
+  registry: SchemaRegistry;
   shapeId: TLShapeId;
   inputId?: TLShapeId;
   plan: ColumnProjection;
@@ -224,10 +253,23 @@ export function ColumnPicker({
     },
     [editor, shapeId]
   );
-  const ordered = useMemo(
-    () => orderedColumns(columns, preferred, plan, expressions, output.schema),
-    [columns, preferred, plan, expressions, output.schema]
+  const [uncheckedKeys, setUncheckedKeys] = useState(() => new Map<string, KeyRow>());
+  const keys = useMemo(
+    () => (mode === "select" ? null : readKeyClause(parsed, mode, registry, output.schema, uncheckedKeys)),
+    [parsed, mode, registry, output.schema, uncheckedKeys]
   );
+  const keyOrder = mode === "select" ? undefined : saved[mode];
+  const ordered = useMemo((): PickerRow[] => {
+    if (!keys) return orderedColumns(columns, preferred, plan, expressions, output.schema);
+    const active = keys.terms.map((term) => term.id);
+    const slots = new Set<string>(
+      Array.isArray(keyOrder) ? keyOrder.filter((id): id is string => typeof id === "string") : active
+    );
+    for (const id of keys.rows.keys()) slots.add(id);
+    const checked = new Set(active);
+    let i = 0;
+    return [...slots].filter((id) => keys.rows.has(id)).map((id) => keys.rows.get(checked.has(id) ? active[i++] : id)!);
+  }, [columns, preferred, plan, expressions, output.schema, keys, keyOrder]);
   const query = filter.trim().toLowerCase();
   const matches = ordered.filter(
     ({ label, expression }) => label.toLowerCase().includes(query) || expression?.sql.toLowerCase().includes(query)
@@ -240,7 +282,13 @@ export function ColumnPicker({
         type: shape.type,
         meta: {
           ...shape.meta,
-          columnPickerOrder: { source, names, expressions: [...inactive.values()], expandWildcard: keepWildcard },
+          columnPickerOrder: {
+            ...saved,
+            source,
+            names,
+            expressions: [...inactive.values()],
+            expandWildcard: keepWildcard,
+          },
         },
       });
   };
@@ -251,8 +299,32 @@ export function ColumnPicker({
       userEvent,
     });
   };
+  const saveKeyOrder = (order: string[]) => {
+    if (Array.isArray(keyOrder) && order.length === keyOrder.length && order.every((id, i) => id === keyOrder[i]))
+      return;
+    const shape = editor.getShape(shapeId);
+    if (shape)
+      editor.updateShape({
+        id: shape.id,
+        type: shape.type,
+        meta: { ...shape.meta, columnPickerOrder: { ...saved, source, [mode]: order } },
+      });
+  };
   const moveColumn = (sql: string, name: string, target: string, after: boolean) => {
     if (name === target || view.state.readOnly || view.state.doc.toString() !== sql) return;
+    if (keys && mode !== "select") {
+      if (keys.sql !== sql) return;
+      const order = ordered.map((row) => row.name).filter((id) => id !== name);
+      order.splice(order.indexOf(target) + Number(after), 0, name);
+      const active = new Set(keys.terms.map((term) => term.id));
+      const changes = changeKeyList(
+        keys,
+        order.filter((id) => active.has(id))
+      );
+      if (changes.length) dispatch(parsed, changes, "move.column");
+      saveKeyOrder(order);
+      return;
+    }
     const current = readColumnProjection(sql, inputs, expandWildcard);
     if (!current || current.table !== plan.table) return;
     const order = orderedColumns(columns, preferred, current, new Map([...hidden, ...current.authored])).map(
@@ -307,8 +379,13 @@ export function ColumnPicker({
   }, [dragging]);
   const columnNames = useMemo(() => ordered.map(({ name }) => name), [ordered]);
   const outputOnly = plan.outputOnly || !inputId;
-  const canAdd = !outputOnly && columnNames.some((name) => !plan.projected.has(projectionKey(name)));
-  const canRemove = !outputOnly && columnNames.some((name) => plan.removable.has(projectionKey(name)));
+  const terms = useMemo(() => new Map(keys?.terms.map((term) => [term.id, term])), [keys]);
+  const canAdd = keys
+    ? ordered.some((row) => !row.unavailable && !terms.has(row.name))
+    : !outputOnly && columnNames.some((name) => !plan.projected.has(projectionKey(name)));
+  const canRemove = keys
+    ? terms.size > 0
+    : !outputOnly && columnNames.some((name) => plan.removable.has(projectionKey(name)));
 
   useLayoutEffect(() => {
     const el = popup.current!;
@@ -333,6 +410,35 @@ export function ColumnPicker({
     if (!names.length) return;
     // Read the current document so consecutive clicks always build on the last edit.
     const sql = view.state.doc.toString();
+    if (mode !== "select") {
+      const current = readColumnProjection(sql);
+      if (!current || view.state.readOnly) return;
+      const list = readKeyClause(current, mode, registry, output.schema, uncheckedKeys);
+      const selected = new Set(list.terms.map((term) => term.id));
+      const remove = action === "remove" || (action === "toggle" && selected.has(names[0]));
+      for (const name of names) {
+        if (remove) selected.delete(name);
+        else if (list.rows.has(name) && !list.rows.get(name)!.unavailable) selected.add(name);
+      }
+      const order = new Set([...columnNames, ...selected]);
+      const changes = changeKeyList(
+        list,
+        [...order].filter((id) => selected.has(id))
+      );
+      if (changes.length) {
+        const inactive = new Map(uncheckedKeys);
+        for (const term of list.terms) {
+          if (!selected.has(term.id) && term.tokens[0].text !== "ALL") {
+            inactive.set(term.id, { ...list.rows.get(term.id)!, insert: term.raw });
+          }
+        }
+        for (const id of selected) inactive.delete(id);
+        setUncheckedKeys(inactive);
+        saveKeyOrder([...order]);
+        dispatch(current, changes, "input.chooseColumns");
+      }
+      return;
+    }
     const current = readColumnProjection(sql, inputs, expandWildcard);
     if (!current || !inputId || current.outputOnly || current.table !== plan.table || view.state.readOnly) return;
     const available = new Map([...hidden, ...current.authored]);
@@ -375,7 +481,7 @@ export function ColumnPicker({
       ref={popup}
       popover="manual"
       role="dialog"
-      aria-label="Choose columns"
+      aria-label={mode === "select" ? "Choose columns" : `Choose ${pickerLabels[mode]} columns`}
       data-column-picker
       data-sql-popup
       data-sql-popup-pinned
@@ -401,6 +507,21 @@ export function ColumnPicker({
         }
       }}
     >
+      <div role="group" aria-label="SQL clause" className="flex shrink-0 border-b-2 border-black font-mono font-bold">
+        {(["select", "group", "order"] as const).map((clause) => (
+          <button
+            key={clause}
+            type="button"
+            aria-pressed={mode === clause}
+            className={`flex-1 py-1.5 hover:bg-slate-200 focus-visible:bg-slate-200 ${mode === clause ? "bg-yellow-100" : ""}`}
+            onClick={() => {
+              if (mode !== clause) changeMode(clause);
+            }}
+          >
+            {pickerLabels[clause]}
+          </button>
+        ))}
+      </div>
       <label className="flex shrink-0 items-center gap-2 border-b-2 border-black bg-gray-100 px-2.5 py-2 focus-within:bg-slate-200">
         <Search size={14} className="shrink-0" aria-hidden />
         <input
@@ -424,17 +545,23 @@ export function ColumnPicker({
           setProfileRow(null);
         }}
       >
-        {matches.map(({ name, label, type, expression }) => {
+        {matches.map(({ name, label, type, expression, field, unavailable }) => {
           const key = projectionKey(name);
-          const included = plan.projected.has(key);
-          const locked = outputOnly || (included && !plan.removable.has(key));
-          const action = locked
-            ? `Edit ${label} in SQL`
-            : included && plan.expressionCount === 1
-              ? "Restore all columns (*)"
-              : included
-                ? `Remove ${label}`
-                : `Add ${label}`;
+          const term = terms.get(name);
+          const included = keys ? Boolean(term) : plan.projected.has(key);
+          const locked = keys
+            ? !included && Boolean(unavailable)
+            : outputOnly || (included && !plan.removable.has(key));
+          const action =
+            locked && unavailable
+              ? unavailable
+              : locked
+                ? `Edit ${label} in SQL`
+                : !keys && included && plan.expressionCount === 1
+                  ? "Restore all columns (*)"
+                  : included
+                    ? `Remove ${label}`
+                    : `Add ${label}`;
           const typeColor = getColumnTypeColor(type);
           return (
             <div key={name} data-reorder-row={name} className="relative flex items-center">
@@ -538,19 +665,44 @@ export function ColumnPicker({
                   {type}
                 </span>
               </button>
-              {profileRow?.dataset.profileColumn === name && (
-                <PickerColumnProfile
-                  anchor={profileRow}
-                  shapeId={shapeId}
-                  inputId={expression ? shapeId : (inputId ?? shapeId)}
-                  column={{ name: label, type, tableName: expression || !inputId ? output.table : plan.table }}
-                  expression={expression}
-                  plan={plan}
-                  order={columnNames}
-                  keepOpen={cancelClose}
-                  closeSoon={closeProfileSoon}
-                />
+              {mode === "order" && term && (
+                <button
+                  type="button"
+                  aria-label={`Sort ${label} ${term.direction?.text === "DESC" ? "ascending" : "descending"}`}
+                  className={bulkButtonClass + " mr-1 font-mono text-[10px]"}
+                  onClick={() => {
+                    if (view.state.readOnly || view.state.doc.toString() !== parsed.sql) return;
+                    dispatch(parsed, flipSortDirection(term, parsed.sql), "input.sortDirection");
+                  }}
+                >
+                  {term.direction?.text === "DESC" ? "DESC" : "ASC"}
+                </button>
               )}
+              {profileRow?.dataset.profileColumn === name &&
+                (!keys || expression || field?.tableName || name.startsWith("output:")) && (
+                  <PickerColumnProfile
+                    anchor={profileRow}
+                    shapeId={shapeId}
+                    inputId={
+                      field?.tableName
+                        ? (Object.entries(registry).find(([, entry]) => entry.tableName === field.tableName)?.[0] as
+                            TLShapeId | undefined)
+                        : expression || keys
+                          ? shapeId
+                          : (inputId ?? shapeId)
+                    }
+                    column={{
+                      name: field?.sourceName ?? field?.name ?? label,
+                      type,
+                      tableName: field?.tableName ?? (expression || !inputId || keys ? output.table : plan.table),
+                    }}
+                    expression={expression}
+                    plan={plan}
+                    order={columnNames}
+                    keepOpen={cancelClose}
+                    closeSoon={closeProfileSoon}
+                  />
+                )}
             </div>
           );
         })}
