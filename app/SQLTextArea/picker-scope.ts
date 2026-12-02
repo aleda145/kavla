@@ -35,19 +35,16 @@ export function scopeAt(scopes: PickerScope[], cursor: number) {
 export function windowFrame(tokens: ProjectionToken[]) {
   let depth = 0;
   let start = -1;
-  let offset = false;
   for (const [i, token] of tokens.entries()) {
     if (!depth) {
       if (["ROWS", "RANGE", "GROUPS"].includes(token.text) && tokens[i - 1]?.text !== ".") start = i;
       if (token.text === ",") start = -1;
-      if (start >= 0 && ["PRECEDING", "FOLLOWING"].includes(token.text) && tokens[i - 1]?.text !== "UNBOUNDED")
-        offset = true;
     }
     if (["(", "[", "{"].includes(token.text)) depth++;
     if ([")", "]", "}"].includes(token.text)) depth--;
   }
   if (start < 0 || !tokens.slice(start + 1).some((t) => ["PRECEDING", "FOLLOWING", "CURRENT"].includes(t.text))) return;
-  return { start, singleOrder: tokens[start].text === "RANGE" && offset };
+  return { start };
 }
 
 // Fill only unfinished lists for the parser. All editor locations come from the original tokens.

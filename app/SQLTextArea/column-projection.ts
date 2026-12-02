@@ -1,8 +1,9 @@
-import { ast, Dialect, parse, tokenize } from "@polyglot-sql/sdk";
+import { ast, Dialect, parse } from "@polyglot-sql/sdk";
 import { ChangeSet, Text, type ChangeSpec } from "@codemirror/state";
 import { DuckDBDialect } from "./duckdb-dialect";
 import { mapKnobParameters } from "../Knob/knobSQL";
 import { quoteIdentifier } from "../src/duckdb/sql";
+import { queryTokens } from "./query-tokens";
 import { findPickerScopes, scopedParseInput } from "./picker-scope";
 
 const keywords = new Set(DuckDBDialect.spec.keywords?.toLowerCase().split(/\s+/));
@@ -12,6 +13,30 @@ export type PickerExpression = { id: string; label: string; sql: string; sourceC
 // A SQL identifier cannot contain NUL. Keep authored rows distinct even when
 // their alias matches an input name or two expressions differ only in case.
 export const projectionKey = (name: string) => (name.startsWith("\0") ? name : name.toLowerCase());
+
+// Store the spelling of identifiers and literals, but let formatting change keyword case and whitespace.
+function expressionTokens(raw: string) {
+  return (
+    queryTokens(raw)?.map(({ from, to }) => {
+      const text = raw.slice(from, to);
+      return keywords.has(text.toLowerCase()) ? text.toUpperCase() : text;
+    }) ?? [raw]
+  );
+}
+
+export function savedProjectionName(name: string): string {
+  // Older documents used the full expression text as their picker key.
+  if (!name.startsWith('\0["')) return name;
+  try {
+    const [raw, occurrence] = JSON.parse(name.slice(1));
+    if (typeof raw === "string" && Number.isInteger(occurrence))
+      return "\0" + JSON.stringify([expressionTokens(raw), occurrence]);
+  } catch {
+    // An unrecognized metadata key has no corresponding picker row.
+  }
+  return name;
+}
+
 type RemovableColumn = {
   index: number;
   tokens: ProjectionToken[];
@@ -24,14 +49,7 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
   // Keep offsets identical when making Kavla's knobs parseable.
   const withKnobs = sql.includes("{") ? mapKnobParameters(sql, (name) => "0".repeat(name.length + 2)) : sql;
   const input = withKnobs.replaceAll("\r", "\n");
-  // SDK spans count Unicode code points. CodeMirror transactions use UTF-16 offsets.
-  const offsets = [0];
-  for (const char of sql) offsets.push(offsets[offsets.length - 1] + char.length);
-  const statement = tokenize(input, Dialect.DuckDB).tokens?.map(({ span }) => {
-    const from = offsets[span.start];
-    const to = offsets[span.end];
-    return { from, to, text: input.slice(from, to).toUpperCase() };
-  });
+  const statement = queryTokens(input);
   if (!statement) return null;
   let depth = 0;
   const select = statement.findIndex(({ text }) => {
@@ -128,7 +146,7 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
     expressions.length === 1 && "star" in expressions[0] && !expressions[0].star.table && last.text === "*";
   if (wildcard) {
     // Replace only a bare star, never a qualified or modified expansion.
-    if (!["SELECT", "DISTINCT", "ALL"].includes(tokens[fromIndex - 2].text)) return null;
+    if (firstItemIndex !== fromIndex - 1) return null;
   } else if (ast.findFirst(root, (node) => "function" in node && node.function.name.toLowerCase() === "columns")) {
     return null;
   }
@@ -138,9 +156,9 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
   const dependencies: { alias: number; reader: number }[] = [];
   const occurrences = new Map<string, number>();
   const stars: { from: number; to: number }[] = [];
-  const outputOnly = !source || Boolean(query.group_by || query.having || ast.getAggregateFunctions(root).length);
+  const inputs = columns && new Set(columns.map(({ name }) => name.toLowerCase()));
   const positions = new Map<string, number[]>();
-  const removable = new Map<string, RemovableColumn>();
+  const removable = new Map<string, RemovableColumn[]>();
   const qualifier = source && (source.alias ?? source.name).name.toLowerCase();
   const trailingComma = last.text === ",";
   const canMapItems = commas.length + (trailingComma ? 0 : 1) === query.expressions.length;
@@ -156,8 +174,6 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
     : [];
   // Keep the sort key attached to its column when the SELECT list moves.
   const sortPositions: { token: ProjectionToken; position: number }[] = [];
-  // Removing an earlier item would shift the meaning of ORDER BY <position>.
-  let lastSortPosition = 0;
   let canShift = true;
   const recordOrdinal = (expression: ast.Expression, first: number, grouping: boolean) => {
     while ("paren" in expression) {
@@ -171,12 +187,10 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
     ) {
       if (tokens[first]?.text !== expression.literal.value) {
         canShift = false;
-        lastSortPosition = Infinity;
         return;
       }
       const ordinal = Number(expression.literal.value);
       sortPositions.push({ token: tokens[first], position: ordinal });
-      lastSortPosition = Math.max(lastSortPosition, ordinal);
     } else if (
       grouping &&
       ast.findFirst(expression, (node) => "literal" in node && node.literal.literal_type === "number")
@@ -197,14 +211,21 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
       continue;
     }
     let name: string;
-    if ("column" in expression) {
+    if (
+      "column" in expression &&
+      source &&
+      (!inputs || inputs.has(expression.column.name.name.toLowerCase())) &&
+      (!expression.column.table || expression.column.table.name.toLowerCase() === qualifier)
+    ) {
       name = expression.column.name.name.toLowerCase();
     } else {
       if (!slot) return null;
       const raw = sql.slice(slot.first.from, slot.last.to);
-      const occurrence = occurrences.get(raw) ?? 0;
-      occurrences.set(raw, occurrence + 1);
-      name = "\0" + JSON.stringify([raw, occurrence]);
+      const parts = expressionTokens(raw);
+      const signature = JSON.stringify(parts);
+      const occurrence = occurrences.get(signature) ?? 0;
+      occurrences.set(signature, occurrence + 1);
+      name = "\0" + JSON.stringify([parts, occurrence]);
       const aliased = "alias" in expression;
       const operand = aliased ? expression.alias.this : expression;
       authored.set(name, {
@@ -215,36 +236,30 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
         aliased,
       });
     }
-    const duplicate = projected.has(name);
     projected.add(name);
     if (canMapItems) {
       const indices = positions.get(name);
       if (indices) indices.push(index);
       else positions.set(name, [index]);
     }
-    if (duplicate) removable.delete(name);
-
-    // Keep an authored expression together when its alias matches an input name.
-    if (!canMapItems || outputOnly || query.distinct_on || duplicate || index < lastSortPosition) continue;
-    const table = "column" in expression ? expression.column.table?.name.toLowerCase() : undefined;
-    if (table && table !== qualifier) continue;
+    if (!slot) continue;
     const previous = commas[index - 1];
     const next = commas[index];
     const item = tokens.slice(previous === undefined ? firstItemIndex : previous + 1, next ?? fromIndex);
-    if ("column" in expression && (table ? item.length !== 3 || item[1].text !== "." : item.length !== 1)) continue;
-    removable.set(name, {
+    const entries = removable.get(name) ?? [];
+    entries.push({
       index,
       tokens: authored.has(name) ? [{ from: slot.first.from, to: slot.last.to, text: authored.get(name)!.sql }] : item,
       previousComma: tokens[previous],
       nextComma: tokens[next],
       nextColumn: next !== undefined && next + 1 < fromIndex ? tokens[next + 1] : undefined,
     });
+    removable.set(name, entries);
   }
-  // Preserve aliases that other SELECT items or query clauses still reference.
+  // A reordered expression must still follow the alias it reads.
   if (authored.size) {
-    const inputs = new Set(columns?.map(({ name }) => name.toLowerCase()));
     const referenced = new Map<string, Set<number>>();
-    for (const [index, item] of [...expressions, { select: { ...query, expressions: [] } }].entries()) {
+    for (const [index, item] of expressions.entries()) {
       for (const node of ast.getColumns(item)) {
         if (!("column" in node) || node.column.table) continue;
         const key = node.column.name.name.toLowerCase();
@@ -255,12 +270,10 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
     }
     for (const entry of authored.values()) {
       const alias = entry.label.toLowerCase();
-      if ((occurrences.get(entry.sql) ?? 0) > 1) removable.delete(entry.id);
       const index = positions.get(entry.id)?.[0];
-      if (!entry.aliased || inputs.has(alias) || index === undefined) continue;
+      if (!entry.aliased || inputs?.has(alias) || index === undefined) continue;
       for (const reader of referenced.get(alias) ?? []) {
-        if (reader !== index) removable.delete(entry.id);
-        if (reader > index && reader < expressions.length) dependencies.push({ alias: index, reader });
+        if (reader > index) dependencies.push({ alias: index, reader });
       }
     }
   }
@@ -278,7 +291,6 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
     tokens,
     authored,
     dependencies,
-    outputOnly,
     stars,
     table: source?.name.name ?? "",
     selectEnd: tokens[0].to,
@@ -357,7 +369,7 @@ export function pickerDocumentChanges(plan: ColumnProjection, changes: ChangeSpe
   return editsWildcard ? expansion.compose(edit) : edit.map(expansion.invertedDesc);
 }
 
-function endOfInlineComments(sql: string, start: number, limit: number) {
+export function endOfInlineComments(sql: string, start: number, limit: number) {
   let end = start;
   let cursor = start;
   while (cursor < limit) {
@@ -456,12 +468,12 @@ function reorderSlots(sql: string, plan: ListLayout, slots: ReturnType<typeof pr
 
 export function removeColumnProjections(sql: string, plan: ColumnProjection, names: string[]) {
   const wanted = new Set(names.map(projectionKey));
-  const columns = [...plan.removable].filter(([name]) => wanted.has(name)).map(([, column]) => column);
+  const columns = [...plan.removable].filter(([name]) => wanted.has(name)).flatMap(([, entries]) => entries);
   const removedPositions = new Set(columns.map(({ index }) => index));
   let lastRetained = plan.expressionCount - 1;
   while (removedPositions.has(lastRetained)) lastRetained--;
 
-  return columns.flatMap(({ index, tokens, previousComma, nextComma, nextColumn }) => {
+  const changes = columns.flatMap(({ index, tokens, previousComma, nextComma, nextColumn }) => {
     const first = tokens[0];
     const last = tokens[tokens.length - 1];
     const replaceWithStar = lastRetained < 0 && index === 0;
@@ -488,6 +500,12 @@ export function removeColumnProjections(sql: string, plan: ColumnProjection, nam
       insert: replaceWithStar && token === first ? "*" : "",
     }));
   });
+  for (const { token, position } of plan.sortPositions) {
+    if (position > plan.expressionCount || removedPositions.has(position - 1)) continue;
+    const shift = columns.filter(({ index }) => index < position - 1).length;
+    if (shift) changes.push({ from: token.from, to: token.to, insert: String(position - shift) });
+  }
+  return changes;
 }
 
 export function columnIdentifier(name: string) {
@@ -542,16 +560,13 @@ export function columnProjectionChanges(
 
 function appendProjection(sql: string, plan: ColumnProjection, separator: string, list: string) {
   // Keep a trailing comment attached to the expression it describes.
-  if (sql.slice(plan.to, plan.fromKeyword).trim()) {
+  const end = endOfInlineComments(sql, plan.to, plan.fromKeyword);
+  if (end > plan.to) {
+    const suffix = /^\w/.test(sql.slice(end)) ? " " : "";
     const changes = plan.trailingComma ? [] : [{ from: plan.to, insert: "," }];
-    const lineStart = sql.lastIndexOf("\n", plan.fromKeyword - 1) + 1;
-    const startsLine = /^[ \t]*$/.test(sql.slice(lineStart, plan.fromKeyword));
-    if (startsLine) {
-      changes.push({ from: lineStart, insert: plan.indent + list + "\n" });
-    } else {
-      changes.push({ from: plan.fromKeyword, insert: " " + list + " " });
-    }
+    changes.push({ from: end, insert: "\n" + plan.indent + list + suffix });
     return changes;
   }
-  return [{ from: plan.to, insert: (plan.trailingComma ? "" : ",") + separator + list }];
+  const suffix = /^\w/.test(sql.slice(plan.to)) ? " " : "";
+  return [{ from: plan.to, insert: (plan.trailingComma ? "" : ",") + separator + list + suffix }];
 }

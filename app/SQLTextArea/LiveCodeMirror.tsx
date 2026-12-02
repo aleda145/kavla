@@ -2,7 +2,8 @@ import { useMemo, useRef, useCallback, useEffect, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { javascript } from "@codemirror/lang-javascript";
 import { sql } from "@codemirror/lang-sql";
-import { format } from "sql-formatter";
+import { queryLayoutChanges } from "./picker-list-layout";
+import { formatQuerySQL } from "./format-query-sql";
 import { EditorView, Decoration, ViewPlugin, DecorationSet, ViewUpdate, keymap, tooltips } from "@codemirror/view";
 import { RangeSetBuilder, Prec } from "@codemirror/state";
 import { closeCompletion } from "@codemirror/autocomplete";
@@ -370,8 +371,19 @@ export const LiveCodeMirror = ({
     };
   }, []);
 
+  const [picker, setPicker] = useState<{
+    view: EditorView;
+    mode: PickerMode;
+    scopeFrom?: number;
+    openedAt?: number;
+  } | null>(null);
   const handleCodeMirrorChange = useCallback(
-    (val: string, _viewUpdate: ViewUpdate) => {
+    (val: string, update: ViewUpdate) => {
+      setPicker((current) => {
+        if (current?.scopeFrom === undefined || current.view !== update.view) return current;
+        const scopeFrom = update.changes.mapPos(current.scopeFrom, 1);
+        return scopeFrom === current.scopeFrom ? current : { ...current, scopeFrom };
+      });
       if (isFormattingRef.current) {
         isFormattingRef.current = false;
         if (onFormat) {
@@ -703,36 +715,10 @@ export const LiveCodeMirror = ({
             run: (view) => {
               try {
                 const original = view.state.doc.toString();
-                const cursor = view.state.selection.main.head;
-                const beforeCursor = original.slice(0, cursor);
-                const nonWhitespaceCount = beforeCursor.replace(/\s/g, "").length;
-
-                const formatted = format(original, {
-                  language: "duckdb",
-                  paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*\\}" }] },
-                  keywordCase: "upper",
-                  tabWidth: 2,
-                });
-
-                let count = 0;
-                let newCursor = 0;
-                for (let i = 0; i < formatted.length; i++) {
-                  if (!/\s/.test(formatted[i])) {
-                    count++;
-                  }
-                  if (count >= nonWhitespaceCount) {
-                    newCursor = i + 1;
-                    break;
-                  }
-                }
-
-                if (newCursor > formatted.length) newCursor = formatted.length;
-
+                const formatted = formatQuerySQL(original);
+                if (formatted === original) return true;
                 isFormattingRef.current = true;
-                view.dispatch({
-                  changes: { from: 0, to: original.length, insert: formatted },
-                  selection: { anchor: newCursor },
-                });
+                view.dispatch({ changes: queryLayoutChanges(original, formatted) });
                 return true;
               } catch (e) {
                 console.error("Format error", e);
@@ -767,9 +753,9 @@ export const LiveCodeMirror = ({
     language,
   ]);
 
-  const [picker, setPicker] = useState<{ view: EditorView; mode: PickerMode; scopeFrom?: number } | null>(null);
   const openPicker = useCallback(
-    (view: EditorView, mode: PickerMode, scopeFrom?: number) => setPicker({ view, mode, scopeFrom }),
+    (view: EditorView, mode: PickerMode, scopeFrom?: number) =>
+      setPicker({ view, mode, scopeFrom, openedAt: scopeFrom }),
     []
   );
   const closePicker = useCallback(() => setPicker(null), []);
@@ -789,12 +775,7 @@ export const LiveCodeMirror = ({
     const matches = Object.entries(registry).filter(
       ([, entry]) => entry.tableName.toLowerCase() === projection.table.toLowerCase()
     );
-    if (!matches.length) {
-      const columns = [...projection.projected]
-        .filter((name) => !projection.authored.has(name))
-        .map((name) => ({ name, type: "" }));
-      return { tableName: projection.table, columns };
-    }
+    if (!matches.length) return { tableName: projection.table, columns: [] };
     if (matches.length !== 1 || matches[0][0] === shapeId) return null;
     const entry = matches[0][1];
     const names = new Set(entry.columns.map((column) => column.name.toLowerCase()));
@@ -899,7 +880,7 @@ export const LiveCodeMirror = ({
       />
       {pickerOpen && picker && projection && input && (
         <ColumnPicker
-          key={`${picker.mode}:${picker.scopeFrom ?? ""}`}
+          key={`${picker.mode}:${picker.openedAt ?? ""}`}
           view={picker.view}
           mode={picker.mode}
           scope={scope}
