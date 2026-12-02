@@ -9,6 +9,7 @@ const versions = createShapePropsMigrationIds("chart-shape", {
   RemoveGeneratedWidgetState: 6,
   AddBarAggregation: 7,
   ReplaceAreaWithLine: 8,
+  AddMapLayer: 9,
 });
 
 export const ChartShapeMigrations = createShapePropsMigrationSequence({
@@ -85,6 +86,17 @@ export const ChartShapeMigrations = createShapePropsMigrationSequence({
       },
       // Earlier versions already support line charts.
       down() {},
+    },
+    {
+      id: versions.AddMapLayer,
+      up(props) {
+        // Early map documents used version 8 for mapLayer and still allowed area charts.
+        if (props.chartType === "area") props.chartType = "line";
+        props.mapLayer ??= props.chartType === "map" ? "points" : "hexagons";
+      },
+      down(props) {
+        delete props.mapLayer;
+      },
     },
   ],
 });

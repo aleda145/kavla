@@ -189,8 +189,11 @@ export function useTldrawScrollArea({
     return () => window.removeEventListener("pointerup", handlePointerUp);
   }, [custom]);
 
+  const isWheelEnabled = useCallback(() => canWheelScroll.current, []);
+
   return {
     ref: setRef,
+    isWheelEnabled,
     indicator,
     onPointerDown: (event: PointerEvent<HTMLElement>) => {
       isPointerActive.current = true;

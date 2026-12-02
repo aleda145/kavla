@@ -52,6 +52,7 @@ function taxiPlot(query: ChartQuery, mode: TaxiPlot | "bars" | "line", chartCach
       y,
       name: "Yellow taxi fares",
       sourceShapeId: null,
+      mapLayer: "hexagons",
       chartType: bars ? "bar" : mode === "line" ? "line" : "scatter",
       color: bars || mode === "colored" ? "payment_type" : null,
       yAxisScale: "default",

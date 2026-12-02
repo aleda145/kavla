@@ -13,16 +13,26 @@ export async function exportNativeChart(
   selections: ChartSelection[],
   name: string,
   format: "svg" | "png",
-  colors: GroupColors
+  colors: GroupColors,
+  hexPitch = 45,
+  captureMap?: () => { image: string; attribution: string; geometry: ReturnType<typeof chartGeometry> },
+  hexOptions: { coverage?: number; heightScale?: number } = {}
 ) {
   const { renderToStaticMarkup } = await import("react-dom/server");
   const padMarks = data.kind === "line" || (data.kind === "scatter" && data.plan.mode === "points");
-  const geometry = chartGeometry(width, height, data.x, data.y, padMarks);
+  const map = data.kind === "map";
+  const MapBackground = map && !captureMap ? (await import("./MapBackground")).MapBackground : null;
+  const hexagons = data.plan.mode === "hexagons";
+  const HexExport = hexagons && !captureMap ? (await import("./HexColumns")).HexExport : null;
+  const mapImage = captureMap?.();
+  const geometry =
+    mapImage?.geometry ?? chartGeometry(width, height, data.x, data.y, padMarks, map, hexagons ? hexPitch : undefined);
   const highlighted = chartHighlights(data, selections).marks;
   const columns = Math.max(1, Math.floor(width / 150));
   const legendHeight = Math.ceil(data.groups.length / columns) * 22;
   const top = 40 + legendHeight,
-    exportHeight = top + height + 44;
+    footerBottom = top + height + 44,
+    exportHeight = footerBottom + (mapImage ? 18 : 0);
   const maximum = data.marks.reduce((max, mark) => Math.max(max, mark.count), 1);
   const scale = densityScale(maximum);
   const svg = renderToStaticMarkup(
@@ -50,7 +60,12 @@ export async function exportNativeChart(
           </g>
         ))}
         <g transform={`translate(0,${top})`}>
-          {data.kind === "scatter" ? (
+          {MapBackground && <MapBackground geometry={geometry} hexagons={hexagons} />}
+          {mapImage ? (
+            <image width={width} height={height} href={mapImage.image} preserveAspectRatio="none" />
+          ) : HexExport ? (
+            <HexExport {...hexOptions} data={data} geometry={geometry} highlighted={highlighted} />
+          ) : map || data.kind === "scatter" ? (
             <ScatterMarks
               marks={data.marks}
               geometry={geometry}
@@ -73,6 +88,8 @@ export async function exportNativeChart(
             />
           )}
           <ScatterAxes
+            showAxes={!hexagons && !mapImage}
+            geographic={Boolean(mapImage)}
             geometry={geometry}
             width={width}
             height={height}
@@ -83,12 +100,12 @@ export async function exportNativeChart(
             categories={data.categories}
           />
         </g>
-        <text x={16} y={exportHeight - 24} fontSize={10}>
+        <text x={16} y={footerBottom - 24} fontSize={10}>
           {data.total.toLocaleString()} input rows
-          {data.kind === "bar"
+          {hexagons ? ` · ${maximum.toLocaleString()} rows in tallest hexagon` : data.kind === "bar"
             ? ` · ${chartYLabel(data)} per category`
             : data.reduced
-              ? data.kind === "scatter"
+              ? map || data.kind === "scatter"
                 ? data.approximate
                   ? " · approximate density bins"
                   : " · density bins"
@@ -96,7 +113,7 @@ export async function exportNativeChart(
               : ""}
         </text>
         {data.plan.mode === "density" && (
-          <g transform={`translate(16,${exportHeight - 16})`}>
+          <g transform={`translate(16,${footerBottom - 16})`}>
             {Array.from({ length: 60 }, (_, i) => (
               <rect
                 key={i}
@@ -115,6 +132,11 @@ export async function exportNativeChart(
               {data.groups.length ? "opacity · strips show group shares" : "color"}
             </text>
           </g>
+        )}
+        {mapImage && (
+          <text x={16} y={exportHeight - 8} fontSize={10}>
+            {mapImage.attribution}
+          </text>
         )}
       </g>
     </svg>

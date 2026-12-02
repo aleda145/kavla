@@ -48,6 +48,7 @@ import { useBizMode } from "../client/canvas/bizMode";
 import { SQLQueryEstimate } from "./SQLQueryEstimate";
 import { getSelectedAreaSource } from "./selected-area";
 import type { ChartShape } from "../Chart/chart-shape-types";
+import { mapCoordinates } from "../Chart/native/chart-data";
 import { chartQueryResult } from "../Chart/native/source";
 import { useVisualizationSession } from "../Chart/native/VisualizationProvider";
 import type { QueryScan } from "../client/localServer/types";
@@ -368,6 +369,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
       if (shape.props.isDirty) {
         await handleRun();
       }
+      const { x, y } = mapCoordinates(this.editor.getShape<SQLTextAreaShape>(shape.id)?.props.outputSchema ?? []);
       const newShapeId = createShapeId();
       this.editor.createShape({
         type: "chart-shape",
@@ -375,9 +377,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
         ...getFallbackNodePosition(this.editor, shape.id, "above", 400),
         props: {
           sourceShapeId: shape.id,
-          chartType: "scatter",
-          x: null,
-          y: null,
+          ...(x && y ? { chartType: "map", x, y } : { chartType: "scatter", x: null, y: null }),
           color: null,
           yAxisScale: "default",
           isStacked: false,

@@ -33,6 +33,8 @@ export const ScatterAxes = memo(function ScatterAxes({
   previewOutlines,
   xKind = "number",
   categories = [],
+  showAxes = true,
+  geographic = false,
 }: {
   geometry: ReturnType<typeof chartGeometry>;
   width: number;
@@ -48,6 +50,8 @@ export const ScatterAxes = memo(function ScatterAxes({
   previewId?: string;
   previewOutlines?: ReadonlySet<string>;
   xKind?: XKind;
+  showAxes?: boolean;
+  geographic?: boolean;
   categories?: { value: number; label: string }[];
 }) {
   const clipId = useId();
@@ -57,6 +61,17 @@ export const ScatterAxes = memo(function ScatterAxes({
   const bounds = focused && selectionBounds(focused.polygon);
   const nw = bounds && geometry.fromAnalytical({ x: bounds.left, y: bounds.top });
   const se = bounds && geometry.fromAnalytical({ x: bounds.right, y: bounds.bottom });
+  const mapFrame = geographic
+    ? [
+        { x: 0, y: 1 },
+        { x: 1, y: 1 },
+        { x: 1, y: 0 },
+        { x: 0, y: 0 },
+      ]
+        .map(geometry.fromAnalytical)
+        .map(({ x, y }, i) => `${i ? "L" : "M"}${x},${y}`)
+        .join("") + "Z"
+    : "";
   const bottom = plot.top + plot.height;
   const xTicks = Math.max(2, Math.floor(plot.width / 90));
   const timeScale = scaleUtc().domain(xScale.domain().map((value) => new Date(value)));
@@ -105,7 +120,7 @@ export const ScatterAxes = memo(function ScatterAxes({
           })
           .join(" ");
         const frame = selection.inverted
-          ? `M${plot.left},${plot.top}h${plot.width}v${plot.height}h${-plot.width}Z`
+          ? mapFrame || `M${plot.left},${plot.top}h${plot.width}v${plot.height}h${-plot.width}Z`
           : "";
         return (
           <path
@@ -179,62 +194,66 @@ export const ScatterAxes = memo(function ScatterAxes({
           </text>
         );
       })}
-      <path
-        d={`M${plot.left},${plot.top}V${bottom}H${plot.left + plot.width}`}
-        fill="none"
-        stroke="#000"
-        strokeWidth={3}
-        strokeLinejoin="round"
-      />
-      {ticks.map((t) => {
-        const label =
-          xKind === "category"
-            ? shorten(categories.find((c) => c.value === t)?.label ?? "", plot.width / xTicks)
-            : xKind === "time"
-              ? timeScale.tickFormat(xTicks)(new Date(t))
-              : xScale.tickFormat(xTicks, "~s")(t);
-        if (!label) return null;
-        return (
-          <g key={t}>
-            <path d={`M${xScale(t)},${bottom}v5`} stroke="#000" strokeWidth={2} />
-            <text x={xScale(t)} y={bottom + 19} textAnchor="middle" fontSize={11} fontWeight={700}>
-              {label}
-            </text>
-          </g>
-        );
-      })}
-      {yScale.ticks(yTicks).map((t) => {
-        const label = yScale.tickFormat(yTicks, "~s")(t);
-        if (!label) return null;
-        return (
-          <g key={t}>
-            <path d={`M${plot.left - 5},${yScale(t)}h5`} stroke="#000" strokeWidth={2} />
-            <text
-              x={plot.left - 9}
-              y={yScale(t)}
-              dominantBaseline="middle"
-              textAnchor="end"
-              fontSize={11}
-              fontWeight={700}
-            >
-              {label}
-            </text>
-          </g>
-        );
-      })}
-      <text x={plot.left + plot.width / 2} y={height - 5} fontSize={12} fontWeight={800} textAnchor="middle">
-        <title>{xLabel}</title>
-        {shorten(xLabel, plot.width)}
-      </text>
-      <text
-        transform={`translate(14,${plot.top + plot.height / 2}) rotate(-90)`}
-        fontSize={12}
-        fontWeight={800}
-        textAnchor="middle"
-      >
-        <title>{yLabel}</title>
-        {shorten(yLabel, plot.height)}
-      </text>
+      {showAxes && (
+        <g>
+          <path
+            d={`M${plot.left},${plot.top}V${bottom}H${plot.left + plot.width}`}
+            fill="none"
+            stroke="#000"
+            strokeWidth={3}
+            strokeLinejoin="round"
+          />
+          {ticks.map((t) => {
+            const label =
+              xKind === "category"
+                ? shorten(categories.find((c) => c.value === t)?.label ?? "", plot.width / xTicks)
+                : xKind === "time"
+                  ? timeScale.tickFormat(xTicks)(new Date(t))
+                  : xScale.tickFormat(xTicks, "~s")(t);
+            if (!label) return null;
+            return (
+              <g key={t}>
+                <path d={`M${xScale(t)},${bottom}v5`} stroke="#000" strokeWidth={2} />
+                <text x={xScale(t)} y={bottom + 19} textAnchor="middle" fontSize={11} fontWeight={700}>
+                  {label}
+                </text>
+              </g>
+            );
+          })}
+          {yScale.ticks(yTicks).map((t) => {
+            const label = yScale.tickFormat(yTicks, "~s")(t);
+            if (!label) return null;
+            return (
+              <g key={t}>
+                <path d={`M${plot.left - 5},${yScale(t)}h5`} stroke="#000" strokeWidth={2} />
+                <text
+                  x={plot.left - 9}
+                  y={yScale(t)}
+                  dominantBaseline="middle"
+                  textAnchor="end"
+                  fontSize={11}
+                  fontWeight={700}
+                >
+                  {label}
+                </text>
+              </g>
+            );
+          })}
+          <text x={plot.left + plot.width / 2} y={height - 5} fontSize={12} fontWeight={800} textAnchor="middle">
+            <title>{xLabel}</title>
+            {shorten(xLabel, plot.width)}
+          </text>
+          <text
+            transform={`translate(14,${plot.top + plot.height / 2}) rotate(-90)`}
+            fontSize={12}
+            fontWeight={800}
+            textAnchor="middle"
+          >
+            <title>{yLabel}</title>
+            {shorten(yLabel, plot.height)}
+          </text>
+        </g>
+      )}
       {debugBounds?.map(({ drawingId, boxes }) => (
         <path
           key={drawingId}
@@ -261,7 +280,57 @@ export const ScatterAxes = memo(function ScatterAxes({
             .join(" ")}
         />
       ))}
-      {focused && handlersFor && nw && se && nw.x <= se.x && nw.y <= se.y && (
+      {geographic && focused && handlersFor && bounds && (
+        <g opacity={previewOutlines ? 0.15 : 1} clipPath={`url(#${clipId})`} data-chart-drawing={focused.drawingId}>
+          {cornerHandles.map((corner, i) => {
+            const edge = edgeHandles[i];
+            const at = (c: typeof corner) =>
+              geometry.fromAnalytical({
+                x: c.endsWith("w") ? bounds.left : bounds.right,
+                y: c.startsWith("n") ? bounds.top : bounds.bottom,
+              });
+            const a = at(corner);
+            const b = at(cornerHandles[(i + 1) % 4]);
+            const edgeHandlers = handlersFor(focused, focusedIndex, edge);
+            const center = geometry.fromAnalytical({
+              x: (bounds.left + bounds.right) / 2,
+              y: (bounds.top + bounds.bottom) / 2,
+            });
+            const distance = Math.max(1, Math.hypot(a.x - center.x, a.y - center.y));
+            return (
+              <g key={corner}>
+                <line x1={a.x} y1={a.y} x2={b.x} y2={b.y} stroke="#4285f4" strokeWidth={1 / zoom} />
+                <line
+                  {...edgeHandlers}
+                  x1={a.x}
+                  y1={a.y}
+                  x2={b.x}
+                  y2={b.y}
+                  stroke="transparent"
+                  strokeWidth={8 / zoom}
+                  style={{ ...edgeHandlers.style, pointerEvents: "stroke" }}
+                />
+                <circle
+                  {...handlersFor(focused, focusedIndex, `rotate-${corner}`)}
+                  cx={a.x + (((a.x - center.x) / distance) * 10) / zoom}
+                  cy={a.y + (((a.y - center.y) / distance) * 10) / zoom}
+                  r={6 / zoom}
+                  fill="transparent"
+                />
+                <rect
+                  {...handlersFor(focused, focusedIndex, corner)}
+                  className="tl-corner-handle"
+                  x={a.x - 4 / zoom}
+                  y={a.y - 4 / zoom}
+                  width={8 / zoom}
+                  height={8 / zoom}
+                />
+              </g>
+            );
+          })}
+        </g>
+      )}
+      {!geographic && focused && handlersFor && nw && se && nw.x <= se.x && nw.y <= se.y && (
         <g opacity={previewOutlines ? 0.15 : 1}>
           <DrawingHandles
             drawing={focused}

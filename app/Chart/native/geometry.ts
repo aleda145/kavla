@@ -179,8 +179,24 @@ export function firstPlotEntry(
   return closed && containsPoint({ x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 }, points) ? points.length : null;
 }
 
-export function chartGeometry(width: number, height: number, x: Axis, y: Axis, padMarks = false) {
-  const plot = { left: 66, top: 18, width: Math.max(1, width - 90), height: Math.max(1, height - 64) };
+export function chartGeometry(width: number, height: number, x: Axis, y: Axis, padMarks = false, geographic = false, hexPitch?: number) {
+  const pitch = ((hexPitch ?? 0) * Math.PI) / 180;
+  const maxElevation = Math.min(90, height * 0.25);
+  const headroom = maxElevation * Math.sin(pitch);
+  const plot =
+    hexPitch === undefined
+      ? { left: 66, top: 18, width: Math.max(1, width - 90), height: Math.max(1, height - 64) }
+      : { left: 10, top: 8 + headroom, width: Math.max(1, width - 20), height: Math.max(1, height - 16 - headroom) };
+  if (geographic) {
+    // Equal distances in degrees occupy equal distances on this plate carrée map.
+    const aspect = (x.domain[1] - x.domain[0]) / ((y.domain[1] - y.domain[0]) * Math.cos(pitch));
+    const w = Math.min(plot.width, plot.height * aspect);
+    const h = w / aspect;
+    plot.left += (plot.width - w) / 2;
+    plot.top += (plot.height - h) / 2;
+    plot.width = w;
+    plot.height = h;
+  }
   // Give marks room inside the axes while keeping their data coordinates fixed.
   const padding = padMarks ? 8 : 0;
   const frame = {
@@ -196,6 +212,8 @@ export function chartGeometry(width: number, height: number, x: Axis, y: Axis, p
   return {
     plot,
     frame,
+    pitch,
+    maxElevation,
     xScale,
     yScale,
     project: (p: Point) => ({ x: xScale(p.x), y: yScale(p.y) }),
@@ -513,7 +531,7 @@ export function selectionRegion(
     };
     return { ...region, version: 2 as const, series };
   }
-  if (!capture && data.kind === "scatter" && data.xKind === "number")
+  if (data.kind === "map" || (!capture && data.kind === "scatter" && data.xKind === "number"))
     return { ...region, version: 1 as const, series: undefined };
   const series: SeriesSelection =
     data.xKind === "category"
@@ -548,4 +566,27 @@ export function linePath(points: (Point | null)[], project: (p: Point) => Point)
 
 export function barBands(categories: string[], width: number) {
   return scaleBand<string>().domain(categories).range([0, width]).padding(0.15);
+}
+
+export type MapSurface = {
+  project: (point: Point) => Point;
+  unproject: (point: Point) => Point;
+  capture: () => { image: string; attribution: string };
+};
+
+export function geographicGeometry(width: number, height: number, x: Axis, y: Axis, surface: MapSurface) {
+  const geometry = chartGeometry(width, height, x, y);
+  return {
+    ...geometry,
+    plot: { left: 0, top: 0, width, height },
+    frame: { left: 0, top: 0, width, height },
+    project: surface.project,
+    unproject: surface.unproject,
+    toAnalytical: (point: Point) => geometry.normalize(surface.unproject(point)),
+    fromAnalytical: (point: Point) =>
+      surface.project({
+        x: x.domain[0] + point.x * (x.domain[1] - x.domain[0]),
+        y: y.domain[0] + point.y * (y.domain[1] - y.domain[0]),
+      }),
+  };
 }
