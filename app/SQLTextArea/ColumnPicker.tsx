@@ -17,6 +17,7 @@ import {
 } from "./column-projection";
 import {
   keyClauseLayout,
+  isLocalMode,
   readKeyClause,
   changeKeyList,
   flipSortDirection,
@@ -24,29 +25,45 @@ import {
   type PickerMode,
   type KeyRow,
 } from "./column-clauses";
+import { scopeAt, type PickerScope } from "./picker-scope";
+import { localLayout } from "./scoped-column-clause";
 import type { SchemaRegistry } from "../hooks/useSchemaRegistry";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { usePopupPlacement } from "./usePopupPlacement";
 import { getColumnTypeColor } from "../util/column-colors";
 import { ColumnDetails } from "./SQLIdentifierHover";
 
-type OpenPicker = (view: EditorView, mode: PickerMode) => void;
+type OpenPicker = (view: EditorView, mode: PickerMode, scopeFrom?: number) => void;
+
+function pickerTitle(mode: PickerMode) {
+  if (mode === "select") return "Choose columns";
+  if (mode === "using") return "Choose shared join columns";
+  if (mode === "windowOrder") return "Choose window sort columns";
+  if (mode === "partition") return "Choose window partition columns";
+  return `Choose ${pickerLabels[mode]} columns`;
+}
 
 class ChooseColumnsWidget extends WidgetType {
   constructor(
     readonly mode: PickerMode,
     readonly open: OpenPicker,
-    readonly expanded: boolean
+    readonly expanded: boolean,
+    readonly scopeFrom?: number
   ) {
     super();
   }
 
   eq(other: ChooseColumnsWidget) {
-    return other.mode === this.mode && other.open === this.open && other.expanded === this.expanded;
+    return (
+      other.mode === this.mode &&
+      other.scopeFrom === this.scopeFrom &&
+      other.open === this.open &&
+      other.expanded === this.expanded
+    );
   }
 
   updateDOM(button: HTMLElement) {
-    if (button.dataset.pickerMode !== this.mode) return false;
+    if (button.dataset.pickerMode !== this.mode || button.dataset.scopeFrom !== String(this.scopeFrom)) return false;
     button.setAttribute("aria-expanded", String(this.expanded));
     return true;
   }
@@ -56,7 +73,8 @@ class ChooseColumnsWidget extends WidgetType {
     button.type = "button";
     button.className = "cm-choose-columns";
     button.dataset.pickerMode = this.mode;
-    const label = this.mode === "select" ? "Choose columns" : `Choose ${pickerLabels[this.mode]} columns`;
+    button.dataset.scopeFrom = String(this.scopeFrom);
+    const label = pickerTitle(this.mode);
     button.title = label + " (Alt+Shift+C)";
     button.setAttribute("aria-label", label);
     button.setAttribute("aria-haspopup", "dialog");
@@ -69,32 +87,59 @@ class ChooseColumnsWidget extends WidgetType {
     button.onmousedown = (e) => e.preventDefault();
     button.onclick = (e) => {
       e.stopPropagation();
-      this.open(view, this.mode);
+      this.open(view, this.mode, this.scopeFrom);
     };
     return button;
   }
 }
 
-export function columnPickerExtension(plan: ColumnProjection, open: OpenPicker, active?: PickerMode) {
+export function columnPickerExtension(
+  plan: ColumnProjection,
+  open: OpenPicker,
+  active?: PickerMode,
+  activeScope?: number
+) {
   const anchors: { mode: PickerMode; end: number }[] = [{ mode: "select", end: plan.selectEnd }];
   for (const mode of ["group", "order"] as const) {
     const by = keyClauseLayout(plan, mode).by;
     if (by) anchors.push({ mode, end: by.to });
   }
-  const widgets = Decoration.set(
-    anchors.map(({ mode, end }) =>
-      Decoration.widget({ widget: new ChooseColumnsWidget(mode, open, active === mode), side: 1 }).range(end)
-    ),
-    true
+  const outer = anchors.map(({ mode, end }) =>
+    Decoration.widget({ widget: new ChooseColumnsWidget(mode, open, active === mode), side: 1 }).range(end)
   );
+  const widgets = Decoration.set(outer, true);
+  const localAnchor = (scope: PickerScope, cursor: number) => {
+    if (scope.kind === "using") return { mode: "using" as const, end: scope.open.to };
+    const order = localLayout(scope, "windowOrder").keyword;
+    const mode =
+      scope.open.from === activeScope && (active === "partition" || active === "windowOrder")
+        ? active
+        : order && cursor >= order.from
+          ? "windowOrder"
+          : "partition";
+    return { mode, end: localLayout(scope, mode).by?.to ?? scope.open.to } as const;
+  };
   return [
-    EditorView.decorations.compute(["doc"], (state) => (state.doc.toString() === plan.sql ? widgets : Decoration.none)),
+    EditorView.decorations.compute(["doc", "selection"], (state) => {
+      if (state.doc.toString() !== plan.sql) return Decoration.none;
+      const cursor = state.selection.main.head;
+      const scope = scopeAt(plan.scopes, cursor);
+      if (!scope) return widgets;
+      const { mode, end } = localAnchor(scope, cursor);
+      const widget = new ChooseColumnsWidget(mode, open, activeScope === scope.open.from, scope.open.from);
+      return Decoration.set([...outer, Decoration.widget({ widget, side: 1 }).range(end)], true);
+    }),
     keymap.of([
       {
         key: "Alt-Shift-c",
         run: (view) => {
           if (view.state.doc.toString() !== plan.sql) return false;
           const cursor = view.state.selection.main.head;
+          const scope = scopeAt(plan.scopes, cursor);
+          if (scope) {
+            open(view, localAnchor(scope, cursor).mode, scope.open.from);
+            return true;
+          }
           const anchor = [...anchors].reverse().find(({ end }) => end <= cursor) ?? anchors[0];
           open(view, anchor.mode);
           return true;
@@ -110,6 +155,7 @@ type PickerRow = Column & {
   expression?: PickerExpression;
   field?: KeyRow["field"];
   unavailable?: string;
+  skipProfile?: boolean;
 };
 const bulkButtonClass =
   "rounded-sm border-2 border-black px-2 py-0.5 font-bold outline-none enabled:hover:bg-slate-200 focus-visible:bg-slate-200 disabled:opacity-40";
@@ -156,6 +202,7 @@ function orderedColumns(
 export function ColumnPicker({
   view,
   mode,
+  scope,
   changeMode,
   registry,
   shapeId,
@@ -166,6 +213,7 @@ export function ColumnPicker({
 }: {
   view: EditorView;
   mode: PickerMode;
+  scope?: PickerScope;
   changeMode: (mode: PickerMode) => void;
   registry: SchemaRegistry;
   shapeId: TLShapeId;
@@ -255,10 +303,11 @@ export function ColumnPicker({
   );
   const [uncheckedKeys, setUncheckedKeys] = useState(() => new Map<string, KeyRow>());
   const keys = useMemo(
-    () => (mode === "select" ? null : readKeyClause(parsed, mode, registry, output.schema, uncheckedKeys)),
-    [parsed, mode, registry, output.schema, uncheckedKeys]
+    () => (mode === "select" ? null : readKeyClause(parsed, mode, registry, output.schema, uncheckedKeys, scope)),
+    [parsed, mode, registry, output.schema, uncheckedKeys, scope]
   );
-  const keyOrder = mode === "select" ? undefined : saved[mode];
+  const [localOrder, setLocalOrder] = useState<string[]>();
+  const keyOrder = isLocalMode(mode) ? localOrder : mode === "select" ? undefined : saved[mode];
   const ordered = useMemo((): PickerRow[] => {
     if (!keys) return orderedColumns(columns, preferred, plan, expressions, output.schema);
     const active = keys.terms.map((term) => term.id);
@@ -302,6 +351,10 @@ export function ColumnPicker({
   const saveKeyOrder = (order: string[]) => {
     if (Array.isArray(keyOrder) && order.length === keyOrder.length && order.every((id, i) => id === keyOrder[i]))
       return;
+    if (isLocalMode(mode)) {
+      setLocalOrder(order);
+      return;
+    }
     const shape = editor.getShape(shapeId);
     if (shape)
       editor.updateShape({
@@ -381,10 +434,10 @@ export function ColumnPicker({
   const outputOnly = plan.outputOnly || !inputId;
   const terms = useMemo(() => new Map(keys?.terms.map((term) => [term.id, term])), [keys]);
   const canAdd = keys
-    ? ordered.some((row) => !row.unavailable && !terms.has(row.name))
+    ? !keys.singleOrder && ordered.some((row) => !row.unavailable && !terms.has(row.name))
     : !outputOnly && columnNames.some((name) => !plan.projected.has(projectionKey(name)));
   const canRemove = keys
-    ? terms.size > 0
+    ? !keys.singleOrder && terms.size > 0
     : !outputOnly && columnNames.some((name) => plan.removable.has(projectionKey(name)));
 
   useLayoutEffect(() => {
@@ -413,9 +466,16 @@ export function ColumnPicker({
     if (mode !== "select") {
       const current = readColumnProjection(sql);
       if (!current || view.state.readOnly) return;
-      const list = readKeyClause(current, mode, registry, output.schema, uncheckedKeys);
+      const liveScope =
+        scope && current.scopes.find((item) => item.open.from === scope.open.from && item.kind === scope.kind);
+      if (isLocalMode(mode) && (!liveScope || sql !== parsed.sql)) return;
+      const list = readKeyClause(current, mode, registry, output.schema, uncheckedKeys, liveScope);
       const selected = new Set(list.terms.map((term) => term.id));
       const remove = action === "remove" || (action === "toggle" && selected.has(names[0]));
+      if (list.singleOrder) {
+        if (remove || names.length !== 1) return;
+        selected.clear();
+      }
       for (const name of names) {
         if (remove) selected.delete(name);
         else if (list.rows.has(name) && !list.rows.get(name)!.unavailable) selected.add(name);
@@ -428,7 +488,7 @@ export function ColumnPicker({
       if (changes.length) {
         const inactive = new Map(uncheckedKeys);
         for (const term of list.terms) {
-          if (!selected.has(term.id) && term.tokens[0].text !== "ALL") {
+          if (!list.singleOrder && !selected.has(term.id) && term.tokens[0].text !== "ALL") {
             inactive.set(term.id, { ...list.rows.get(term.id)!, insert: term.raw });
           }
         }
@@ -481,7 +541,7 @@ export function ColumnPicker({
       ref={popup}
       popover="manual"
       role="dialog"
-      aria-label={mode === "select" ? "Choose columns" : `Choose ${pickerLabels[mode]} columns`}
+      aria-label={pickerTitle(mode)}
       data-column-picker
       data-sql-popup
       data-sql-popup-pinned
@@ -508,19 +568,25 @@ export function ColumnPicker({
       }}
     >
       <div role="group" aria-label="SQL clause" className="flex shrink-0 border-b-2 border-black font-mono font-bold">
-        {(["select", "group", "order"] as const).map((clause) => (
-          <button
-            key={clause}
-            type="button"
-            aria-pressed={mode === clause}
-            className={`flex-1 py-1.5 hover:bg-slate-200 focus-visible:bg-slate-200 ${mode === clause ? "bg-yellow-100" : ""}`}
-            onClick={() => {
-              if (mode !== clause) changeMode(clause);
-            }}
-          >
-            {pickerLabels[clause]}
-          </button>
-        ))}
+        {mode === "using" ? (
+          <span className="px-2.5 py-1.5">JOIN USING</span>
+        ) : (
+          (isLocalMode(mode) ? (["partition", "windowOrder"] as const) : (["select", "group", "order"] as const)).map(
+            (clause) => (
+              <button
+                key={clause}
+                type="button"
+                aria-pressed={mode === clause}
+                className={`flex-1 py-1.5 hover:bg-slate-200 focus-visible:bg-slate-200 ${mode === clause ? "bg-yellow-100" : ""}`}
+                onClick={() => {
+                  if (mode !== clause) changeMode(clause);
+                }}
+              >
+                {pickerLabels[clause]}
+              </button>
+            )
+          )
+        )}
       </div>
       <label className="flex shrink-0 items-center gap-2 border-b-2 border-black bg-gray-100 px-2.5 py-2 focus-within:bg-slate-200">
         <Search size={14} className="shrink-0" aria-hidden />
@@ -545,23 +611,25 @@ export function ColumnPicker({
           setProfileRow(null);
         }}
       >
-        {matches.map(({ name, label, type, expression, field, unavailable }) => {
+        {matches.map(({ name, label, type, expression, field, unavailable, skipProfile }) => {
           const key = projectionKey(name);
           const term = terms.get(name);
           const included = keys ? Boolean(term) : plan.projected.has(key);
           const locked = keys
-            ? !included && Boolean(unavailable)
+            ? (!included && Boolean(unavailable)) || (included && keys.singleOrder)
             : outputOnly || (included && !plan.removable.has(key));
           const action =
-            locked && unavailable
-              ? unavailable
-              : locked
-                ? `Edit ${label} in SQL`
-                : !keys && included && plan.expressionCount === 1
-                  ? "Restore all columns (*)"
-                  : included
-                    ? `Remove ${label}`
-                    : `Add ${label}`;
+            included && keys?.singleOrder
+              ? "Choose another sort column to replace this RANGE key"
+              : locked && unavailable
+                ? unavailable
+                : locked
+                  ? `Edit ${label} in SQL`
+                  : !keys && included && plan.expressionCount === 1
+                    ? "Restore all columns (*)"
+                    : included
+                      ? `Remove ${label}`
+                      : `Add ${label}`;
           const typeColor = getColumnTypeColor(type);
           return (
             <div key={name} data-reorder-row={name} className="relative flex items-center">
@@ -665,7 +733,7 @@ export function ColumnPicker({
                   {type}
                 </span>
               </button>
-              {mode === "order" && term && (
+              {(mode === "order" || mode === "windowOrder") && term && (
                 <button
                   type="button"
                   aria-label={`Sort ${label} ${term.direction?.text === "DESC" ? "ascending" : "descending"}`}
@@ -678,7 +746,8 @@ export function ColumnPicker({
                   {term.direction?.text === "DESC" ? "DESC" : "ASC"}
                 </button>
               )}
-              {profileRow?.dataset.profileColumn === name &&
+              {!skipProfile &&
+                profileRow?.dataset.profileColumn === name &&
                 (!keys || expression || field?.tableName || name.startsWith("output:")) && (
                   <PickerColumnProfile
                     anchor={profileRow}
@@ -706,7 +775,11 @@ export function ColumnPicker({
             </div>
           );
         })}
-        {!matches.length && <p className="px-2 py-2">No matching columns</p>}
+        {!matches.length && (
+          <p className="px-2 py-2">
+            {mode === "using" && !filter ? "No shared columns available" : "No matching columns"}
+          </p>
+        )}
       </div>
       <div
         className="flex shrink-0 items-center gap-2 border-t border-gray-200 px-2.5 py-1.5"

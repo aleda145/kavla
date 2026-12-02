@@ -3,6 +3,7 @@ import { ChangeSet, Text, type ChangeSpec } from "@codemirror/state";
 import { DuckDBDialect } from "./duckdb-dialect";
 import { mapKnobParameters } from "../Knob/knobSQL";
 import { quoteIdentifier } from "../src/duckdb/sql";
+import { findPickerScopes, scopedParseInput } from "./picker-scope";
 
 const keywords = new Set(DuckDBDialect.spec.keywords?.toLowerCase().split(/\s+/));
 
@@ -40,6 +41,8 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
   });
   if (select < 0) return null;
   const tokens = statement.slice(select);
+  const scopes = findPickerScopes(statement);
+  let parserInput = input;
   let parsed = parse(input, Dialect.DuckDB);
   if (!parsed.success) {
     // Let a freshly typed BY open its picker before the user supplies a first key.
@@ -60,6 +63,8 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
       if (["(", "[", "{"].includes(token.text)) nesting++;
       if ([")", "]", "}"].includes(token.text)) nesting--;
     }
+    parserInput = repaired;
+    repaired = scopedParseInput(repaired, scopes);
     if (repaired !== input) parsed = parse(repaired, Dialect.DuckDB);
   }
   const root = parsed.ast?.[0];
@@ -119,7 +124,8 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
     while ("annotated" in item) item = item.annotated.this;
     return item;
   });
-  const wildcard = expressions.length === 1 && "star" in expressions[0] && last.text === "*";
+  const wildcard =
+    expressions.length === 1 && "star" in expressions[0] && !expressions[0].star.table && last.text === "*";
   if (wildcard) {
     // Replace only a bare star, never a qualified or modified expansion.
     if (!["SELECT", "DISTINCT", "ALL"].includes(tokens[fromIndex - 2].text)) return null;
@@ -266,6 +272,8 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
   const indent = /^[ \t]*$/.test(firstLinePrefix) ? firstLinePrefix : "  ";
   return {
     sql,
+    scopes,
+    parserInput,
     query,
     tokens,
     authored,
