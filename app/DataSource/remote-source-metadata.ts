@@ -1,4 +1,19 @@
+import type { LocalServerContextType } from "../client/localServer/types";
+import { quoteDottedIdentifier } from "../src/duckdb/sql";
+
 export const DUCKDB_STATS_TABLE_REF = "memory.kavla.duckdb_stats";
+
+export async function readSourceMetadata(
+  data: Pick<LocalServerContextType, "getSourceSchema" | "getSourceStats">,
+  remoteTableRef: string,
+  signal?: AbortSignal
+) {
+  const tableRef = quoteDottedIdentifier(remoteTableRef);
+  const { columns: metadata } = await data.getSourceSchema({ tableRef }, signal);
+  const rowCount =
+    remoteTableRef === DUCKDB_STATS_TABLE_REF ? null : (await data.getSourceStats({ tableRef }, signal)).rowCount;
+  return { metadata, rowCount };
+}
 
 export type RemoteSourceMetadata = {
   sourceName: string;
