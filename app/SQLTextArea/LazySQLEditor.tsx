@@ -104,6 +104,8 @@ export const LazySQLEditor = ({
       onBlur={(e) => {
         if (!e.currentTarget.contains(e.relatedTarget as Node)) {
           setIsFocused(false);
+          // Clicking the picker background or scrollbar can blur its search field.
+          if (!e.relatedTarget && e.currentTarget.querySelector("[data-column-picker]")) return;
           if (onFormat) onFormat();
         }
       }}
