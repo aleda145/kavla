@@ -176,7 +176,10 @@ export function readKeyClause(
     while ("annotated" in item) item = item.annotated.this;
     if ("star" in item) {
       const table = item.star.table?.name.toLowerCase();
-      const expanded = fields.filter((field) => !table || field.relation.toLowerCase() === table);
+      const omitted = new Set(item.star.except?.map(({ name }) => name.toLowerCase()));
+      const expanded = fields.filter(
+        (field) => (!table || field.relation.toLowerCase() === table) && !omitted.has(field.name.toLowerCase())
+      );
       if (!expanded.length || (!table && query.joins.some((join) => join.using?.length || join.kind === "Natural")))
         knownPositions = false;
       for (const field of expanded) {

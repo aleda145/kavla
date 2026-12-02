@@ -82,11 +82,13 @@ function outputFields(query: Select, registry: SchemaRegistry, inherited: Tables
   const fields = sourceFields(query, registry, inherited, true);
   return query.expressions.flatMap((item) => {
     if ("star" in item) {
-      if (item.star.except || item.star.replace || item.star.rename) return [];
+      if (item.star.replace || item.star.rename) return [];
       const relation = item.star.table?.name.toLowerCase();
-      return relation
+      const candidates = relation
         ? sourceFields(query, registry, inherited).filter((field) => field.relation.toLowerCase() === relation)
         : fields;
+      const omitted = new Set(item.star.except?.map(({ name }) => name.toLowerCase()));
+      return candidates.filter(({ name }) => !omitted.has(name.toLowerCase()));
     }
     if ("alias" in item) return [{ name: item.alias.alias.name, type: "" }];
     if ("column" in item) return [{ name: item.column.name.name, type: "" }];

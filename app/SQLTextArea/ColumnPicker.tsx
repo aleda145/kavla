@@ -12,6 +12,7 @@ import {
   projectionKey,
   savedProjectionName,
   readColumnProjection,
+  readRawColumnProjection,
   removeColumnProjections,
   type ColumnProjection,
   type PickerExpression,
@@ -28,6 +29,10 @@ import {
 } from "./column-clauses";
 import { scopeAt, type PickerScope } from "./picker-scope";
 import { multilinePickerChanges } from "./picker-list-layout";
+import { allExceptChanges, changeExclusions, explicitColumnChanges, preserveStarOrdinals } from "./column-exclusions";
+import { describeQueryExecution } from "./walkSQLDag";
+import { sourceFields } from "./picker-fields";
+import { getOrderedDependenciesForSQL } from "./sqlDependencies";
 import { localLayout } from "./scoped-column-clause";
 import type { SchemaRegistry } from "../hooks/useSchemaRegistry";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
@@ -263,10 +268,25 @@ export function ColumnPicker({
     },
     [editor, shapeId, source]
   );
+  const sourceStar = parsed.sourceStar;
+  const allExcept = mode === "select" && !!sourceStar && (sourceStar.excluded.length > 0 || saved.allExcept === true);
+  const canUseAllExcept = useValue(
+    "Can use a live wildcard",
+    () => {
+      if (mode !== "select" || !inputId || !columns.length || (!sourceStar && parsed.stars.length)) return false;
+      const route = describeQueryExecution(getOrderedDependenciesForSQL(editor, parsed.sql).orderedDependencies);
+      return !route.sourceNativePreview || route.sourceType === "duckdb" || route.sourceType === "bigquery";
+    },
+    [editor, inputId, columns, parsed, sourceStar, mode]
+  );
+  const excluded = useMemo(() => new Set(sourceStar?.excluded.map(projectionKey)), [sourceStar]);
   const expandWildcard = saved.expandWildcard === true;
   const plan = useMemo(
-    () => readColumnProjection(parsed.sql, columns, expandWildcard) ?? parsed,
-    [parsed, columns, expandWildcard]
+    () =>
+      (allExcept
+        ? readRawColumnProjection(parsed.sql, columns)
+        : readColumnProjection(parsed.sql, columns, expandWildcard)) ?? parsed,
+    [parsed, columns, expandWildcard, allExcept]
   );
   const preferred = useMemo(
     () =>
@@ -313,6 +333,24 @@ export function ColumnPicker({
   const [localOrder, setLocalOrder] = useState<string[]>();
   const keyOrder = isLocalMode(mode) ? localOrder : mode === "select" ? undefined : saved[mode];
   const ordered = useMemo((): PickerRow[] => {
+    if (allExcept && sourceStar) {
+      const fallback = columns.length
+        ? []
+        : sourceFields(parsed.query, registry, undefined, !sourceStar.relation).filter(
+            (field) => !sourceStar.relation || field.relation.toLowerCase() === sourceStar.relation.toLowerCase()
+          );
+      const rows = new Map<string, PickerRow>();
+      for (const field of fallback) rows.set(projectionKey(field.name), { ...field, label: field.name, field });
+      for (const col of columns) rows.set(projectionKey(col.name), { ...col, label: col.name });
+      // An exclusion from an older schema must still be possible to remove.
+      for (const name of sourceStar.excluded) {
+        if (!rows.has(projectionKey(name))) rows.set(projectionKey(name), { name, label: name, type: "" });
+      }
+      const formulas = orderedColumns(columns, preferred, plan, expressions, output.schema).filter(
+        (row) => row.expression
+      );
+      return [...rows.values(), ...formulas];
+    }
     if (!keys) return orderedColumns(columns, preferred, plan, expressions, output.schema);
     const active = keys.terms.map((term) => term.id);
     const slots = new Set<string>(
@@ -322,12 +360,17 @@ export function ColumnPicker({
     const checked = new Set(active);
     let i = 0;
     return [...slots].filter((id) => keys.rows.has(id)).map((id) => keys.rows.get(checked.has(id) ? active[i++] : id)!);
-  }, [columns, preferred, plan, expressions, output.schema, keys, keyOrder]);
+  }, [columns, preferred, plan, expressions, output.schema, keys, keyOrder, allExcept, sourceStar, parsed, registry]);
   const query = filter.trim().toLowerCase();
   const matches = ordered.filter(
     ({ label, expression }) => label.toLowerCase().includes(query) || expression?.sql.toLowerCase().includes(query)
   );
-  const saveOrder = (names: string[], inactive = hidden, keepWildcard = expandWildcard) => {
+  const saveOrder = (
+    names: string[],
+    inactive = hidden,
+    keepWildcard = expandWildcard,
+    liveStar = saved.allExcept === true
+  ) => {
     const shape = editor.getShape(shapeId);
     if (shape)
       editor.updateShape({
@@ -341,6 +384,7 @@ export function ColumnPicker({
             names,
             expressions: [...inactive.values()],
             expandWildcard: keepWildcard,
+            allExcept: liveStar,
           },
         },
       });
@@ -369,7 +413,7 @@ export function ColumnPicker({
       });
   };
   const moveColumn = (sql: string, name: string, target: string, after: boolean) => {
-    if (name === target || view.state.readOnly || view.state.doc.toString() !== sql) return;
+    if (allExcept || name === target || view.state.readOnly || view.state.doc.toString() !== sql) return;
     if (keys && mode !== "select") {
       if (keys.sql !== sql) return;
       const order = ordered.map((row) => row.name).filter((id) => id !== name);
@@ -437,10 +481,18 @@ export function ColumnPicker({
   }, [dragging]);
   const columnNames = useMemo(() => ordered.map(({ name }) => name), [ordered]);
   const terms = useMemo(() => new Map(keys?.terms.map((term) => [term.id, term])), [keys]);
-  const canAdd = keys
-    ? ordered.some((row) => !terms.has(row.name))
-    : columnNames.some((name) => !plan.projected.has(projectionKey(name)));
-  const canRemove = keys ? terms.size > 0 : columnNames.some((name) => plan.removable.has(projectionKey(name)));
+  const includedRow = (row: PickerRow) => {
+    if (keys) return terms.has(row.name);
+    const key = projectionKey(row.name);
+    return plan.projected.has(key) || (allExcept && !row.expression && !excluded.has(key));
+  };
+  const canAdd = ordered.some((row) => !includedRow(row));
+  const canRemove = ordered.some(
+    (row) => includedRow(row) && (allExcept || keys || plan.removable.has(projectionKey(row.name)))
+  );
+  const canMakeExplicit = columns.length
+    ? parsed.items.length > 1 || columns.some(({ name }) => !excluded.has(projectionKey(name)))
+    : excluded.size === 0;
 
   useLayoutEffect(() => {
     const el = popup.current!;
@@ -461,10 +513,56 @@ export function ColumnPicker({
   }, [view, close]);
 
   const position = usePopupPlacement(view.dom, popup, shapeId, true);
+  const changeProjectionStyle = () => {
+    const sql = view.state.doc.toString();
+    if (view.state.readOnly || sql !== parsed.sql) return;
+    const current = sourceStar ? parsed : readColumnProjection(sql, columns);
+    if (!current) return;
+    const changes = allExcept ? explicitColumnChanges(current, columns) : allExceptChanges(current, columns);
+    if (!changes.length && (!current.sourceStar || (allExcept && !canMakeExplicit))) return;
+    saveOrder(preferred, hidden, false, !allExcept);
+    if (changes.length) dispatch(current, changes, "input.chooseColumns");
+  };
   const editColumns = (names: string[], action: "add" | "remove" | "toggle") => {
     if (!names.length) return;
     // Read the current document so consecutive clicks always build on the last edit.
     const sql = view.state.doc.toString();
+    if (allExcept) {
+      const current = readRawColumnProjection(sql, columns);
+      if (!current?.sourceStar || view.state.readOnly) return;
+      const available = new Map([...hidden, ...current.authored]);
+      const fields = names.filter((name) => !available.has(name));
+      const formulas = names.filter((name) => available.has(name));
+      const id = projectionKey(names[0]);
+      const omitted = new Set(current.sourceStar.excluded.map(projectionKey));
+      const included = current.projected.has(id) || (!available.has(id) && !omitted.has(id));
+      const remove = action === "remove" || (action === "toggle" && included);
+      // A hand-written projection may include a source field separately from the star.
+      const starFields = remove ? fields : fields.filter((name) => !current.projected.has(projectionKey(name)));
+      const changes: ChangeSpec[] = changeExclusions(current, starFields, remove ? "remove" : "add");
+      const inactive = new Map(hidden);
+      if (remove) {
+        changes.push(...removeColumnProjections(sql, { ...current, sortPositions: [] }, [...fields, ...formulas]));
+        for (const id of formulas) if (current.authored.has(id)) inactive.set(id, current.authored.get(id)!);
+      } else {
+        const added = formulas.filter((name) => !current.projected.has(name));
+        changes.push(
+          ...columnProjectionChanges(
+            sql,
+            { ...current, wildcard: false, sortPositions: [] },
+            added,
+            columnNames,
+            available
+          )
+        );
+        for (const id of added) inactive.delete(id);
+      }
+      if (changes.length) {
+        saveOrder(preferred, inactive, false, true);
+        dispatch(current, preserveStarOrdinals(current, columns, changes), "input.chooseColumns");
+      }
+      return;
+    }
     if (mode !== "select") {
       const current = readColumnProjection(sql);
       if (!current || view.state.readOnly) return;
@@ -601,6 +699,11 @@ export function ColumnPicker({
           className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-slate-600"
         />
       </label>
+      {allExcept && (
+        <p className="shrink-0 border-b border-gray-200 px-2.5 py-1.5 text-slate-700">
+          New source columns are included automatically, in source order.
+        </p>
+      )}
       <div
         ref={list}
         className="min-h-0 overflow-y-auto overscroll-contain p-1"
@@ -609,18 +712,16 @@ export function ColumnPicker({
           setProfileRow(null);
         }}
       >
-        {matches.map(({ name, label, type, expression, field, skipProfile }) => {
+        {matches.map((row) => {
+          const { name, label, type, expression, field, skipProfile } = row;
           const key = projectionKey(name);
           const term = terms.get(name);
-          const included = keys ? Boolean(term) : plan.projected.has(key);
-          const locked = !keys && included && !plan.removable.has(key);
-          const action = locked
-            ? `Edit ${label} in SQL`
-            : !keys && included && plan.expressionCount === 1
-              ? "Restore all columns (*)"
-              : included
-                ? `Remove ${label}`
-                : `Add ${label}`;
+          const included = includedRow(row);
+          const locked = !allExcept && !keys && included && !plan.removable.has(key);
+          let action = included ? `Remove ${label}` : `Add ${label}`;
+          if (allExcept && !expression) action = `${included ? "Exclude" : "Include"} ${label}`;
+          else if (locked) action = `Edit ${label} in SQL`;
+          else if (!keys && included && plan.expressionCount === 1) action = "Restore all columns (*)";
           const typeColor = getColumnTypeColor(type);
           return (
             <div key={name} data-reorder-row={name} className="relative flex items-center">
@@ -643,12 +744,13 @@ export function ColumnPicker({
                 onBlur={closeProfileSoon}
                 aria-pressed={included}
                 aria-label={label}
-                aria-description={`${action}. Drag to reorder, or press Alt and an arrow key.`}
-                aria-keyshortcuts="Alt+ArrowUp Alt+ArrowDown"
+                aria-description={allExcept ? action : `${action}. Drag to reorder, or press Alt and an arrow key.`}
+                aria-keyshortcuts={allExcept ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
                 title={action}
                 onPointerDown={(event) => {
                   if (!event.isPrimary || event.button !== 0) return;
                   suppressClick.current = false;
+                  if (allExcept) return;
                   pointer.current = null;
                   gesture.current = {
                     id: event.pointerId,
@@ -694,7 +796,7 @@ export function ColumnPicker({
                   setDrag(null);
                 }}
                 onKeyDown={(event) => {
-                  if (!event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
+                  if (allExcept || !event.altKey || (event.key !== "ArrowUp" && event.key !== "ArrowDown")) return;
                   event.preventDefault();
                   const down = event.key === "ArrowDown";
                   const target = matches[matches.findIndex((column) => column.name === name) + (down ? 1 : -1)];
@@ -704,7 +806,7 @@ export function ColumnPicker({
                   if (event.detail && suppressClick.current) return;
                   if (!locked) editColumns([name], "toggle");
                 }}
-                className={`flex min-w-0 flex-1 touch-none select-none items-center gap-2 rounded-sm px-1.5 py-1.5 text-left font-mono outline-none hover:bg-slate-200 focus-visible:bg-slate-200 ${drag?.name === name ? "cursor-grabbing" : "cursor-pointer"} ${locked ? "text-slate-600" : ""}`}
+                className={`flex min-w-0 flex-1 ${allExcept ? "touch-pan-y" : "touch-none"} select-none items-center gap-2 rounded-sm px-1.5 py-1.5 text-left font-mono outline-none hover:bg-slate-200 focus-visible:bg-slate-200 ${drag?.name === name ? "cursor-grabbing" : "cursor-pointer"} ${locked ? "text-slate-600" : ""}`}
               >
                 <span
                   className="flex size-4 shrink-0 items-center justify-center border-2 border-black bg-white"
@@ -796,6 +898,21 @@ export function ColumnPicker({
         >
           None
         </button>
+        {(canUseAllExcept || allExcept) && (
+          <button
+            type="button"
+            className={bulkButtonClass + " ml-auto"}
+            disabled={allExcept && !canMakeExplicit}
+            title={
+              allExcept
+                ? "List the included source columns explicitly to reorder them"
+                : "Keep the current columns and automatically include new source columns"
+            }
+            onClick={changeProjectionStyle}
+          >
+            {allExcept ? "Explicit list" : "All except…"}
+          </button>
+        )}
       </div>
     </div>
   );

@@ -37,6 +37,15 @@ export function savedProjectionName(name: string): string {
   return name;
 }
 
+type SourceStar = {
+  relation?: string;
+  from: number;
+  to: number;
+  star: ProjectionToken;
+  modifier: ProjectionToken[];
+  excluded: string[];
+};
+
 type RemovableColumn = {
   index: number;
   tokens: ProjectionToken[];
@@ -156,6 +165,8 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
   const dependencies: { alias: number; reader: number }[] = [];
   const occurrences = new Map<string, number>();
   const stars: { from: number; to: number }[] = [];
+  let sourceStar: SourceStar | undefined;
+  const starCount = expressions.filter((item) => "star" in item).length;
   const inputs = columns && new Set(columns.map(({ name }) => name.toLowerCase()));
   const positions = new Map<string, number[]>();
   const removable = new Map<string, RemovableColumn[]>();
@@ -203,11 +214,24 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
   for (const [index, expression] of expressions.entries()) {
     const slot = items[index];
     if ("star" in expression) {
-      if (wildcard) continue;
       const { table, except, replace, rename } = expression.star;
-      if (!slot || except || replace || rename || (table && qualifier && table.name.toLowerCase() !== qualifier))
-        return null;
-      stars.push({ from: slot.first.from, to: slot.last.to });
+      if (!slot || replace || rename || (table && qualifier && table.name.toLowerCase() !== qualifier)) return null;
+      const start = index ? commas[index - 1] + 1 : firstItemIndex;
+      const starTokens = tokens.slice(start, commas[index] ?? fromIndex);
+      const starIndex = starTokens.findIndex((token) => token.text === "*");
+      if (starIndex < 0) return null;
+      if (except && (starCount !== 1 || starTokens[starIndex + 1]?.text !== "EXCLUDE")) return null;
+      if (starCount === 1) {
+        sourceStar = {
+          relation: table?.name,
+          from: slot.first.from,
+          to: slot.last.to,
+          star: starTokens[starIndex],
+          modifier: starTokens.slice(starIndex + 1),
+          excluded: except?.map(({ name }) => name) ?? [],
+        };
+      }
+      if (!wildcard && !except) stars.push({ from: slot.first.from, to: slot.last.to });
       continue;
     }
     let name: string;
@@ -292,6 +316,7 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
     authored,
     dependencies,
     stars,
+    sourceStar,
     table: source?.name.name ?? "",
     selectEnd: tokens[0].to,
     wildcard,
@@ -309,6 +334,11 @@ function parseColumnProjection(sql: string, columns?: { name: string }[]) {
     trailingComma,
     fromKeyword: tokens[fromIndex].from,
   };
+}
+
+export function readRawColumnProjection(sql: string, columns?: { name: string }[]) {
+  const plan = parseColumnProjection(sql, columns);
+  return plan && { ...plan, expansion: null };
 }
 
 export function readColumnProjection(sql: string, columns?: { name: string }[], expandWildcard = false) {
