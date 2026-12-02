@@ -243,6 +243,7 @@ export function ColumnPicker({
     mode: "pending" | "drag" | "scroll";
   } | null>(null);
   const suppressClick = useRef(false);
+  const rangeAnchor = useRef<string | null>(null);
   const list = useRef<HTMLDivElement>(null);
   const pointer = useRef<{ x: number; y: number } | null>(null);
   const dragging = drag !== null;
@@ -270,6 +271,9 @@ export function ColumnPicker({
   );
   const sourceStar = parsed.sourceStar;
   const allExcept = mode === "select" && !!sourceStar && (sourceStar.excluded.length > 0 || saved.allExcept === true);
+  useEffect(() => {
+    rangeAnchor.current = null;
+  }, [source, allExcept]);
   const canUseAllExcept = useValue(
     "Can use a live wildcard",
     () => {
@@ -486,6 +490,10 @@ export function ColumnPicker({
     const key = projectionKey(row.name);
     return plan.projected.has(key) || (allExcept && !row.expression && !excluded.has(key));
   };
+  const lockedRow = (row: PickerRow) => {
+    const key = projectionKey(row.name);
+    return !allExcept && !keys && plan.projected.has(key) && !plan.removable.has(key);
+  };
   const canAdd = ordered.some((row) => !includedRow(row));
   const canRemove = ordered.some(
     (row) => includedRow(row) && (allExcept || keys || plan.removable.has(projectionKey(row.name)))
@@ -618,18 +626,33 @@ export function ColumnPicker({
       if (remove && expression && current.removable.has(name)) inactive.set(name, expression);
       else if (!remove) inactive.delete(name);
     }
-    // Removing the final formula from "*, formula" leaves an explicitly selected star.
+    // Removing the remaining formulas together also leaves the original star selected.
     const keepWildcard = Boolean(
       current.expansion &&
-      action === "toggle" &&
       remove &&
-      current.authored.size === 1 &&
-      current.authored.has(names[0])
+      current.authored.size === names.length &&
+      names.every((name) => current.authored.has(name))
     );
     const orderChanged = order.some((name, i) => name !== (preferred[i] ?? columns[i]?.name));
     if (keepWildcard !== expandWildcard || inactive.size !== hidden.size || orderChanged)
       saveOrder(order, inactive, keepWildcard);
     dispatch(current, changes, "input.chooseColumns");
+  };
+
+  const clickRow = (row: PickerRow, shift: boolean) => {
+    const anchor = shift ? matches.findIndex((match) => match.name === rangeAnchor.current) : -1;
+    if (anchor >= 0) {
+      const end = matches.indexOf(row);
+      const include = includedRow(matches[anchor]);
+      const names = matches
+        .slice(Math.min(anchor, end), Math.max(anchor, end) + 1)
+        .filter((match) => !lockedRow(match) && includedRow(match) !== include)
+        .map((match) => match.name);
+      editColumns(names, include ? "add" : "remove");
+    } else if (!lockedRow(row)) {
+      rangeAnchor.current = row.name;
+      editColumns([row.name], "toggle");
+    }
   };
 
   return (
@@ -659,7 +682,7 @@ export function ColumnPicker({
         }
         if (e.key === "Enter" && e.target === search.current && matches.length === 1) {
           e.preventDefault();
-          editColumns([matches[0].name], "toggle");
+          clickRow(matches[0], e.shiftKey);
         }
       }}
     >
@@ -714,10 +737,9 @@ export function ColumnPicker({
       >
         {matches.map((row) => {
           const { name, label, type, expression, field, skipProfile } = row;
-          const key = projectionKey(name);
           const term = terms.get(name);
           const included = includedRow(row);
-          const locked = !allExcept && !keys && included && !plan.removable.has(key);
+          const locked = lockedRow(row);
           let action = included ? `Remove ${label}` : `Add ${label}`;
           if (allExcept && !expression) action = `${included ? "Exclude" : "Include"} ${label}`;
           else if (locked) action = `Edit ${label} in SQL`;
@@ -744,9 +766,9 @@ export function ColumnPicker({
                 onBlur={closeProfileSoon}
                 aria-pressed={included}
                 aria-label={label}
-                aria-description={allExcept ? action : `${action}. Drag to reorder, or press Alt and an arrow key.`}
+                aria-description={`${action}. Shift-click to apply the previous row selection to a range.${allExcept ? "" : " Drag to reorder, or press Alt and an arrow key."}`}
                 aria-keyshortcuts={allExcept ? undefined : "Alt+ArrowUp Alt+ArrowDown"}
-                title={action}
+                title={`${action} · Shift-click for a range`}
                 onPointerDown={(event) => {
                   if (!event.isPrimary || event.button !== 0) return;
                   suppressClick.current = false;
@@ -804,7 +826,7 @@ export function ColumnPicker({
                 }}
                 onClick={(event) => {
                   if (event.detail && suppressClick.current) return;
-                  if (!locked) editColumns([name], "toggle");
+                  clickRow(row, event.shiftKey);
                 }}
                 className={`flex min-w-0 flex-1 ${allExcept ? "touch-pan-y" : "touch-none"} select-none items-center gap-2 rounded-sm px-1.5 py-1.5 text-left font-mono outline-none hover:bg-slate-200 focus-visible:bg-slate-200 ${drag?.name === name ? "cursor-grabbing" : "cursor-pointer"} ${locked ? "text-slate-600" : ""}`}
               >
