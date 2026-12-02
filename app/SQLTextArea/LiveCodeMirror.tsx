@@ -403,7 +403,7 @@ export const LiveCodeMirror = ({
     [onChange, onFormat]
   );
 
-  const { schemaConfig, tableNames, fullSchemaConfig, allColumns, sources, queries, columnMapping } = useMemo(
+  const { schemaConfig, tableNames, fullSchemaConfig, allColumns, sources, queries, columnMapping, tableNameToId } = useMemo(
     () => buildSqlSchemaIndex(registry),
     [registry]
   );
