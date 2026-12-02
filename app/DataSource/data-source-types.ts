@@ -32,6 +32,7 @@ export type DataSourceShape = TLBaseShape<
     remoteTableRef: string | null;
     rowCount: number | null;
     samplePercent?: number;
+    refreshIntervalSeconds?: number;
     downstreamShapeIds: string[] | null;
     upstreamShapeIds: string[] | null;
     metadata: ColumnMetadata[] | null;
