@@ -1,4 +1,4 @@
-import type { ChartData } from "./chart-data";
+import { chartYLabel, type ChartData } from "./chart-data";
 import { chartGeometry } from "./geometry";
 import type { ChartSelection } from "./selection";
 import { ScatterMarks } from "./ScatterMarks";
@@ -73,7 +73,7 @@ export async function exportNativeChart(
             width={width}
             height={height}
             xLabel={data.x.field + (data.x.type === "log" ? " · log" : "")}
-            yLabel={data.y.field + (data.y.type === "log" ? " · log" : "")}
+            yLabel={chartYLabel(data) + (data.y.type === "log" ? " · log" : "")}
             selections={selections}
             xKind={data.xKind}
             categories={data.categories}
@@ -82,7 +82,7 @@ export async function exportNativeChart(
         <text x={16} y={exportHeight - 24} fontSize={10}>
           {data.total.toLocaleString()} input rows
           {data.kind === "bar"
-            ? " · first value per category"
+            ? ` · ${chartYLabel(data)} per category`
             : data.reduced
               ? data.kind === "scatter"
                 ? " · density bins"

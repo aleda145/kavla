@@ -240,12 +240,19 @@ export function barRectangles(data: ChartData, geometry: ReturnType<typeof chart
   return data.marks.map((mark) => {
     const point = geometry.fromAnalytical(mark);
     const base = geometry.fromAnalytical({ x: mark.x, y: mark.y0 ?? 0 }).y;
+    // A group can sum to zero. A one-pixel baseline keeps its contributors reachable.
+    const zero = point.y === base;
+    const { top, height } = geometry.plot;
+    const y =
+      zero && base >= top && base <= top + height
+        ? Math.min(top + height - 1, Math.max(top, base - 0.5))
+        : Math.min(point.y, base);
     return {
       mark,
       x: point.x - bandwidth / 2 + (data.stacked ? 0 : Math.max(0, data.groups.indexOf(mark.group ?? null))) * width,
-      y: Math.min(point.y, base),
+      y,
       width: Math.max(0.5, width - (data.stacked ? 0 : 1)),
-      height: Math.abs(point.y - base),
+      height: zero ? 1 : Math.abs(point.y - base),
       color: data.groups.length ? groupColor(mark.group) : "#3b82f6",
     };
   });
@@ -292,7 +299,13 @@ export function selectionRegion(
   let series: SeriesSelection;
   if (data.kind === "bar") {
     // Store the selected keys from this page so SQL and both renderers use the same bars.
-    series = { kind: "bar", color, stacked: data.stacked, keys: hitBarKeys(data, geometry, polygon, inverted, holes) };
+    series = {
+      kind: "bar",
+      color,
+      stacked: data.stacked,
+      aggregation: data.barAggregation,
+      keys: hitBarKeys(data, geometry, polygon, inverted, holes),
+    };
   } else if (data.kind === "line" || data.kind === "scatter") {
     if (data.kind === "scatter" && data.xKind === "number")
       return { ...region, version: 1 as const, series: undefined };

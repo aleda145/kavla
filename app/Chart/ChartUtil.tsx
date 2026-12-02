@@ -77,6 +77,7 @@ export class ChartUtil extends ShapeUtil<ChartShape> {
       color: null,
       yAxisScale: "default",
       isStacked: false,
+      barAggregation: "sum",
       limit: null,
       w: 600,
       h: 400,

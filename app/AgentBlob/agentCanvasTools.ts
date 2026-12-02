@@ -18,7 +18,7 @@ import {
   type TLShapeId,
 } from "tldraw";
 import { format } from "sql-formatter";
-import type { ChartShape } from "../Chart/chart-shape-types";
+import { barAggregations, type ChartShape } from "../Chart/chart-shape-types";
 import type { DataSourceShape } from "../DataSource/data-source-types";
 import { type SQLShapeRunResult } from "../SQLTextArea/sqlShapeRun";
 import type { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
@@ -177,6 +177,7 @@ function describeShape(editor: Editor, shape: TLShape): Record<string, unknown> 
       color: chart.props.color,
       yAxisScale: chart.props.yAxisScale,
       isStacked: chart.props.isStacked,
+      barAggregation: chart.props.barAggregation,
       limit: chart.props.limit,
     };
   }
@@ -411,6 +412,12 @@ async function updateQuery(editor: Editor, args: ToolArguments, env: AgentToolEn
   });
 }
 
+function barAggregationArgument(args: ToolArguments) {
+  const value = barAggregations.find((mode) => mode === args.barAggregation);
+  if (!value) throw new Error("Choose sum, average, count, or first for barAggregation.");
+  return value;
+}
+
 async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEnvironment): Promise<ToolResult> {
   const sourceShapeId = requiredString(args, "sourceShapeId") as TLShapeId;
   const selected = getShapeOrThrow(editor, sourceShapeId);
@@ -429,7 +436,8 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   const chartType = requiredString(args, "chartType");
   if (!["scatter", "line", "bar", "area"].includes(chartType)) throw new Error(`Unsupported chart type ${chartType}.`);
   const x = requiredString(args, "x");
-  const y = requiredString(args, "y");
+  const barAggregation = "barAggregation" in args ? barAggregationArgument(args) : "sum";
+  const y = chartType === "bar" && barAggregation === "count" ? optionalString(args, "y") : requiredString(args, "y");
   const color = optionalString(args, "color");
   const columns = new Set(
     (editor.getShape<SQLTextAreaShape>(query.id)?.props.outputSchema ?? []).map((column) => column.name)
@@ -450,6 +458,7 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
     props: {
       sourceShapeId: query.id,
       chartType,
+      barAggregation,
       x,
       y,
       color,
@@ -490,6 +499,7 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   if (shape.type !== "chart-shape") throw new Error("The selected shape is not a chart.");
   const chart = shape as ChartShape;
   const changes: Partial<ChartShape["props"]> = {};
+  if ("barAggregation" in args) changes.barAggregation = barAggregationArgument(args);
   for (const key of ["chartType", "x", "y", "yAxisScale"] as const) {
     if (key in args) changes[key] = requiredString(args, key);
   }
@@ -517,7 +527,8 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   const source = next.sourceShapeId ? editor.getShape(next.sourceShapeId as TLShapeId) : null;
   if (!source || source.type !== "sql-text-area")
     throw new Error("The chart is not connected to an existing SQL query.");
-  if (!next.x || !next.y) throw new Error("Choose both x and y columns for the chart.");
+  const countRows = next.chartType === "bar" && next.barAggregation === "count";
+  if (!next.x || (!next.y && !countRows)) throw new Error("Choose both x and y columns for the chart.");
   const query = source as SQLTextAreaShape;
   if (query.props.isDirty || query.props.stale || query.props.error || !query.props.lastRunStats) {
     const result = await executeSQLShape(editor, env.data, query.id, query.props.text.trim(), env.signal);
@@ -527,7 +538,7 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   const schema = editor.getShape<SQLTextAreaShape>(query.id)?.props.outputSchema;
   if (!schema?.length) throw new Error("Run the chart's source query before editing its settings.");
   const columns = new Set(schema.map((column) => column.name));
-  for (const column of [next.x, next.y, next.color]) {
+  for (const column of [next.x, countRows ? null : next.y, next.color]) {
     if (column && !columns.has(column)) throw new Error(`Column ${column} is not in the chart's source query.`);
   }
   if (!["bar", "area"].includes(next.chartType) || !next.color) {

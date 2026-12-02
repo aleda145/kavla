@@ -7,6 +7,7 @@ const versions = createShapePropsMigrationIds("chart-shape", {
   AddIsStacked: 4,
   AddLimit: 5,
   RemoveGeneratedWidgetState: 6,
+  AddBarAggregation: 7,
 });
 
 export const ChartShapeMigrations = createShapePropsMigrationSequence({
@@ -65,6 +66,15 @@ export const ChartShapeMigrations = createShapePropsMigrationSequence({
       down(props) {
         props.renderMode = "basic";
         props.generatedWidget = null;
+      },
+    },
+    {
+      id: versions.AddBarAggregation,
+      up(props) {
+        props.barAggregation = props.chartType === "bar" ? "first" : "sum";
+      },
+      down(props) {
+        delete props.barAggregation;
       },
     },
   ],
