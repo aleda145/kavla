@@ -5,6 +5,7 @@ const versions = createShapePropsMigrationIds("data-source", {
   AddColumnStats: 2,
   AddRemoteSourceMetadata: 3,
   AddSamplePercent: 4,
+  AddRefreshInterval: 5,
 });
 
 export const DataSourceMigrations = createShapePropsMigrationSequence({
@@ -47,6 +48,15 @@ export const DataSourceMigrations = createShapePropsMigrationSequence({
       },
       down(props) {
         delete props.samplePercent;
+      },
+    },
+    {
+      id: versions.AddRefreshInterval,
+      up(props) {
+        props.refreshIntervalSeconds = 0;
+      },
+      down(props) {
+        delete props.refreshIntervalSeconds;
       },
     },
   ],

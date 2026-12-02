@@ -6,11 +6,16 @@ import { useEffect, useRef, useState } from "react";
 import { getCliSourcesSnapshot, useData, useCliSources } from "../client/useLocalServer";
 import { getUniqueName } from "../util/getUniqueName";
 import { toValidSqlName } from "../util/sql";
-import { quoteDottedIdentifier } from "../src/duckdb/sql";
 import { useTldrawScrollArea } from "./useTldrawScrollArea";
-import { DUCKDB_STATS_TABLE_REF, getRemoteSourceMetadata, getRemoteTableDisplayName } from "./remote-source-metadata";
+import {
+  DUCKDB_STATS_TABLE_REF,
+  getRemoteSourceMetadata,
+  getRemoteTableDisplayName,
+  readSourceMetadata,
+} from "./remote-source-metadata";
 import { DataSourceHeader } from "./DataSourceHeader";
 import { DataSourceSampleControl } from "./DataSourceSampleControl";
+import { DataSourceRefreshControl } from "./DataSourceRefreshControl";
 import { LocalDataSourceBody as DataSourceBody } from "./LocalDataSourceBody";
 import {
   calculateDataSourceHeight,
@@ -68,6 +73,7 @@ export class DataSourceUtil extends ShapeUtil<DataSourceShape> {
       remoteTableRef: null,
       rowCount: null,
       samplePercent: 100,
+      refreshIntervalSeconds: 0,
       downstreamShapeIds: null,
       upstreamShapeIds: null,
       metadata: null,
@@ -93,6 +99,14 @@ export class DataSourceUtil extends ShapeUtil<DataSourceShape> {
 
     const [selectedColumns, setSelectedColumns] = useState<Set<string>>(new Set());
     const remoteMetadataAttemptRef = useRef<string | null>(null);
+
+    useEffect(() => {
+      const names = new Set(shape.props.metadata?.map((column) => column.name));
+      setSelectedColumns((previous) => {
+        const remaining = [...previous].filter((name) => names.has(name));
+        return remaining.length === previous.size ? previous : new Set(remaining);
+      });
+    }, [shape.props.metadata]);
 
     const handleColumnClick = (columnName: string, _shiftKey: boolean) => {
       setSelectedColumns((prev) => {
@@ -152,6 +166,7 @@ export class DataSourceUtil extends ShapeUtil<DataSourceShape> {
           metadata: null,
           columnStats: null,
           samplePercent: 100,
+          refreshIntervalSeconds: 0,
           error: null,
           isRunning: true,
           sourceName,
@@ -231,10 +246,13 @@ export class DataSourceUtil extends ShapeUtil<DataSourceShape> {
                 },
               });
             }
-            const quotedTableName = quoteDottedIdentifier(remoteSource.remoteTableRef);
-            const { columns: schema } = await getSourceSchema({ tableRef: quotedTableName });
+            const { metadata: schema, rowCount } = await readSourceMetadata(
+              { getSourceSchema, getSourceStats },
+              remoteSource.remoteTableRef
+            );
+            const latestShape = this.editor.getShape<DataSourceShape>(shape.id);
+            if (latestShape?.props.remoteTableRef !== currentShape.props.remoteTableRef) return;
             const isStatsHistory = remoteSource.remoteTableRef === DUCKDB_STATS_TABLE_REF;
-            const rowCount = isStatsHistory ? null : (await getSourceStats({ tableRef: quotedTableName })).rowCount;
 
             this.editor.updateShape<DataSourceShape>({
               id: currentShape.id,
@@ -251,7 +269,11 @@ export class DataSourceUtil extends ShapeUtil<DataSourceShape> {
           } catch (e: any) {
             console.error("Failed to fetch metadata on client", e);
             const latestShape = this.editor.getShape<DataSourceShape>(shape.id);
-            if (!latestShape || latestShape.props.metadata) {
+            if (
+              !latestShape ||
+              latestShape.props.remoteTableRef !== currentShape.props.remoteTableRef ||
+              latestShape.props.metadata
+            ) {
               return;
             }
             this.editor.updateShape<DataSourceShape>({
@@ -388,7 +410,10 @@ export class DataSourceUtil extends ShapeUtil<DataSourceShape> {
           }}
         >
           {shape.props.remoteTableRef && (
-            <DataSourceSampleControl key={shape.props.remoteTableRef} editor={this.editor} shape={shape} />
+            <div className="flex" key={shape.props.remoteTableRef}>
+              <DataSourceSampleControl editor={this.editor} shape={shape} />
+              <DataSourceRefreshControl editor={this.editor} shape={shape} />
+            </div>
           )}
         </ShapeEngineTabs>
         <div
