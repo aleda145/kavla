@@ -278,10 +278,10 @@ export function ColumnPicker({
     "Can use a live wildcard",
     () => {
       if (mode !== "select" || !inputId || !columns.length || (!sourceStar && parsed.stars.length)) return false;
-      const route = describeQueryExecution(getOrderedDependenciesForSQL(editor, parsed.sql).orderedDependencies);
+      const route = describeQueryExecution(getOrderedDependenciesForSQL(editor, parsed.sql, shapeId).orderedDependencies);
       return !route.sourceNativePreview || route.sourceType === "duckdb" || route.sourceType === "bigquery";
     },
-    [editor, inputId, columns, parsed, sourceStar, mode]
+    [editor, shapeId, inputId, columns, parsed, sourceStar, mode]
   );
   const excluded = useMemo(() => new Set(sourceStar?.excluded.map(projectionKey)), [sourceStar]);
   const expandWildcard = saved.expandWildcard === true;
@@ -494,10 +494,10 @@ export function ColumnPicker({
     const key = projectionKey(row.name);
     return !allExcept && !keys && plan.projected.has(key) && !plan.removable.has(key);
   };
-  const canAdd = ordered.some((row) => !includedRow(row));
-  const canRemove = ordered.some(
-    (row) => includedRow(row) && (allExcept || keys || plan.removable.has(projectionKey(row.name)))
-  );
+  const toAdd = matches.filter((row) => !includedRow(row)).map((row) => row.name);
+  const toRemove = matches.filter((row) => includedRow(row) && !lockedRow(row)).map((row) => row.name);
+  const addLabel = query ? (allExcept ? "Include matches" : "Select matches") : "All";
+  const removeLabel = query ? (allExcept ? "Exclude matches" : "Clear matches") : "None";
   const canMakeExplicit = columns.length
     ? parsed.items.length > 1 || columns.some(({ name }) => !excluded.has(projectionKey(name)))
     : excluded.size === 0;
@@ -897,28 +897,28 @@ export function ColumnPicker({
         )}
       </div>
       <div
-        className="flex shrink-0 items-center gap-2 border-t border-gray-200 px-2.5 py-1.5"
+        className="flex shrink-0 flex-wrap items-center gap-2 border-t border-gray-200 px-2.5 py-1.5"
         role="group"
         aria-label="Select columns"
       >
-        <span className="font-bold text-slate-600">Select:</span>
+        {!query && <span className="font-bold text-slate-600">Select:</span>}
         <button
           type="button"
-          disabled={!canAdd}
-          title="Add all columns"
+          disabled={!toAdd.length}
+          title={query ? addLabel : "Add all columns"}
           className={bulkButtonClass}
-          onClick={() => editColumns(columnNames, "add")}
+          onClick={() => editColumns(toAdd, "add")}
         >
-          All
+          {addLabel}
         </button>
         <button
           type="button"
-          disabled={!canRemove}
-          title="Clear selected columns"
+          disabled={!toRemove.length}
+          title={query ? removeLabel : "Clear selected columns"}
           className={bulkButtonClass}
-          onClick={() => editColumns(columnNames, "remove")}
+          onClick={() => editColumns(toRemove, "remove")}
         >
-          None
+          {removeLabel}
         </button>
         {(canUseAllExcept || allExcept) && (
           <button
