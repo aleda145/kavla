@@ -4,6 +4,7 @@ import { barAggregations, type ChartShape } from "./chart-shape-types.ts";
 export const ChartShapeProps: RecordProps<ChartShape> = {
   sourceShapeId: T.string.nullable(),
   chartType: T.string.nullable(),
+  mapLayer: T.literalEnum("points", "hexagons"),
   x: T.string.nullable(),
   y: T.string.nullable(),
   color: T.string.nullable(),

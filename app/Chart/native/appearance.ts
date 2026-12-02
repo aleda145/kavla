@@ -88,3 +88,9 @@ export function groupColor(group: ColorGroup, colors?: GroupColors) {
 export function densityOpacity(count: number, maximum: number) {
   return 0.25 + 0.75 * (maximum > 1 ? Math.log(Math.max(1, count)) / Math.log(maximum) : 0);
 }
+
+export const hexColors = ["#2a9d8f", "#84bd78", "#f0d261", "#f69b45", "#df543b", "#9d2844"];
+export function hexColor(count: number, maximum: number) {
+  const t = maximum <= 1 ? 0 : Math.log(count) / Math.log(maximum);
+  return hexColors[Math.min(hexColors.length - 1, Math.floor(t * hexColors.length))];
+}

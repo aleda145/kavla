@@ -111,7 +111,7 @@ function groupedDensity(p: PlotInput, snapshot: boolean) {
   return { ctes, marks: String(marks) };
 }
 
-function scatterMarks(p: PlotInput, ctes: string, mode: "density" | "points" | "snapshot") {
+export function scatterMarks(p: PlotInput, ctes: string, mode: "density" | "points" | "snapshot") {
   const marks: string[] = [];
   const grouped = mode === "snapshot" && p.integerGroup ? groupedDensity(p, true) : null;
   if (p.color) {

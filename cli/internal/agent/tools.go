@@ -28,10 +28,11 @@ func dynamicTools() []map[string]interface{} {
 			"name":    map[string]string{"type": "string"},
 			"sql":     map[string]string{"type": "string"},
 		}, "shapeId", "sql")),
-		tool("create_chart", "Create a Kavla chart from a query shape. Supply y unless the chart is a count-rows bar chart.", objectSchema(map[string]interface{}{
+		tool("create_chart", "Create a Kavla chart from a query shape. Supply y unless the chart is a count-rows bar chart. For maps, x is longitude and y is latitude in degrees.", objectSchema(map[string]interface{}{
 			"sourceShapeId":  map[string]string{"type": "string"},
 			"name":           map[string]string{"type": "string"},
-			"chartType":      map[string]interface{}{"type": "string", "enum": []string{"scatter", "line", "bar"}},
+			"chartType":      map[string]interface{}{"type": "string", "enum": []string{"scatter", "line", "bar", "map"}},
+			"mapLayer":       map[string]interface{}{"type": "string", "enum": []string{"hexagons", "points"}, "description": "Maps default to 3D hexagons colored and raised by row count. Points support categorical color."},
 			"x":              map[string]string{"type": "string"},
 			"y":              map[string]string{"type": "string"},
 			"color":          map[string]string{"type": "string"},
@@ -48,7 +49,8 @@ func dynamicTools() []map[string]interface{} {
 		tool("update_chart", "Edit an existing chart in place. Keep its source query, position, and size. Omitted settings stay unchanged; use color: null to remove grouping and limit: null to remove the row limit.", objectSchema(map[string]interface{}{
 			"shapeId":        map[string]string{"type": "string"},
 			"name":           map[string]string{"type": "string"},
-			"chartType":      map[string]interface{}{"type": "string", "enum": []string{"scatter", "line", "bar"}},
+			"chartType":      map[string]interface{}{"type": "string", "enum": []string{"scatter", "line", "bar", "map"}},
+			"mapLayer":       map[string]interface{}{"type": "string", "enum": []string{"hexagons", "points"}, "description": "Maps default to 3D hexagons colored and raised by row count. Points support categorical color."},
 			"x":              map[string]string{"type": "string"},
 			"y":              map[string]string{"type": "string"},
 			"color":          map[string]interface{}{"type": []string{"string", "null"}},
