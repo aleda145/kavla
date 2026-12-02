@@ -5,6 +5,7 @@ import { sourceFields, type SourceField, type Field } from "./picker-fields";
 import type { SchemaRegistry } from "../hooks/useSchemaRegistry";
 import {
   columnIdentifier,
+  endOfInlineComments,
   reorderKeyTerms,
   type ColumnProjection,
   type PickerExpression,
@@ -33,7 +34,6 @@ export type KeyRow = {
   insert: string;
   expression?: PickerExpression;
   field?: SourceField;
-  unavailable?: string;
   skipProfile?: boolean;
 };
 type Term = {
@@ -44,7 +44,6 @@ type Term = {
   raw: string;
 };
 export type KeyLayout = {
-  singleOrder?: boolean;
   keyword?: ProjectionToken;
   by?: ProjectionToken;
   terms: ProjectionToken[][];
@@ -106,24 +105,6 @@ function scalarGroupKey(item: ast.Expression) {
   );
 }
 
-function groupsRows(item: ast.Expression) {
-  const aggregateTypes = new Set(ast.getAggregateFunctions(item).map(ast.getExprType));
-  if (!aggregateTypes.size) return false;
-  let subquery = 0;
-  let grouped = false;
-  ast.walk(item, {
-    enter(node, parent) {
-      if ("select" in node) subquery++;
-      const windowCall = parent && "window_function" in parent && parent.window_function.this === node;
-      if (!subquery && !windowCall && aggregateTypes.has(ast.getExprType(node))) grouped = true;
-    },
-    leave(node) {
-      if ("select" in node) subquery--;
-    },
-  });
-  return grouped;
-}
-
 function expressionKey(item: ast.Expression) {
   // The same expression can be written with different casing, quoting or whitespace.
   if ("column" in item)
@@ -143,7 +124,7 @@ export function readKeyClause(
   const local = isLocalMode(kind);
   const win = kind === "partition" || kind === "windowOrder";
   const sort = kind === "order" || kind === "windowOrder";
-  const context = local && scope ? localContext(plan, scope, kind, registry) : undefined;
+  const context = local && scope ? localContext(plan, scope, registry) : undefined;
   const query = context?.query ?? plan.query;
   const layout = local
     ? scope
@@ -165,8 +146,6 @@ export function readKeyClause(
   const earlierAliases = new Set<string>();
   const exprRefs = new Map<string, string>();
   const ordinals: (string | undefined)[] = [];
-  const projectedFields = new Map<string, string>();
-  const wildcardFields = new Set<string>();
   const outputs = new Map<number, PickerExpression>();
   for (const e of !local || context?.outer ? plan.authored.values() : []) {
     const index = plan.positions.get(e.id)?.[0];
@@ -202,7 +181,6 @@ export function readKeyClause(
         knownPositions = false;
       for (const field of expanded) {
         const id = inputRefs.get(JSON.stringify([field.relation.toLowerCase(), field.name.toLowerCase()]))!;
-        wildcardFields.add(id);
         if (knownPositions) ordinals.push(id);
       }
       continue;
@@ -264,38 +242,9 @@ export function readKeyClause(
     }
     if (id && key && !exprRefs.has(key)) exprRefs.set(key, id);
     if (id && name) aliases.set(name.toLowerCase(), id);
-    if (id && key && inputRefs.has(key)) projectedFields.set(id, inputRefs.get(key)!);
     if (knownPositions) ordinals.push(id);
   }
 
-  // An aggregate query can sort by every output, plus inputs that survive grouping.
-  // Keep the remaining inputs visible and explain why adding one would fail to bind.
-  const group = query.group_by;
-  if ((win || kind === "order") && (group || query.having || query.expressions.some(groupsRows))) {
-    const grouped = new Set(group?.all ? [...projectedFields.values(), ...wildcardFields] : []);
-    for (let item of group?.expressions ?? []) {
-      while ("paren" in item) item = item.paren.this;
-      let id: string | undefined;
-      if ("literal" in item && item.literal.literal_type === "number") id = ordinals[Number(item.literal.value) - 1];
-      if ("column" in item)
-        id = inputRefs.get(expressionKey(item)!) ?? aliases.get(item.column.name.name.toLowerCase());
-      if (id) grouped.add(projectedFields.get(id) ?? id);
-      if ("function" in item && ["ROLLUP", "CUBE", "GROUPING SETS"].includes(item.function.name.toUpperCase())) {
-        const members = item.function.args.flatMap((arg) => ("tuple" in arg ? arg.tuple.expressions : [arg]));
-        for (const member of members) {
-          const field = inputRefs.get(expressionKey(member)!);
-          if (field) grouped.add(field);
-        }
-      }
-    }
-    for (const [id, row] of rows) {
-      if (row.field && !grouped.has(id)) row.unavailable = "Group by this column to sort on it";
-    }
-  }
-
-  if (context?.inheritedKeys) {
-    for (const row of rows.values()) row.unavailable = "This key list is inherited from the named window";
-  }
   const expressions =
     kind === "order" ? query.order_by?.expressions.map((term) => term.this) : query.group_by?.expressions;
   const matched = new Set<string>();
@@ -368,15 +317,6 @@ export function flipSortDirection(term: Term, sql: string): Edit {
 
 export function changeKeyList(list: ColumnKeyList, wanted: string[]): Edit[] {
   const { sql, terms, by, keyword, commas } = list;
-  if (list.singleOrder) {
-    if (wanted.length !== 1) return [];
-    if (terms.length === 1 && wanted[0] !== terms[0].id) {
-      const { tokens, direction, nulls } = terms[0];
-      const suffix = direction ?? nulls;
-      const end = suffix ? tokens.indexOf(suffix) : tokens.length;
-      return [{ from: tokens[0].from, to: tokens[end - 1].to, insert: list.rows.get(wanted[0])!.insert }];
-    }
-  }
   const previous = new Map(terms.map((term) => [term.id, term]));
   // ALL is a clause modifier. Choosing individual keys replaces it.
   const all = terms.find((term) => term.tokens[0].text === "ALL");
@@ -386,16 +326,15 @@ export function changeKeyList(list: ColumnKeyList, wanted: string[]): Edit[] {
   if (!by || !keyword) {
     if (!ids.length) return [];
     const key = pickerLabels[list.kind];
-    const multiline = !isLocalMode(list.kind) && sql.includes("\n");
-    const gap = multiline ? "\n" : " ";
     const clause = key + " " + raw.join(", ");
     const at = list.insertAt;
-    if (isLocalMode(list.kind)) {
+    if (list.before) {
       const before = /[\s(]/.test(sql[at - 1]) ? "" : " ";
       const after = /[\s)]/.test(sql[at]) ? "" : " ";
       return [{ from: at, insert: before + clause + after }];
     }
-    return [{ from: at, insert: list.before ? (/\s/.test(sql[at - 1]) ? "" : gap) + clause + gap : gap + clause }];
+    const end = endOfInlineComments(sql, at, list.commentEnd);
+    return [{ from: end, insert: "\n" + clause }];
   }
   if (!terms.length && ids.length)
     return [
@@ -428,9 +367,25 @@ export function changeKeyList(list: ColumnKeyList, wanted: string[]): Edit[] {
       if (last?.to !== undefined && !sql.slice(last.to, token.from).trim()) last.to = token.to;
       else edits.push({ from: token.from, to: token.to, insert: "" });
     }
+    if (!ids.length && list.kind !== "using" && edits.length === 1) {
+      const edit = edits[0];
+      const lineStart = sql.lastIndexOf("\n", edit.from - 1) + 1;
+      const after = sql.slice(edit.to);
+      const nextLine = /^[ \t]*\n/.exec(after);
+      if (!sql.slice(lineStart, edit.from).trim() && nextLine) {
+        return [{ from: lineStart, to: edit.to! + nextLine[0].length, insert: "" }];
+      }
+      if (/^[ \t]*(?:$|[;)])/.test(after)) {
+        const before = sql.slice(0, edit.from);
+        const trimmed = before.trimEnd();
+        // Keep a previous line comment terminated when a delimiter follows.
+        const from = trimmed.slice(trimmed.lastIndexOf("\n") + 1).includes("--") ? edit.from : trimmed.length;
+        return [{ from, to: edit.to! + after.match(/^[ \t]*/)![0].length, insert: "" }];
+      }
+    }
     for (const edit of edits) {
       // Consume surrounding horizontal space only where another separator remains.
-      if (edit.to !== undefined && (edit.from === 0 || /[\s,]/.test(sql[edit.from - 1]))) {
+      if (edit.to !== undefined && (edit.from === 0 || /[\s,(]/.test(sql[edit.from - 1]))) {
         while (/[ \t]/.test(sql[edit.to] ?? "")) edit.to++;
       }
     }
@@ -475,11 +430,10 @@ export function changeKeyList(list: ColumnKeyList, wanted: string[]): Edit[] {
   if (pending.length) {
     const more = pending.join("," + gap);
     const tail = sql.slice(at);
-    if (/^[ \t]*(--|\/\*)/.test(tail)) {
-      // Insert after the existing key's trailing comments, before the next clause.
-      const end = list.before ? list.insertAt : list.commentEnd;
-      edits.push({ from: at, insert: trailing ? "" : "," });
-      edits.push({ from: end, insert: "\n" + indent + more + "\n" });
+    const end = endOfInlineComments(sql, at, list.before ? list.insertAt : list.commentEnd);
+    if (end > at) {
+      if (!trailing) edits.push({ from: at, insert: "," });
+      edits.push({ from: end, insert: "\n" + indent + more + (/^\w/.test(sql.slice(end)) ? " " : "") });
     } else {
       edits.push({ from: at, insert: (trailing ? "" : ",") + gap + more + (/^\w/.test(tail) ? " " : "") });
     }

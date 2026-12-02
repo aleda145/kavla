@@ -11,7 +11,6 @@ export function localLayout(scope: PickerScope, mode: LocalMode): KeyLayout {
   if (mode === "using") layout.keyword = layout.by = scope.open;
   const keyword = mode === "partition" ? "PARTITION" : "ORDER";
   const frame = mode !== "using" ? windowFrame(tokens) : undefined;
-  layout.singleOrder = mode === "windowOrder" && frame?.singleOrder;
   let depth = 0;
   let term: ProjectionToken[] = [];
   for (let i = 0; i < tokens.length; i++) {
@@ -48,7 +47,6 @@ type Context = {
   fields: SourceField[];
   projectionIndex: number;
   outer: boolean;
-  inheritedKeys: boolean;
 };
 
 // Mark just the target pair in a parser-only copy. The AST then identifies its exact
@@ -56,7 +54,6 @@ type Context = {
 export function localContext(
   plan: ColumnProjection,
   scope: PickerScope,
-  mode: LocalMode,
   registry: SchemaRegistry
 ): Context | undefined {
   let marker = "kavla_picker_scope";
@@ -100,29 +97,11 @@ export function localContext(
           ? sharedJoinFields(left, joins, join, registry, visibleCTEs(owner, registry, inherited))
           : sourceFields(owner, registry, inherited);
       const index = owner.expressions.findIndex(contains);
-      // A child window can add keys only where its named parent has none.
-      let inheritedKeys = false;
-      const first = scope.tokens[0];
-      if (!join && first && !["PARTITION", "ORDER", "ROWS", "RANGE", "GROUPS"].includes(first.text)) {
-        let name: string | undefined = plan.sql.slice(first.from, first.to).replace(/^"|"$/g, "").replaceAll('""', '"');
-        const seen = new Set<string>();
-        while (name && !seen.has(name.toLowerCase())) {
-          seen.add(name.toLowerCase());
-          const spec = owner.windows?.find((w) => w.name.name.toLowerCase() === name!.toLowerCase())?.spec;
-          if (!spec) {
-            inheritedKeys = true;
-            break;
-          }
-          if (mode === "partition" ? spec.partition_by.length : spec.order_by.length) inheritedKeys = true;
-          name = spec.window_name?.name;
-        }
-      }
       result = {
         query: owner,
         fields,
         projectionIndex: index < 0 ? owner.expressions.length : index,
         outer: stack.length === 1,
-        inheritedKeys,
       };
     },
     leave(node) {
