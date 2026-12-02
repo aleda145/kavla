@@ -767,8 +767,11 @@ export const LiveCodeMirror = ({
     language,
   ]);
 
-  const [picker, setPicker] = useState<{ view: EditorView; mode: PickerMode } | null>(null);
-  const openPicker = useCallback((view: EditorView, mode: PickerMode) => setPicker({ view, mode }), []);
+  const [picker, setPicker] = useState<{ view: EditorView; mode: PickerMode; scopeFrom?: number } | null>(null);
+  const openPicker = useCallback(
+    (view: EditorView, mode: PickerMode, scopeFrom?: number) => setPicker({ view, mode, scopeFrom }),
+    []
+  );
   const closePicker = useCallback(() => setPicker(null), []);
   const canEditQuery = useValue(
     "Can choose query columns",
@@ -797,18 +800,19 @@ export const LiveCodeMirror = ({
     const names = new Set(entry.columns.map((column) => column.name.toLowerCase()));
     return names.size === entry.columns.length ? entry : null;
   }, [registry, projection, shapeId]);
-  const pickerOpen = Boolean(picker && input);
+  const scope = projection?.scopes.find((item) => item.open.from === picker?.scopeFrom);
+  const pickerOpen = Boolean(picker && input && (picker.scopeFrom === undefined || scope));
   const editorExtensions = useMemo(
     () =>
       pickerSql && projection && input
-        ? [...extensions, columnPickerExtension(projection, openPicker, picker?.mode)]
+        ? [...extensions, columnPickerExtension(projection, openPicker, picker?.mode, picker?.scopeFrom)]
         : extensions,
-    [extensions, projection, input, pickerSql, picker?.mode, openPicker]
+    [extensions, projection, input, pickerSql, picker?.mode, picker?.scopeFrom, openPicker]
   );
 
   useEffect(() => {
-    if (picker && !input) closePicker();
-  }, [input, picker, closePicker]);
+    if (picker && !pickerOpen) closePicker();
+  }, [pickerOpen, picker, closePicker]);
 
   useEffect(() => {
     if (!pickerOpen) return;
@@ -893,12 +897,13 @@ export const LiveCodeMirror = ({
         }
         basicSetup={basicSetupOptions}
       />
-      {picker && projection && input && (
+      {pickerOpen && picker && projection && input && (
         <ColumnPicker
-          key={picker.mode}
+          key={`${picker.mode}:${picker.scopeFrom ?? ""}`}
           view={picker.view}
           mode={picker.mode}
-          changeMode={(mode) => openPicker(picker.view, mode)}
+          scope={scope}
+          changeMode={(mode) => openPicker(picker.view, mode, picker.scopeFrom)}
           registry={registry}
           shapeId={shapeId}
           inputId={tableNameToId.get(input.tableName)}
