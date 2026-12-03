@@ -4,6 +4,8 @@ import { chartValueSQL, identifier, normalize, type Axis } from "./selection.ts"
 import type { Mark } from "./ScatterMarks";
 import { Query, bin2d, column, count, m4, verbatim } from "@uwdata/mosaic-sql";
 
+export class ChartConfigurationError extends Error {}
+
 export type ChartKind = "scatter" | "line" | "area" | "bar";
 export type XKind = "number" | "time" | "category";
 // Undefined is the combined scatter group. SQL NULL remains a distinct color value.
@@ -51,14 +53,14 @@ export async function loadChartData(
 ): Promise<ChartData> {
   const kind = props.chartType ?? "scatter";
   if (!["scatter", "line", "area", "bar"].includes(kind))
-    throw new Error(`Unsupported chart type: ${kind}. Choose a chart type in settings.`);
+    throw new ChartConfigurationError(`Unsupported chart type: ${kind}. Choose another chart type.`);
   const barAggregation = kind === "bar" ? (props.barAggregation ?? "sum") : undefined;
   const countRows = barAggregation === "count";
   const yField = countRows ? props.x : props.y;
-  if (!props.x || !yField) throw new Error("Choose an X and Y column in chart settings.");
+  if (!props.x || !yField) throw new ChartConfigurationError("Choose X and Y columns below.");
   for (const field of [props.x, yField, props.color].filter((v): v is string => v !== null)) {
     if (!source.schema.some((column) => column.name === field))
-      throw new Error(`Column “${field}” is no longer available. Choose a column in chart settings.`);
+      throw new ChartConfigurationError(`Column “${field}” is no longer available. Choose a new column below.`);
   }
   const xKind = xKindFor(props.x, source.schema.find((c) => c.name === props.x)!.type, kind as ChartKind);
   const stacked = Boolean(props.color && props.isStacked && (kind === "bar" || kind === "area"));
@@ -66,7 +68,7 @@ export async function loadChartData(
     yLog = options.yLog && !stacked && kind !== "bar";
   const limit = props.limit === null ? "" : ` LIMIT ${Math.max(1, Math.floor(props.limit))}`;
   if (props.limit !== null && !Number.isFinite(props.limit))
-    throw new Error("The saved row limit must be a finite number.");
+    throw new ChartConfigurationError("The saved row limit must be a finite number.");
   const rawX = `s.${identifier(props.x)}`,
     rawY = countRows ? "1" : `s.${identifier(yField)}`;
   const valueX = chartValueSQL(rawX, xKind === "time" ? "time" : "number");
@@ -228,8 +230,8 @@ export async function loadChartData(
   const records = (await query(plotQuery)).toArray();
   const stats = records[0];
   if (coloredSeries && Number(stats.color_count) > seriesColorLimit)
-    throw new Error(
-      `This plot has more than ${seriesColorLimit} color groups. Choose a color column with fewer values or filter the source query.`
+    throw new ChartConfigurationError(
+      `“${props.color}” exceeds ${seriesColorLimit} visible color groups. Choose another Color or None.`
     );
   const total = Number(stats.total);
   const valid = Number(stats.valid);

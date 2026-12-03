@@ -30,7 +30,7 @@ export function ChartSelect<T extends string | null>({
 }) {
   const id = useId();
   const selected = options.find((option) => option.value === value);
-  const label = selected?.label ?? (value === null ? placeholder : `${value} (unavailable)`);
+  const label = selected?.label ?? (value === null ? placeholder : disabled ? value : `${value} (unavailable)`);
   const unavailable = disabled || !options.length;
   const trigger = (
     <button

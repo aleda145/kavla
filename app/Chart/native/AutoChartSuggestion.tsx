@@ -6,19 +6,18 @@ import { restoreRemoteQueryView } from "../../SQLTextArea/restoreRemoteQueryView
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { guessChartOptions, type HeuristicResult } from "../chart-heuristics";
 import { normalizeChartRow } from "../chartOptions";
+import { BrokenChart } from "./BrokenChart";
 import type { scatterSource } from "./source";
 
 export function AutoChartSuggestion({
   editor,
   source,
   limit,
-  countRows,
   onApply,
 }: {
   editor: Editor;
   source: NonNullable<ReturnType<typeof scatterSource>>;
   limit: number | null;
-  countRows: boolean;
   onApply: (options: HeuristicResult) => void;
 }) {
   const { runRemoteQuery } = useData();
@@ -38,17 +37,20 @@ export function AutoChartSuggestion({
   });
   const suggestion = useMemo(() => guessChartOptions(data, columns), [data, columns]);
 
-  if (!suggestion) {
-    let status = countRows ? "Choose an X column below." : "Choose X and Y columns below.";
-    if (error) status = error;
-    else if (isLoading) status = "Loading data…";
-    else if (!data.length) status = "No rows returned.";
+  if (error) return <BrokenChart editor={editor} sourceId={source.id} reason={error} />;
+  if (isLoading)
     return (
       <div role="status" className="kavla-scatter__message">
-        {status}
+        Loading data…
       </div>
     );
-  }
+  if (!data.length)
+    return (
+      <div role="status" className="kavla-scatter__message">
+        No rows returned.
+      </div>
+    );
+  if (!suggestion) return null;
 
   return (
     <div className="kavla-scatter__message kavla-chart__suggestion">

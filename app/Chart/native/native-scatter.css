@@ -339,6 +339,33 @@
   overflow-wrap: anywhere;
   pointer-events: none;
 }
+.kavla-scatter__message > strong {
+  display: block;
+}
+.kavla-chart__broken strong {
+  display: block;
+  margin-bottom: 8px;
+  color: #9f1239;
+  font-size: 16px;
+  font-weight: 700;
+}
+.kavla-chart__broken button {
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+.kavla-chart__broken button span {
+  font-family: monospace;
+  color: #000;
+  background-color: #fef9c3;
+  border-bottom: 2px solid #ca8a04;
+}
 .kavla-chart__suggestion {
   display: grid;
   justify-items: center;
