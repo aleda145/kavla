@@ -224,7 +224,8 @@
   flex-shrink: 0;
 }
 .tlui-menu.kavla-chart__select-menu {
-  width: var(--radix-dropdown-menu-trigger-width);
+  width: max-content;
+  min-width: min(var(--radix-dropdown-menu-trigger-width), var(--radix-dropdown-menu-content-available-width));
   max-width: var(--radix-dropdown-menu-content-available-width);
   max-height: min(200px, var(--radix-dropdown-menu-content-available-height));
   overflow-y: auto;
@@ -323,10 +324,6 @@
   height: 8px;
   border: 1px solid #000;
   border-radius: 2px;
-}
-.kavla-scatter__notice {
-  color: #92400e;
-  font-weight: 700;
 }
 .kavla-scatter__message {
   position: absolute;
