@@ -8,7 +8,7 @@ import {
 } from "tldraw";
 import { getColumnTypeColor } from "../util/column-colors";
 
-type ChartOption<T> = { value: T; label: string; type?: string };
+type ChartOption<T> = { value: T; label: string; type?: string; menuLabel?: string };
 const typeColor = (type?: string) => (type && getColumnTypeColor(type)) || "bg-white";
 
 export function ChartSelect<T extends string | null>({
@@ -16,6 +16,7 @@ export function ChartSelect<T extends string | null>({
   value,
   options,
   onSelect,
+  onActivate,
   placeholder = "Select...",
   disabled = false,
 }: {
@@ -23,6 +24,7 @@ export function ChartSelect<T extends string | null>({
   value: T;
   options: ChartOption<T>[];
   onSelect: (value: T) => void;
+  onActivate?: () => void;
   placeholder?: string;
   disabled?: boolean;
 }) {
@@ -36,6 +38,8 @@ export function ChartSelect<T extends string | null>({
       className={`kavla-chart__select-trigger ${typeColor(selected?.type)}`}
       aria-labelledby={`${id} ${id}-value`}
       title={selected?.type ? `${label} (${selected.type})` : label}
+      onPointerDown={onActivate}
+      onFocus={onActivate}
       disabled={unavailable}
     >
       <span id={`${id}-value`}>{label}</span>
@@ -56,10 +60,10 @@ export function ChartSelect<T extends string | null>({
                 <button
                   type="button"
                   className={`kavla-chart__select-option ${typeColor(option.type)}`}
-                  title={option.type ? `${option.label} (${option.type})` : option.label}
+                  title={option.type ? `${option.menuLabel ?? option.label} (${option.type})` : option.label}
                   onClick={() => onSelect(option.value)}
                 >
-                  <span>{option.label}</span>
+                  <span>{option.menuLabel ?? option.label}</span>
                   {option.value === value && <Check size={14} aria-label="Selected" />}
                 </button>
               </TldrawUiDropdownMenuItem>

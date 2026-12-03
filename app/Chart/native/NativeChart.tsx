@@ -71,6 +71,7 @@ import { SeriesMarks } from "./SeriesMarks";
 import { restoreRemoteQueryView } from "../../SQLTextArea/restoreRemoteQueryView";
 import { exportNativeChart } from "./export-chart";
 import {
+  identifier,
   selectsPoint,
   hasSelectableArea,
   serializeSelections,
@@ -116,6 +117,25 @@ type PendingSlice = {
   height: number;
   choices: { label: StrokeChoice; selection: ChartSelection }[];
 };
+
+async function withResultView<T>(
+  load: () => PromiseLike<T>,
+  sourceId: TLShapeId,
+  editor: Editor,
+  runRemoteQuery: ReturnType<typeof useData>["runRemoteQuery"],
+  isCurrent: () => boolean
+): Promise<T> {
+  try {
+    return await load();
+  } catch (error) {
+    if (!isCurrent() || !/_kavla_result_[a-f0-9]+.*does not exist/is.test(message(error))) throw error;
+    const sourceShape = editor.getShape<SQLTextAreaShape>(sourceId);
+    if (!sourceShape) throw error;
+    await restoreRemoteQueryView(editor, sourceShape, runRemoteQuery);
+    if (!isCurrent()) throw error;
+    return await load();
+  }
+}
 
 export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartShape }) {
   const { coordinator } = useVisualizationSession();
@@ -241,6 +261,40 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     return () => clearTimeout(timer);
   }, [width, height, zoomLevel]);
   const [refresh, setRefresh] = useState(0);
+  const [pickerActivated, setPickerActivated] = useState(false);
+  const [columnLabels, setColumnLabels] = useState<Map<string, string> | null>(null);
+  const [columnStatsError, setColumnStatsError] = useState<string | null>(null);
+  const { runRemoteQuery } = data;
+  useEffect(() => {
+    setColumnLabels(null);
+    setColumnStatsError(null);
+    if (!pickerActivated || !visible || !source?.schema.length) return;
+    const controller = new AbortController();
+    const counts = source.schema.map(({ name }, i) => `count(*) - count(s.${identifier(name)}) AS n${i}`);
+    const sql = `/* kavla-null-counts ${encodeURIComponent(JSON.stringify([source.revision, refresh]))} */
+      SELECT count(*) AS total, ${counts.join(", ")} FROM (${source.sql}) s`;
+    const load = () => coordinator.query(sql, { signal: controller.signal });
+    void withResultView(load, source.id, editor, runRemoteQuery, () => !controller.signal.aborted).then(
+      (table) => {
+        if (controller.signal.aborted) return;
+        const row = table.toArray()[0];
+        const labels = new Map<string, string>();
+        source.schema.forEach(({ name }, i) => {
+          const count = Number(row[`n${i}`]);
+          if (count === 0) return;
+          const total = Number(row.total);
+          const rounded = Math.round((100 * count) / total);
+          const percent = rounded === 0 ? "<1" : rounded === 100 && count < total ? ">99" : String(rounded);
+          labels.set(name, `${name} (${percent}% NULL)`);
+        });
+        setColumnLabels(labels);
+      },
+      (error) => {
+        if (!controller.signal.aborted) setColumnStatsError(message(error));
+      }
+    );
+    return () => controller.abort();
+  }, [coordinator, editor, runRemoteQuery, source, refresh, pickerActivated, visible]);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loadingPlot, setLoadingPlot] = useState(false);
@@ -318,18 +372,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
           height: size.height - 64,
           offset: pageOffset,
         });
-      let result: ChartData;
-      try {
-        result = await load();
-      } catch (error) {
-        if (!current) return;
-        if (!/_kavla_result_[a-f0-9]+.*does not exist/is.test(message(error))) throw error;
-        const sourceShape = editor.getShape<SQLTextAreaShape>(source.id);
-        if (!sourceShape) throw error;
-        await restoreRemoteQueryView(editor, sourceShape, data.runRemoteQuery);
-        if (!current) return;
-        result = await load();
-      }
+      const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => current);
       if (current) setLoaded({ ...result, revision: requestKey });
     })()
       .catch((error) => {
@@ -759,7 +802,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   }
 
   const errorText = sourceInfo.error || (source && error);
-  const chartNotice = selectionError || saved.error || (currentPlot?.valid ? errorText : null);
+  const chartNotice = selectionError || saved.error || columnStatsError || (currentPlot?.valid ? errorText : null);
   const autoRenderer = useMemo(() => {
     let shapes = 0;
     for (const mark of currentPlot?.marks ?? []) {
@@ -785,6 +828,14 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   const numericColumns =
     source?.schema.filter((column) => isNumericColumn(column.type) || column.name === shape.props.y) ?? [];
   const excluded = currentPlot?.excluded ?? 0;
+  let rowTooltip = currentPlot && `${currentPlot.total.toLocaleString()} rows`;
+  if (currentPlot && excluded > 0) {
+    const percent = (excluded / currentPlot.total).toLocaleString(undefined, {
+      style: "percent",
+      maximumFractionDigits: 1,
+    });
+    rowTooltip += `, ${excluded.toLocaleString()} missing due to NULL or invalid coordinates (${percent})`;
+  }
   const download = async (format: "svg" | "png") => {
     if (!currentPlot) return;
     setExporting(true);
@@ -1101,14 +1152,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               onPointerDown={(event) => event.stopPropagation()}
             >
               <div className="kavla-scatter__status">
-                <span
-                  className="kavla-scatter__rows"
-                  title={
-                    currentPlot
-                      ? `${currentPlot.total.toLocaleString()} source rows. ${excluded.toLocaleString()} rows excluded because coordinates are missing, non-finite, or not positive on a log axis. All eligible rows contribute to the plot.`
-                      : undefined
-                  }
-                >
+                <span className="kavla-scatter__rows" title={rowTooltip ?? undefined}>
                   {currentPlot ? (
                     <>
                       <b>{currentPlot.total.toLocaleString()}</b> rows
@@ -1130,9 +1174,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                                   : `${count.toLocaleString()} selected`}
                           {")"}
                         </span>
-                      )}
-                      {excluded > 0 && (
-                        <span className="kavla-scatter__notice"> · {excluded.toLocaleString()} excluded</span>
                       )}
                     </>
                   ) : (
@@ -1299,13 +1340,19 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
         {(["x", "y", "color"] as const).map((field) => {
           if (field === "y" && barAggregation === "count") return null;
           const columns = field === "y" ? numericColumns : (source?.schema ?? []);
-          const options = columns.map(({ name, type }) => ({ value: name, label: name, type }));
+          const options = columns.map(({ name, type }) => ({
+            value: name,
+            label: name,
+            type,
+            menuLabel: columnLabels?.get(name),
+          }));
           return (
             <ChartSelect
               key={field}
               title={field === "color" ? "Color" : `${field.toUpperCase()}-Axis`}
               value={shape.props[field]}
               options={field === "color" ? [{ value: null, label: "None" }, ...options] : options}
+              onActivate={() => setPickerActivated(true)}
               onSelect={(value) => updateProps({ [field]: value })}
               placeholder={source ? "Select..." : "No source"}
               disabled={!source?.schema.length}
