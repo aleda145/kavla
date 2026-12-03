@@ -19,6 +19,7 @@ export type ChartData = {
   plan: ScatterPlan;
   total: number;
   valid: number;
+  lineBacktracks: boolean;
   excluded: number;
   kind: ChartKind;
   xKind: XKind;
@@ -212,9 +213,18 @@ export async function loadChartData(
   }
 
   // Separate header and category records keep statistics out of every mark and preserve empty plots.
+  // Check each connected path before M4 reduction can hide a change in direction.
+  const lineOrderSQL =
+    kind === "line"
+      ? `, EXISTS (
+        SELECT 1 FROM (
+          SELECT g, run, vx, lag(vx) OVER (PARTITION BY g, run ORDER BY ord) AS previous_x FROM visible
+        ) steps GROUP BY g, run HAVING bool_or(vx > previous_x) AND bool_or(vx < previous_x)
+      ) AS line_backtracks`
+      : "";
   const plotSQL = `${common}, marks AS (${marksSQL}),
     chart_rows AS (
-      SELECT 0 AS part, *${coloredSeries ? ", (SELECT n FROM series_color_count) AS color_count" : ""} FROM bounds
+      SELECT 0 AS part, *${lineOrderSQL}${coloredSeries ? ", (SELECT n FROM series_color_count) AS color_count" : ""} FROM bounds
       ${coloredScatter ? "UNION ALL BY NAME SELECT 3 AS part, color_id AS ord, g FROM scatter_colors" : ""}
       ${
         categorical
@@ -321,6 +331,7 @@ export async function loadChartData(
     plan: { sql: String(plotQuery), mode: density ? "density" : "points", columns, rows },
     total,
     valid,
+    lineBacktracks: stats.line_backtracks === true,
     excluded: Number(stats.excluded),
     kind: kind as ChartKind,
     xKind,
