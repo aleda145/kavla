@@ -39,6 +39,7 @@ import "./native-scatter.css";
 import { Priority } from "@uwdata/mosaic-core";
 import { barAggregations, barAggregationLabels, type ChartShape } from "../chart-shape-types";
 import { ChartSelect } from "../ChartSelect";
+import { AutoChartSuggestion } from "./AutoChartSuggestion";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { useData } from "../../client/useLocalServer";
 import { executeSQLShape } from "../../SQLTextArea/executeSQLShape";
@@ -161,6 +162,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   const [pageOffset, setPageOffset] = useState(0);
   const kind = (shape.props.chartType ?? "scatter") as ChartKind;
   const barAggregation = kind === "bar" ? (shape.props.barAggregation ?? "sum") : undefined;
+  const hasAxes = Boolean(shape.props.x && (shape.props.y || barAggregation === "count"));
   const xKind = xKindFor(
     shape.props.x ?? "",
     source?.schema.find((column) => column.name === shape.props.x)?.type ?? "",
@@ -347,7 +349,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       setLoadingPlot(false);
       return;
     }
-    if (!source || !shape.props.x || (!shape.props.y && barAggregation !== "count")) {
+    if (!source || !hasAxes) {
       setLoadingPlot(false);
       setLoaded(null);
       return;
@@ -802,6 +804,15 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   }
 
   const errorText = sourceInfo.error || (source && error);
+  let plotMessage = errorText;
+  if (!plotMessage && !currentPlot?.valid) {
+    if (source === null) plotMessage = "Waiting for the source query…";
+    else if (currentPlot?.total === 0) plotMessage = "No rows returned.";
+    else if (currentPlot) plotMessage = "No rows can be plotted with these axes and scales.";
+    else if (hasAxes) plotMessage = "Plotting…";
+    else if (shape.props.x) plotMessage = "Choose a Y column below.";
+    else plotMessage = "Choose an X column below.";
+  }
   const chartNotice = selectionError || saved.error || columnStatsError || (currentPlot?.valid ? errorText : null);
   const autoRenderer = useMemo(() => {
     let shapes = 0;
@@ -1012,7 +1023,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       <div className="kavla-chart__body" style={{ height: height + controlsHeight }}>
         <div className="kavla-chart__content" style={{ width }}>
           <div style={{ position: "relative", width, height, overflow: "hidden" }} aria-busy={busy}>
-            {geometry && currentPlot && (
+            {geometry && currentPlot && currentPlot.valid > 0 && (
               <>
                 {kind === "scatter" ? (
                   <ScatterMarks
@@ -1120,29 +1131,29 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 dismiss={() => setFocusedId(null)}
               />
             )}
-            {(!currentPlot || !currentPlot.valid) && (
-              <div role="status" className="kavla-scatter__message">
-                <strong>
-                  {errorText ? <CircleAlert size={17} /> : <ScatterChart size={17} />}
-                  {errorText
-                    ? "Chart needs attention"
-                    : busy
-                      ? "Plotting your data"
-                      : currentPlot
-                        ? "No plottable rows"
-                        : "Choose your axes"}
-                </strong>
-                <p>
-                  {errorText ||
-                    (source === null
-                      ? "Waiting for the source query to finish…"
-                      : busy
-                        ? "Reading the full dataset…"
-                        : currentPlot
-                          ? "These axes have no finite values. Check the columns below or transform the values in your SQL query."
-                          : "Choose X and Y columns in the bar below.")}
-                </p>
-              </div>
+            {visible && source && !shape.props.x && !shape.props.y ? (
+              <AutoChartSuggestion
+                key={JSON.stringify([source.id, source.revision, refresh])}
+                editor={editor}
+                source={source}
+                limit={shape.props.limit}
+                countRows={barAggregation === "count"}
+                onApply={(options) =>
+                  updateProps({
+                    ...options,
+                    ...(options.chartType === "bar" && shape.props.barAggregation === "count"
+                      ? { barAggregation: "sum" }
+                      : {}),
+                  })
+                }
+              />
+            ) : (
+              plotMessage &&
+              !currentPlot?.valid && (
+                <div role="status" className="kavla-scatter__message">
+                  {plotMessage}
+                </div>
+              )
             )}
           </div>
           {(!compact || slice || ((firstRegion || exploredId) && canSelect)) && (
@@ -1153,7 +1164,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
             >
               <div className="kavla-scatter__status">
                 <span className="kavla-scatter__rows" title={rowTooltip ?? undefined}>
-                  {currentPlot ? (
+                  {currentPlot && (
                     <>
                       <b>{currentPlot.total.toLocaleString()}</b> rows
                       {(firstRegion || exploredId) && canSelect && (
@@ -1176,10 +1187,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                         </span>
                       )}
                     </>
-                  ) : (
-                    "No plot yet"
                   )}
-                  {busy && " · Updating…"}
+                  {currentPlot && busy && " · Updating…"}
                 </span>
                 {!compact && currentPlot?.plan.mode === "density" && (
                   <span

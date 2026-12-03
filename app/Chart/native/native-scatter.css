@@ -332,25 +332,54 @@
   transform: translate(-50%, -50%);
   box-sizing: border-box;
   width: min(320px, calc(100% - 40px));
-  padding: 16px;
-  background: #fff;
-  border: 2px solid #000;
-  border-radius: 6px;
-  box-shadow: 4px 4px 0 #000;
+  color: #52525b;
+  font-size: 14px;
   line-height: 1.5;
+  text-align: center;
+  overflow-wrap: anywhere;
   pointer-events: none;
 }
-.kavla-scatter__message strong {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  margin-bottom: 6px;
+.kavla-chart__suggestion {
+  display: grid;
+  justify-items: center;
+  gap: 12px;
+  width: min(280px, calc(100% - 32px));
+  color: #000;
+}
+.kavla-chart__suggestion strong {
+  font-size: 18px;
   font-weight: 800;
 }
-.kavla-scatter__message p {
+.kavla-chart__suggestion dl {
+  box-sizing: border-box;
+  width: 100%;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 4px 12px;
   margin: 0;
-  color: #52525b;
-  overflow-wrap: anywhere;
+  padding: 8px 12px;
+  border: 2px solid #e5e7eb;
+  border-radius: 6px;
+  background: #f9fafb;
+  font-size: 12px;
+  text-align: left;
+}
+.kavla-chart__suggestion dt {
+  color: #666;
+}
+.kavla-chart__suggestion dd {
+  overflow: hidden;
+  margin: 0;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 700;
+}
+.kavla-chart__suggestion button {
+  pointer-events: auto;
+  height: 36px;
+  padding: 0 16px;
+  background: #fbcfe8;
+  font-size: 13px;
 }
 .kavla-scatter__settings {
   position: absolute;
