@@ -123,6 +123,12 @@ type PendingSlice = {
 
 class ChartSourceError extends Error {}
 
+function stopControlPointerDown(event: React.PointerEvent<HTMLDivElement>) {
+  if (event.target instanceof Element && event.target.closest("button, [role='menu']")) {
+    event.stopPropagation();
+  }
+}
+
 async function withResultView<T>(
   load: () => PromiseLike<T>,
   sourceId: TLShapeId,
@@ -964,7 +970,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       className="kavla-scatter__actions kavla-chart__slice-choice"
       role="group"
       aria-label="Choose what the stroke selects"
-      onPointerDown={(event) => event.stopPropagation()}
       onKeyDown={(event) => {
         if (event.key === "Escape") dismissSlice();
         event.stopPropagation();
@@ -1166,7 +1171,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
             <div
               className={`kavla-scatter__footer${slice ? " kavla-chart__choice-footer" : ""}${compact ? " kavla-chart__compact-footer" : ""}`}
               style={{ height: compact ? undefined : controlsHeight }}
-              onPointerDown={(event) => event.stopPropagation()}
+              onPointerDown={stopControlPointerDown}
             >
               <div className="kavla-scatter__status">
                 <span className="kavla-scatter__rows" title={rowTooltip ?? undefined}>
@@ -1273,7 +1278,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
           className="kavla-chart__action-bar"
           role="group"
           aria-label="Chart actions"
-          onPointerDown={(event) => event.stopPropagation()}
+          onPointerDown={stopControlPointerDown}
           onKeyDown={(event) => event.stopPropagation()}
           onDoubleClick={(event) => event.stopPropagation()}
           onWheel={(event) => event.stopPropagation()}
@@ -1348,7 +1353,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       <div
         className="kavla-chart__axis-bar"
         style={{ height: axisBarHeight }}
-        onPointerDown={(event) => event.stopPropagation()}
+        onPointerDown={stopControlPointerDown}
         onKeyDown={(event) => event.stopPropagation()}
         onDoubleClick={(event) => event.stopPropagation()}
       >
