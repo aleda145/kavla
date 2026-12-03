@@ -161,12 +161,21 @@ export function getSQLResultSort(sql: string, columnNames: string[]): SQLResultS
 }
 
 export function toggleSQLResultSort(sql: string, columnName: string, columnNames: string[]): string {
+  const current = getSQLResultSort(sql, columnNames);
+  const direction = current?.columnName === columnName ? (current.direction === "desc" ? "asc" : null) : "desc";
+  return setSQLResultSort(sql, columnName, columnNames, direction);
+}
+
+export function setSQLResultSort(
+  sql: string,
+  columnName: string,
+  columnNames: string[],
+  direction: SQLResultSort["direction"] | null
+): string {
   const { order, end, comments, isSingleQuery, tokens } = readOrderBy(sql);
   if (!isSingleQuery) throw new Error("Column sorting requires a single SELECT query.");
   const columnIndex = columnNames.indexOf(columnName);
   if (columnIndex < 0) throw new Error("The selected column is no longer in the query result.");
-  const current = getSQLResultSort(sql, columnNames);
-  const direction = current?.columnName === columnName ? (current.direction === "desc" ? "asc" : null) : "desc";
   const reference = isUnnamedResultColumn(tokens, columnName, columnIndex, columnNames.length)
     ? String(columnIndex + 1)
     : `"${columnName.replace(/"/g, '""')}"`;

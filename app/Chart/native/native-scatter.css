@@ -18,6 +18,14 @@
   align-items: center;
   gap: 8px;
 }
+.kavla-chart__order-source {
+  max-width: 65%;
+}
+.kavla-chart__order-source span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
 .kavla-scatter__title {
   flex: 1;
   min-width: 0;

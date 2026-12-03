@@ -3,6 +3,7 @@ import {
   HTMLContainer,
   getDefaultColorTheme,
   STROKE_SIZES,
+  useToasts,
   useValue,
   type Editor,
   type TLDrawShape,
@@ -43,6 +44,7 @@ import { BrokenChart } from "./BrokenChart";
 import { AutoChartSuggestion } from "./AutoChartSuggestion";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { useData } from "../../client/useLocalServer";
+import { setSQLResultSort } from "../../SQLResultArea/sql-result-sorting";
 import { executeSQLShape } from "../../SQLTextArea/executeSQLShape";
 import { getUniqueName } from "../../util/getUniqueName";
 import { createLinkedQuery } from "../../SQLTextArea/createLinkedQuery";
@@ -155,6 +157,7 @@ async function withResultView<T>(
 export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartShape }) {
   const { coordinator } = useVisualizationSession();
   const data = useData();
+  const { addToast } = useToasts();
   const visible = useValue("native scatter visible", () => !editor.getCulledShapes().has(shape.id), [editor, shape.id]);
   const sourceState = useValue(
     "native scatter source",
@@ -407,6 +410,28 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   }, [coordinator, requestKey, size.width, size.height, sourceState, visible]);
 
   const currentPlot = loaded?.revision === requestKey ? loaded : null;
+  const canOrderSource = useValue(
+    "line chart source editable",
+    () => Boolean(source && !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(source.id)),
+    [editor, source]
+  );
+  async function orderSourceByX() {
+    if (!source || !currentPlot?.lineBacktracks || !canOrderSource) return;
+    const upstream = editor.getShape<SQLTextAreaShape>(source.id);
+    if (!upstream || upstream.props.isRunning || upstream.props.isDirty) return;
+    try {
+      const columns = (upstream.props.outputSchema ?? []).map((column) => column.name);
+      const sql = setSQLResultSort(upstream.props.text, currentPlot.x.field, columns, "asc");
+      editor.markHistoryStoppingPoint("order query by chart X");
+      const result = await executeSQLShape(editor, data, upstream.id, sql, new AbortController().signal, {
+        createMissingKnobs: false,
+        includeSampleRows: false,
+      });
+      if (!result.success) throw new Error(result.error || "Could not sort the query.");
+    } catch (error) {
+      addToast({ title: "Could not order the source query", description: message(error), severity: "error" });
+    }
+  }
   const geometry = useMemo(
     () => (currentPlot ? chartGeometry(width, height, currentPlot.x, currentPlot.y) : null),
     [width, height, currentPlot]
@@ -1024,6 +1049,20 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
         <strong className="kavla-scatter__title" title={source?.name ?? "Chart"}>
           {source?.name ?? "CHART"}
         </strong>
+        {currentPlot?.lineBacktracks && canOrderSource && (
+          <button
+            type="button"
+            className="kavla-scatter__button kavla-chart__order-source"
+            title={`This line doubles back. Order ${source?.name} by ${currentPlot.x.field} and rerun it.`}
+            disabled={busy}
+            onPointerDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onClick={() => void orderSourceByX()}
+          >
+            <span>Order by {currentPlot.x.field}</span>
+          </button>
+        )}
         {chartNotice && (
           <span role="status" aria-label={chartNotice} title={chartNotice}>
             <CircleAlert size={16} />
