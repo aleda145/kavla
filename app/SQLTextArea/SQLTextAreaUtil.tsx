@@ -191,10 +191,10 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
     const area = getSelectedAreaSource(this.editor, text, shape);
     const getOrderedDependencies = (currentText: string) =>
       getOrderedDependenciesForSQL(this.editor, currentText, shape.id);
-    const currentPlan = walkSQLDag(this.editor, text, shape.id);
+    const currentPlan = walkSQLDag(this.editor, text, shape.id, { skipBigQueryKnobValues: true });
     const currentDependencies = currentPlan.ok ? currentPlan.plan.orderedDependencies : [];
     const queryExecutionState = describeQueryExecution(currentDependencies);
-    const allowBizAnalysis = !hasBigQueryDependency(currentDependencies);
+    const allowBizAnalysis = currentPlan.ok && !hasBigQueryDependency(currentDependencies);
     const showQueryEstimate = !bizMode && queryExecutionState.tabs.some((tab) => tab.type === "bigquery");
 
     const handleValidate = async (sql: string): Promise<EditorValidationIssue | null> => {
