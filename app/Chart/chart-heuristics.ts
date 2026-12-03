@@ -1,9 +1,8 @@
 export type HeuristicResult = {
-  x?: string | null;
-  y?: string | null;
-  color?: string | null;
-  chartType?: "scatter" | "line" | "bar" | "area";
-  isStacked?: boolean;
+  x: string;
+  y: string;
+  color: string | null;
+  chartType: "scatter";
 };
 
 type ColType = "number" | "date" | "string" | "boolean" | "unknown";
@@ -69,37 +68,17 @@ export function guessChartOptions(data: any[], columns: string[]): HeuristicResu
     }
   }
 
-  if (dateCols.length > 0 && numCols.length > 0) {
-    return {
-      x: dateCols[0],
-      y: numCols[0],
-      chartType: "line",
-      color: colorCol,
-    };
-  }
-
-  if (numCols.length >= 2) {
-    return {
-      x: numCols[0],
-      y: numCols[1],
-      chartType: "scatter",
-      color: colorCol,
-    };
-  }
-
-  if (catCols.length > 0 && numCols.length > 0) {
-    let xCol = catCols[0];
-    if (catCols.length > 1 && xCol === colorCol) {
-      xCol = catCols[1];
+  if (!numCols.length) return null;
+  let x = dateCols[0];
+  let y = numCols[0];
+  if (!x) {
+    if (numCols.length >= 2) {
+      [x, y] = numCols;
+    } else {
+      x = catCols.find((col) => col !== colorCol) ?? catCols[0];
     }
-    return {
-      x: xCol,
-      y: numCols[0],
-      chartType: "bar",
-      color: colorCol === xCol ? null : colorCol,
-      isStacked: colorCol !== xCol && !!colorCol,
-    };
   }
+  if (!x) return null;
 
-  return null;
+  return { chartType: "scatter", x, y, color: colorCol === x ? null : colorCol };
 }
