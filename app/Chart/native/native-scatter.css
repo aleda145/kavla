@@ -4,8 +4,7 @@
   font-size: 12px;
   container-type: inline-size;
 }
-.kavla-scatter button,
-.kavla-scatter select {
+.kavla-scatter button {
   font-family: inherit;
   color: inherit;
 }
@@ -133,7 +132,7 @@
   box-shadow: none;
 }
 .kavla-scatter__button:focus-visible,
-.kavla-scatter select:focus-visible {
+.kavla-chart__select-trigger:focus-visible {
   outline: 3px solid #2563eb;
   outline-offset: 3px;
 }
@@ -176,29 +175,75 @@
   border-radius: 0 0 8px 8px;
   background: #f9fafb;
 }
-.kavla-chart__axis-bar > label {
+.kavla-chart__field {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   gap: 2px;
+  min-width: 0;
 }
-.kavla-chart__axis-bar .kavla-chart__axis-select {
-  display: block;
+.kavla-chart__field > span {
+  font-size: 10px;
+  font-weight: 800;
+  text-transform: uppercase;
+  color: #444;
+}
+.kavla-chart__select-trigger,
+.kavla-chart__select-option {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
+  padding: 4px 8px;
+  color: #000;
+  font:
+    700 12px/1.3 Inter,
+    sans-serif;
+  text-align: left;
+  cursor: pointer;
+}
+.kavla-chart__select-trigger {
+  height: 32px;
+  border: 2px solid #000;
   border-radius: 4px;
 }
-.kavla-chart__axis-bar .kavla-chart__axis-select select {
-  display: block;
-  box-sizing: border-box;
-  min-width: 0;
-  background: transparent;
-  font-size: 12px;
+.kavla-chart__select-trigger:disabled {
+  opacity: 0.6;
+  cursor: not-allowed;
+}
+.kavla-chart__select-trigger span,
+.kavla-chart__select-option span {
+  overflow: hidden;
+  white-space: nowrap;
   text-overflow: ellipsis;
-  text-transform: none;
 }
-.kavla-chart__axis-bar option {
-  background: #fff;
-  color: #000;
+.kavla-chart__select-trigger svg,
+.kavla-chart__select-option svg {
+  flex-shrink: 0;
 }
-.kavla-chart__axis-bar select:disabled {
-  opacity: 0.5;
+.tlui-menu.kavla-chart__select-menu {
+  width: var(--radix-dropdown-menu-trigger-width);
+  max-width: var(--radix-dropdown-menu-content-available-width);
+  max-height: min(200px, var(--radix-dropdown-menu-content-available-height));
+  overflow-y: auto;
+  border: 2px solid #000;
+  border-radius: 4px;
+  background: white;
+  box-shadow: 4px 4px 0 #000;
+}
+.kavla-chart__select-option {
+  padding: 6px 8px;
+  border-bottom: 1px solid #000;
+}
+.kavla-chart__select-option:last-child {
+  border-bottom: 0;
+}
+.kavla-chart__select-option[data-highlighted] {
+  filter: brightness(0.9);
+  outline: 2px solid #000;
+  outline-offset: -2px;
 }
 .kavla-scatter__status,
 .kavla-scatter__actions {
@@ -335,26 +380,6 @@
   font-weight: 800;
   text-transform: uppercase;
   font-size: 11px;
-}
-.kavla-scatter__field {
-  display: flex;
-  flex-direction: column;
-  gap: 5px;
-  min-width: 0;
-}
-.kavla-scatter__field > span {
-  font-size: 10px;
-  font-weight: 800;
-  text-transform: uppercase;
-}
-.kavla-scatter__field select {
-  width: 100%;
-  height: 32px;
-  background: #fff;
-  border: 2px solid #000;
-  border-radius: 4px;
-  padding: 0 6px;
-  font-weight: 700;
 }
 .kavla-scatter__scales {
   display: flex;

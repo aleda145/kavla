@@ -37,12 +37,12 @@ import {
 import { densityScale, densityOpacity, groupColor, groupLabel } from "./appearance";
 import "./native-scatter.css";
 import { Priority } from "@uwdata/mosaic-core";
-import { barAggregations, barAggregationLabels, type BarAggregation, type ChartShape } from "../chart-shape-types";
+import { barAggregations, barAggregationLabels, type ChartShape } from "../chart-shape-types";
+import { ChartSelect } from "../ChartSelect";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { useData } from "../../client/useLocalServer";
 import { executeSQLShape } from "../../SQLTextArea/executeSQLShape";
 import { getUniqueName } from "../../util/getUniqueName";
-import { getColumnTypeColor } from "../../util/column-colors";
 import { createLinkedQuery } from "../../SQLTextArea/createLinkedQuery";
 import { chartSlice, type SliceSide } from "./chart-slice";
 import {
@@ -1298,55 +1298,27 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       >
         {(["x", "y", "color"] as const).map((field) => {
           if (field === "y" && barAggregation === "count") return null;
-          const value = shape.props[field] ?? "";
-          const column = source?.schema.find((column) => column.name === value);
           const columns = field === "y" ? numericColumns : (source?.schema ?? []);
+          const options = columns.map(({ name, type }) => ({ value: name, label: name, type }));
           return (
-            <label key={field} className="kavla-scatter__field">
-              <span>{field === "color" ? "Color" : `${field.toUpperCase()}-Axis`}</span>
-              <span className={`kavla-chart__axis-select ${column ? getColumnTypeColor(column.type) : ""}`}>
-                <select
-                  aria-label={field === "color" ? "Color" : `${field.toUpperCase()} axis`}
-                  title={value || (field === "color" ? "None" : "Choose a column")}
-                  value={value}
-                  disabled={!source?.schema.length}
-                  onChange={(event) => updateProps({ [field]: event.target.value || null })}
-                >
-                  <option value="" disabled={field !== "color"}>
-                    {field === "color" ? "None" : "Choose column"}
-                  </option>
-                  {value && !column && (
-                    <option value={value} disabled>
-                      {value} (unavailable)
-                    </option>
-                  )}
-                  {columns.map((column) => (
-                    <option key={column.name} value={column.name}>
-                      {column.name}
-                    </option>
-                  ))}
-                </select>
-              </span>
-            </label>
+            <ChartSelect
+              key={field}
+              title={field === "color" ? "Color" : `${field.toUpperCase()}-Axis`}
+              value={shape.props[field]}
+              options={field === "color" ? [{ value: null, label: "None" }, ...options] : options}
+              onSelect={(value) => updateProps({ [field]: value })}
+              placeholder={source ? "Select..." : "No source"}
+              disabled={!source?.schema.length}
+            />
           );
         })}
         {kind === "bar" && (
-          <label className="kavla-scatter__field">
-            <span>Aggregation</span>
-            <span className="kavla-chart__axis-select">
-              <select
-                aria-label="Bar aggregation"
-                value={barAggregation}
-                onChange={(event) => updateProps({ barAggregation: event.target.value as BarAggregation })}
-              >
-                {barAggregations.map((mode) => (
-                  <option key={mode} value={mode}>
-                    {barAggregationLabels[mode]}
-                  </option>
-                ))}
-              </select>
-            </span>
-          </label>
+          <ChartSelect
+            title="Aggregation"
+            value={barAggregation ?? "sum"}
+            options={barAggregations.map((mode) => ({ value: mode, label: barAggregationLabels[mode] }))}
+            onSelect={(barAggregation) => updateProps({ barAggregation })}
+          />
         )}
       </div>
       {settingsOpen && (
