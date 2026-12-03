@@ -39,6 +39,7 @@ import "./native-scatter.css";
 import { Priority } from "@uwdata/mosaic-core";
 import { barAggregations, barAggregationLabels, type ChartShape } from "../chart-shape-types";
 import { ChartSelect } from "../ChartSelect";
+import { BrokenChart } from "./BrokenChart";
 import { AutoChartSuggestion } from "./AutoChartSuggestion";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { useData } from "../../client/useLocalServer";
@@ -60,6 +61,7 @@ import { enclosesArea, joinLassoStrokes } from "./join-lasso-strokes";
 import { chartGeometry, drawingToPlotPoints, firstPlotEntry, selectionBounds, selectionRegion } from "./geometry";
 import { useSelectionDrag } from "./useSelectionDrag";
 import {
+  ChartConfigurationError,
   loadChartData,
   chartYLabel,
   isNumericColumn,
@@ -119,6 +121,8 @@ type PendingSlice = {
   choices: { label: StrokeChoice; selection: ChartSelection }[];
 };
 
+class ChartSourceError extends Error {}
+
 async function withResultView<T>(
   load: () => PromiseLike<T>,
   sourceId: TLShapeId,
@@ -131,8 +135,12 @@ async function withResultView<T>(
   } catch (error) {
     if (!isCurrent() || !/_kavla_result_[a-f0-9]+.*does not exist/is.test(message(error))) throw error;
     const sourceShape = editor.getShape<SQLTextAreaShape>(sourceId);
-    if (!sourceShape) throw error;
-    await restoreRemoteQueryView(editor, sourceShape, runRemoteQuery);
+    if (!sourceShape) throw new ChartSourceError("The source query no longer exists.");
+    try {
+      await restoreRemoteQueryView(editor, sourceShape, runRemoteQuery);
+    } catch (restoreError) {
+      throw new ChartSourceError(message(restoreError));
+    }
     if (!isCurrent()) throw error;
     return await load();
   }
@@ -298,7 +306,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     return () => controller.abort();
   }, [coordinator, editor, runRemoteQuery, source, refresh, pickerActivated, visible]);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Error | null>(null);
   const [loadingPlot, setLoadingPlot] = useState(false);
   const busy = source === null || loadingPlot;
   const [count, setCount] = useState<number | null>(null);
@@ -379,7 +387,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     })()
       .catch((error) => {
         if (current) {
-          setError(message(error));
+          setError(error instanceof Error ? error : new Error(message(error)));
           setLoaded(null);
         }
       })
@@ -803,16 +811,13 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     }
   }
 
-  const errorText = sourceInfo.error || (source && error);
-  let plotMessage = errorText;
-  if (!plotMessage && !currentPlot?.valid) {
-    if (source === null) plotMessage = "Waiting for the source query…";
-    else if (currentPlot?.total === 0) plotMessage = "No rows returned.";
-    else if (currentPlot) plotMessage = "No rows can be plotted with these axes and scales.";
-    else if (hasAxes) plotMessage = "Plotting…";
-    else if (shape.props.x) plotMessage = "Choose a Y column below.";
-    else plotMessage = "Choose an X column below.";
-  }
+  const sourceError = sourceInfo.error || (source && error instanceof ChartSourceError ? error.message : null);
+  const errorText = sourceError || (source && error?.message);
+  let plotMessage: string | null = null;
+  if (source && error && !sourceError) plotMessage = error.message;
+  else if (currentPlot?.total === 0) plotMessage = "No rows returned.";
+  else if (currentPlot && !currentPlot.valid) plotMessage = "No rows can be plotted with these axes and scales.";
+  else if (source && hasAxes && !currentPlot) plotMessage = "Plotting…";
   const chartNotice = selectionError || saved.error || columnStatsError || (currentPlot?.valid ? errorText : null);
   const autoRenderer = useMemo(() => {
     let shapes = 0;
@@ -1131,13 +1136,14 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 dismiss={() => setFocusedId(null)}
               />
             )}
-            {visible && source && !shape.props.x && !shape.props.y ? (
+            {sourceError && !currentPlot?.valid ? (
+              <BrokenChart editor={editor} sourceId={shape.props.sourceShapeId} reason={sourceError} />
+            ) : visible && source && !shape.props.x && !shape.props.y ? (
               <AutoChartSuggestion
                 key={JSON.stringify([source.id, source.revision, refresh])}
                 editor={editor}
                 source={source}
                 limit={shape.props.limit}
-                countRows={barAggregation === "count"}
                 onApply={(options) =>
                   updateProps({
                     ...options,
@@ -1148,9 +1154,9 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 }
               />
             ) : (
-              plotMessage &&
-              !currentPlot?.valid && (
+              plotMessage && (
                 <div role="status" className="kavla-scatter__message">
+                  {error instanceof ChartConfigurationError && <strong>Check chart settings</strong>}
                   {plotMessage}
                 </div>
               )
@@ -1322,7 +1328,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 setRefresh((n) => n + 1);
               }}
             >
-              <RefreshCw size={16} className={busy ? "kavla-scatter__busy" : undefined} />
+              <RefreshCw size={16} className={loadingPlot ? "kavla-scatter__busy" : undefined} />
             </button>
             <button
               ref={settingsButton}
@@ -1363,7 +1369,9 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               options={field === "color" ? [{ value: null, label: "None" }, ...options] : options}
               onActivate={() => setPickerActivated(true)}
               onSelect={(value) => updateProps({ [field]: value })}
-              placeholder={source ? "Select..." : "No source"}
+              placeholder={
+                source === undefined ? "No source" : field === "color" ? "None" : `Choose ${field.toUpperCase()} column`
+              }
               disabled={!source?.schema.length}
             />
           );
