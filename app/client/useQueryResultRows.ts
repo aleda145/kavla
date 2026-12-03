@@ -48,7 +48,10 @@ export function useQueryResultRows({
   restoreServerResult,
 }: UseQueryResultRowsOptions): QueryResultRows {
   const serverRevision = useValue("backend revision", () => backendRevision.get(), []);
-  const [result, setResult] = useState<QueryResultRows>(EMPTY_RESULT);
+  const [result, setResult] = useState<QueryResultRows>(() => ({
+    ...EMPTY_RESULT,
+    isLoading: Boolean(sourceShapeId && sourceTableName),
+  }));
   const { getQueryResultPage } = useData();
 
   useEffect(() => {
