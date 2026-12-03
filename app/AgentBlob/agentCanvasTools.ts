@@ -18,6 +18,7 @@ import {
   type TLShapeId,
 } from "tldraw";
 import { format } from "sql-formatter";
+import { createBarQuery } from "../Chart/native/create-bar-query";
 import { barAggregations, type ChartShape } from "../Chart/chart-shape-types";
 import type { DataSourceShape } from "../DataSource/data-source-types";
 import { type SQLShapeRunResult } from "../SQLTextArea/sqlShapeRun";
@@ -414,7 +415,7 @@ async function updateQuery(editor: Editor, args: ToolArguments, env: AgentToolEn
 
 function barAggregationArgument(args: ToolArguments) {
   const value = barAggregations.find((mode) => mode === args.barAggregation);
-  if (!value) throw new Error("Choose sum, average, count, or first for barAggregation.");
+  if (!value) throw new Error("Choose none, sum, average, count, or first for barAggregation.");
   return value;
 }
 
@@ -436,7 +437,7 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   const chartType = requiredString(args, "chartType");
   if (!["scatter", "line", "bar", "area"].includes(chartType)) throw new Error(`Unsupported chart type ${chartType}.`);
   const x = requiredString(args, "x");
-  const barAggregation = "barAggregation" in args ? barAggregationArgument(args) : "sum";
+  const barAggregation = "barAggregation" in args ? barAggregationArgument(args) : "none";
   const y = chartType === "bar" && barAggregation === "count" ? optionalString(args, "y") : requiredString(args, "y");
   const color = optionalString(args, "color");
   const columns = new Set(
@@ -458,7 +459,7 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
     props: {
       sourceShapeId: query.id,
       chartType,
-      barAggregation,
+      barAggregation: "none",
       x,
       y,
       color,
@@ -472,7 +473,18 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
     },
   });
   connectShapes(editor, query.id, shapeId);
-  return { shapeId, sourceShapeId: query.id, chartType, x, y, color, bounds: getAgentShapeBounds(editor, shapeId) };
+  if (chartType === "bar" && barAggregation !== "none")
+    await createBarQuery(editor, env.data, editor.getShape<ChartShape>(shapeId)!, barAggregation, env.signal);
+  const props = editor.getShape<ChartShape>(shapeId)!.props;
+  return {
+    shapeId,
+    sourceShapeId: props.sourceShapeId,
+    chartType,
+    x,
+    y: props.y,
+    color,
+    bounds: getAgentShapeBounds(editor, shapeId),
+  };
 }
 
 function createNote(editor: Editor, args: ToolArguments): ToolResult {
@@ -519,6 +531,8 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
     changes.limit = args.limit as number | null;
   }
   if (!Object.keys(changes).length) throw new Error("Provide at least one chart setting to change.");
+  if (changes.chartType === "bar" && chart.props.chartType !== "bar" && !changes.barAggregation)
+    changes.barAggregation = "none";
   const next = { ...chart.props, ...changes };
   if (!next.chartType || !["scatter", "line", "bar", "area"].includes(next.chartType)) {
     throw new Error(`Unsupported chart type ${next.chartType}.`);
@@ -546,7 +560,10 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
     changes.isStacked = false;
   }
   editor.updateShape<ChartShape>({ id: chart.id, type: "chart-shape", props: changes });
-  return { ok: true, shapeId: chart.id, sourceShapeId: next.sourceShapeId, chart: { ...next, ...changes } };
+  if (next.chartType === "bar" && changes.barAggregation && changes.barAggregation !== "none")
+    await createBarQuery(editor, env.data, editor.getShape<ChartShape>(chart.id)!, changes.barAggregation, env.signal);
+  const props = editor.getShape<ChartShape>(chart.id)!.props;
+  return { ok: true, shapeId: chart.id, sourceShapeId: props.sourceShapeId, chart: props };
 }
 
 function updateNote(editor: Editor, args: ToolArguments): ToolResult {

@@ -4,6 +4,7 @@ import { chartValueSQL, identifier, normalize, type Axis } from "./selection.ts"
 import type { Mark } from "./ScatterMarks";
 import { Query, bin2d, column, count, m4, verbatim } from "@uwdata/mosaic-sql";
 
+export class RepeatedBarKeysError extends Error {}
 export class ChartConfigurationError extends Error {}
 
 export type ChartKind = "scatter" | "line" | "area" | "bar";
@@ -35,7 +36,7 @@ export const isNumericColumn = (type: string) =>
   /^(U?INT|U?BIGINT|HUGEINT|SMALLINT|TINYINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)/i.test(type);
 export function chartYLabel(data: ChartData) {
   const aggregation = data.barAggregation;
-  if (!aggregation) return data.y.field;
+  if (!aggregation || aggregation === "none") return data.y.field;
   return aggregation === "count" ? "Row count" : `${barAggregationLabels[aggregation]} of ${data.y.field}`;
 }
 export function xKindFor(field: string, type: string, kind: ChartKind): XKind {
@@ -81,10 +82,10 @@ export async function loadChartData(
   const nativeMeasure = isNumericColumn(yType) && !yType.includes("[") && !/^INTERVAL/i.test(yType);
   const measure = nativeMeasure ? rawY : `TRY_CAST(${rawY} AS DOUBLE)`;
   const rank = "row_number() OVER (PARTITION BY vx, g ORDER BY ord)";
-  let observations = `SELECT *, ${stacked ? rank : "1"} AS duplicate FROM positioned`;
+  let observations = `SELECT *, ${stacked && barAggregation !== "none" ? rank : "1"} AS duplicate FROM positioned`;
   if (barAggregation === "first") {
     observations = `SELECT *, 1 AS duplicate FROM positioned QUALIFY ${rank} = 1`;
-  } else if (barAggregation) {
+  } else if (barAggregation && barAggregation !== "none") {
     const finite = "FILTER (WHERE isfinite(vy))";
     const contributors = countRows ? "count(*)" : `count(*) ${finite}`;
     const aggregate = countRows ? "count(*)" : `${barAggregation === "sum" ? "sum" : "avg"}(measure) ${finite}`;
@@ -125,8 +126,10 @@ export async function loadChartData(
     kind === "bar"
       ? `(SELECT count(*) FROM positioned WHERE NOT coalesce(${eligible}, false))`
       : "count(*) FILTER (WHERE NOT coalesce(eligible, false))";
+  const repeatedKeys =
+    barAggregation === "none" ? "EXISTS (SELECT 1 FROM positioned GROUP BY vx, g HAVING count(*) > 1)" : "false";
   const statsSQL = `SELECT
-    ${totalSQL} AS total, count(*) FILTER (WHERE eligible) AS valid,
+    ${repeatedKeys} AS repeated_bar_keys, ${totalSQL} AS total, count(*) FILTER (WHERE eligible) AS valid,
     min(vx) FILTER (WHERE eligible) AS xmin, max(vx) FILTER (WHERE eligible) AS xmax,
     min(least(yt, ${stacked ? "y0" : "yt"})) FILTER (WHERE eligible) AS ymin,
     max(greatest(yt, ${stacked ? "y0" : "yt"})) FILTER (WHERE eligible) AS ymax,
@@ -149,7 +152,7 @@ export async function loadChartData(
     stats AS (${statsSQL}),
     bounds AS (SELECT *, ${offsetSQL} AS page_offset FROM stats),
     visible AS (SELECT v.*, ${coordinate("vx", xlo, xhi, xLog)} AS nx, ${coordinate("yt", ylo, yhi, yLog)} AS ny,
-      valid > ${pointBudget} AS large FROM runs v CROSS JOIN bounds WHERE eligible
+      valid > ${pointBudget} AS large FROM runs v CROSS JOIN bounds WHERE eligible AND NOT repeated_bar_keys
       ${categorical ? `AND vx >= page_offset AND vx < page_offset + ${size}` : ""})`;
 
   const coloredScatter = kind === "scatter" && Boolean(props.color);
@@ -170,7 +173,7 @@ export async function loadChartData(
   }
   const plotInput = coloredSeries ? "drawable_series" : "visible";
   const markFields = ["ord", "nx", "ny", "label_x", "label_y", "g", "run", "y0"];
-  if (barAggregation && barAggregation !== "first") markFields.push("contributors");
+  if (aggregateValues || countRows) markFields.push("contributors");
   let marksSQL = String(Query.from(plotInput).select(...markFields));
   if (kind !== "bar") {
     const points = Query.from(plotInput)
@@ -239,6 +242,7 @@ export async function loadChartData(
     .orderby("part", "ord");
   const records = (await query(plotQuery)).toArray();
   const stats = records[0];
+  if (stats.repeated_bar_keys) throw new RepeatedBarKeysError("Multiple source rows per bar.");
   if (coloredSeries && Number(stats.color_count) > seriesColorLimit)
     throw new ChartConfigurationError(
       `“${props.color}” exceeds ${seriesColorLimit} visible color groups. Choose another Color or None.`

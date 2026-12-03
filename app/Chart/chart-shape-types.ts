@@ -1,8 +1,9 @@
 import type { TLBaseShape } from "tldraw";
 
-export const barAggregations = ["sum", "average", "count", "first"] as const;
+export const barAggregations = ["none", "sum", "average", "count", "first"] as const;
 export type BarAggregation = (typeof barAggregations)[number];
 export const barAggregationLabels: Record<BarAggregation, string> = {
+  none: "Query values",
   sum: "Sum",
   average: "Average",
   count: "Count rows",

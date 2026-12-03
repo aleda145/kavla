@@ -37,7 +37,7 @@ func dynamicTools() []map[string]interface{} {
 			"color":          map[string]string{"type": "string"},
 			"yAxisScale":     map[string]interface{}{"type": "string", "enum": []string{"default", "auto", "zero"}},
 			"isStacked":      map[string]string{"type": "boolean"},
-			"barAggregation": map[string]interface{}{"type": "string", "enum": []string{"sum", "average", "count", "first"}},
+			"barAggregation": map[string]interface{}{"type": "string", "enum": []string{"none", "sum", "average", "count", "first"}},
 			"limit":          map[string]interface{}{"type": []string{"integer", "null"}, "minimum": 1},
 			"w":              map[string]string{"type": "number"}, "h": map[string]string{"type": "number"},
 		}, "sourceShapeId", "chartType", "x")),
@@ -54,7 +54,7 @@ func dynamicTools() []map[string]interface{} {
 			"color":          map[string]interface{}{"type": []string{"string", "null"}},
 			"yAxisScale":     map[string]interface{}{"type": "string", "enum": []string{"default", "auto", "zero"}},
 			"isStacked":      map[string]string{"type": "boolean"},
-			"barAggregation": map[string]interface{}{"type": "string", "enum": []string{"sum", "average", "count", "first"}},
+			"barAggregation": map[string]interface{}{"type": "string", "enum": []string{"none", "sum", "average", "count", "first"}},
 			"limit":          map[string]interface{}{"type": []string{"integer", "null"}, "minimum": 1},
 		}, "shapeId")),
 		tool("update_note", "Replace the text of an existing note in place, preserving its position, size, and style. Supply the complete replacement text, up to 4000 characters.", objectSchema(map[string]interface{}{
