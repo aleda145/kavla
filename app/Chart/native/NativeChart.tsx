@@ -38,8 +38,10 @@ import {
 import { densityScale, densityOpacity, groupColor, groupLabel } from "./appearance";
 import "./native-scatter.css";
 import { Priority } from "@uwdata/mosaic-core";
-import { barAggregations, barAggregationLabels, type ChartShape } from "../chart-shape-types";
+import { barAggregationLabels, type ChartShape } from "../chart-shape-types";
 import { ChartSelect } from "../ChartSelect";
+import { createBarQuery } from "./create-bar-query";
+import type { GroupBarsBy } from "./bar-query";
 import { BrokenChart } from "./BrokenChart";
 import { AutoChartSuggestion } from "./AutoChartSuggestion";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
@@ -64,6 +66,7 @@ import { chartGeometry, drawingToPlotPoints, firstPlotEntry, selectionBounds, se
 import { useSelectionDrag } from "./useSelectionDrag";
 import {
   ChartConfigurationError,
+  RepeatedBarKeysError,
   loadChartData,
   chartYLabel,
   isNumericColumn,
@@ -410,13 +413,25 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   }, [coordinator, requestKey, size.width, size.height, sourceState, visible]);
 
   const currentPlot = loaded?.revision === requestKey ? loaded : null;
-  const canOrderSource = useValue(
-    "line chart source editable",
+  const canEditSource = useValue(
+    "chart source editable",
     () => Boolean(source && !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(source.id)),
     [editor, source]
   );
+  const canGroupBars = useValue(
+    "bar chart editable",
+    () => Boolean(canEditSource && !editor.isShapeOrAncestorLocked(shape.id)),
+    [editor, canEditSource, shape.id]
+  );
+  async function groupBars(mode: GroupBarsBy) {
+    try {
+      await createBarQuery(editor, data, shape, mode, new AbortController().signal);
+    } catch (error) {
+      addToast({ title: "Could not group bars", description: message(error), severity: "error" });
+    }
+  }
   async function orderSourceByX() {
-    if (!source || !currentPlot?.lineBacktracks || !canOrderSource) return;
+    if (!source || !currentPlot?.lineBacktracks || !canEditSource) return;
     const upstream = editor.getShape<SQLTextAreaShape>(source.id);
     if (!upstream || upstream.props.isRunning || upstream.props.isDirty) return;
     try {
@@ -1049,7 +1064,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
         <strong className="kavla-scatter__title" title={source?.name ?? "Chart"}>
           {source?.name ?? "CHART"}
         </strong>
-        {currentPlot?.lineBacktracks && canOrderSource && (
+        {currentPlot?.lineBacktracks && canEditSource && (
           <button
             type="button"
             className="kavla-scatter__button kavla-chart__order-source"
@@ -1182,6 +1197,33 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
             )}
             {sourceError && !currentPlot?.valid ? (
               <BrokenChart editor={editor} sourceId={shape.props.sourceShapeId} reason={sourceError} />
+            ) : source &&
+              barAggregation === "none" &&
+              (error instanceof RepeatedBarKeysError || (shape.props.x && !shape.props.y)) ? (
+              <div className="kavla-scatter__message kavla-chart__group-bars" onPointerDown={stopControlPointerDown}>
+                <strong>{shape.props.y ? "Multiple rows per bar" : "Choose Y or count rows"}</strong>
+                <span>
+                  Group by {shape.props.x}
+                  {shape.props.color && shape.props.color !== shape.props.x && ` and ${shape.props.color}`} in a new SQL
+                  query.
+                </span>
+                <div>
+                  {(["sum", "average", "count"] as const)
+                    .filter((mode) => mode === "count" || shape.props.y)
+                    .map((mode) => (
+                      <button
+                        key={mode}
+                        type="button"
+                        className="kavla-scatter__button"
+                        disabled={!canGroupBars}
+                        onKeyDown={(event) => event.stopPropagation()}
+                        onClick={() => void groupBars(mode)}
+                      >
+                        {barAggregationLabels[mode]}
+                      </button>
+                    ))}
+                </div>
+              </div>
             ) : visible && source && !shape.props.x && !shape.props.y ? (
               <AutoChartSuggestion
                 key={JSON.stringify([source.id, source.revision, refresh])}
@@ -1331,7 +1373,12 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 title={`${type[0].toUpperCase() + type.slice(1)} chart`}
                 aria-label={`${type[0].toUpperCase() + type.slice(1)} chart`}
                 aria-pressed={kind === type}
-                onClick={() => updateProps({ chartType: type })}
+                onClick={() =>
+                  updateProps({
+                    chartType: type,
+                    ...(type === "bar" && kind !== "bar" ? { barAggregation: "none" } : {}),
+                  })
+                }
               >
                 <Icon size={18} />
               </button>
@@ -1413,13 +1460,16 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
             />
           );
         })}
-        {kind === "bar" && (
-          <ChartSelect
-            title="Aggregation"
-            value={barAggregation ?? "sum"}
-            options={barAggregations.map((mode) => ({ value: mode, label: barAggregationLabels[mode] }))}
-            onSelect={(barAggregation) => updateProps({ barAggregation })}
-          />
+        {barAggregation && barAggregation !== "none" && (
+          <button
+            type="button"
+            className="kavla-scatter__button"
+            title={`Create a linked SQL query using ${barAggregationLabels[barAggregation]} and plot its result.`}
+            disabled={!canGroupBars || !hasAxes}
+            onClick={() => void groupBars(barAggregation)}
+          >
+            Move {barAggregationLabels[barAggregation].toLowerCase()} to SQL
+          </button>
         )}
       </div>
       {settingsOpen && (
@@ -1521,7 +1571,9 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
           )}
           <p className="kavla-scatter__settings-note">
             {kind === "bar"
-              ? "Each bar groups rows with the same X value and color. Choose its aggregation beside the axes."
+              ? barAggregation === "none"
+                ? "Each bar uses one result row per X value and color."
+                : `This saved chart uses ${barAggregationLabels[barAggregation ?? "sum"]} per X value and color.`
               : "All eligible rows contribute. Large scatterplots use density bins; large lines preserve extrema and gaps."}
           </p>
         </div>
