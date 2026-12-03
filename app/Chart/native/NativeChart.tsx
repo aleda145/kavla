@@ -1149,14 +1149,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 editor={editor}
                 source={source}
                 limit={shape.props.limit}
-                onApply={(options) =>
-                  updateProps({
-                    ...options,
-                    ...(options.chartType === "bar" && shape.props.barAggregation === "count"
-                      ? { barAggregation: "sum" }
-                      : {}),
-                  })
-                }
+                onApply={updateProps}
               />
             ) : (
               plotMessage && (
@@ -1441,7 +1434,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 updateProps({
                   x: x.name,
                   y: numericColumns[0].name,
-                  chartType: /^(DATE|TIMESTAMP)/i.test(x.type) ? "line" : isNumericColumn(x.type) ? "scatter" : "bar",
+                  chartType: "scatter",
                 });
               }}
             >
