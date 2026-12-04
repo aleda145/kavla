@@ -38,6 +38,8 @@ import "./native-scatter.css";
 import { Priority } from "@uwdata/mosaic-core";
 import { barAggregationLabels, type ChartShape } from "../chart-shape-types";
 import { ChartSelect } from "../ChartSelect";
+import { useTldrawScrollArea } from "../../DataSource/useTldrawScrollArea";
+import { TldrawScrollAreaIndicator } from "../../DataSource/TldrawScrollAreaIndicator";
 import { createBarQuery } from "./create-bar-query";
 import type { GroupBarsBy } from "./bar-query";
 import { BrokenChart } from "./BrokenChart";
@@ -1329,18 +1331,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 )}
               </div>
               {!compact && shape.props.color && (
-                <div
-                  className="kavla-chart__legend"
-                  onWheel={(event) => event.stopPropagation()}
-                  aria-label={`Color: ${shape.props.color}`}
-                >
-                  {currentPlot?.groups.map((group) => (
-                    <span key={JSON.stringify(group) ?? "other"} title={groupLabel(group)}>
-                      <i style={{ background: groupColor(group) }} />
-                      {groupLabel(group)}
-                    </span>
-                  ))}
-                </div>
+                <ChartColorLegend column={shape.props.color} groups={currentPlot?.groups ?? []} />
               )}
               {slicePrompt}
             </div>
@@ -1557,6 +1548,45 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
           document.body
         )}
     </HTMLContainer>
+  );
+}
+
+function ChartColorLegend({ column, groups }: { column: string; groups: ChartData["groups"] }) {
+  const scrollArea = useTldrawScrollArea({ horizontalWheel: true });
+  const scrollbarPointer = useRef<number | null>(null);
+  return (
+    <div
+      className="kavla-chart__legend"
+      aria-label={`Color: ${column}`}
+      ref={scrollArea.ref}
+      onPointerDown={(event) => {
+        const element = event.currentTarget;
+        if (event.target !== element || element.scrollWidth <= element.clientWidth) return;
+        scrollbarPointer.current = event.pointerId;
+        scrollArea.onPointerDown(event);
+      }}
+      onPointerMove={scrollArea.onPointerMove}
+      onPointerUp={(event) => {
+        if (scrollbarPointer.current !== event.pointerId) return;
+        scrollbarPointer.current = null;
+        scrollArea.onPointerUp(event);
+      }}
+      onPointerCancel={(event) => {
+        if (scrollbarPointer.current !== event.pointerId) return;
+        scrollbarPointer.current = null;
+        scrollArea.onPointerCancel(event);
+      }}
+    >
+      <TldrawScrollAreaIndicator indicator={scrollArea.indicator} />
+      <div className="kavla-chart__legend-values">
+        {groups.map((group) => (
+          <span key={JSON.stringify(group) ?? "other"} title={groupLabel(group)}>
+            <i style={{ background: groupColor(group) }} />
+            {groupLabel(group)}
+          </span>
+        ))}
+      </div>
+    </div>
   );
 }
 
