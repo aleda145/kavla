@@ -99,6 +99,9 @@
   flex-shrink: 0;
   touch-action: none;
 }
+.kavla-chart__action-bar button > svg {
+  flex-shrink: 0;
+}
 .kavla-chart__action-bar button:disabled {
   opacity: 0.5;
   cursor: not-allowed;

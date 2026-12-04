@@ -160,7 +160,7 @@ async function withResultView<T>(
 }
 
 export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartShape }) {
-  const actionBarWidth = useJustIcons() ? iconBarWidth : 108;
+  const actionBarWidth = useJustIcons() ? iconBarWidth : 128;
   const { coordinator } = useVisualizationSession();
   const data = useData();
   const { addToast } = useToasts();
