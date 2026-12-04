@@ -119,16 +119,18 @@ export function getAdjacentPlacement(
   editor: Editor,
   anchor: TLShape,
   child: Pick<Bounds, "w" | "h">,
-  towardId: TLShapeId | undefined,
-  fallback: "LEFT" | "RIGHT"
+  neighborId: TLShapeId | undefined,
+  fallback: "LEFT" | "RIGHT",
+  direction: "toward" | "away" = "toward"
 ): Point {
   const center = editor.getShapePageBounds(anchor);
   if (!center) throw new Error("The query cannot be positioned on the canvas.");
   const originX = center.x + (center.w - child.w) / 2;
   const originY = center.y + (center.h - child.h) / 2;
-  const toward = towardId ? editor.getShapePageBounds(towardId) : undefined;
-  const dx = toward ? toward.center.x - center.center.x : 0;
-  const dy = toward ? toward.center.y - center.center.y : 0;
+  const neighbor = neighborId ? editor.getShapePageBounds(neighborId) : undefined;
+  const sign = direction === "away" ? -1 : 1;
+  const dx = neighbor ? sign * (neighbor.center.x - center.center.x) : 0;
+  const dy = neighbor ? sign * (neighbor.center.y - center.center.y) : 0;
   const length = Math.hypot(dx, dy);
   const ux = length ? dx / length : fallback === "LEFT" ? -1 : 1;
   const uy = length ? dy / length : 0;
@@ -153,7 +155,7 @@ export function getAdjacentPlacement(
       if (!route) continue;
       if (!route.ends.has(anchor.id)) {
         routes.push(route);
-      } else if (!alongArrow && towardId && route.ends.has(towardId)) {
+      } else if (direction === "toward" && !alongArrow && neighborId && route.ends.has(neighborId)) {
         // Follow the visible terminal segment when it leads toward the neighbor
         // and extends far enough to reach the center of the extracted query.
         const { start } = getArrowBindings(editor, shape as TLArrowShape);
@@ -185,7 +187,8 @@ export function getAdjacentPlacement(
     if (bestScore === 0 || !canContinue()) break;
     const forward = (candidate.x - originX) * ux + (candidate.y - originY) * uy;
     // Favor space between the two stages, with a small gap to the clicked query.
-    const pastNeighbor = length ? Math.max(0, forward - length) : 0;
+    if (direction === "away" && forward <= 0) continue;
+    const pastNeighbor = direction === "toward" && length ? Math.max(0, forward - length) : 0;
     const distance = Math.hypot(candidate.x - preferred.x, candidate.y - preferred.y);
     const offset = alongArrow
       ? Math.min(Math.hypot(candidate.x - alongArrow.x, candidate.y - alongArrow.y), distance + 24)
