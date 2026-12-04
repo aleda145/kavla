@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import {
   HTMLContainer,
   getDefaultColorTheme,
@@ -248,6 +249,35 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   const settingsRef = useRef<HTMLDivElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const zoomLevel = useValue("native scatter zoom", () => editor.getZoomLevel(), [editor]);
+  useLayoutEffect(() => {
+    if (!settingsOpen) return;
+    const panel = settingsRef.current;
+    const button = settingsButton.current;
+    const chart = document.getElementById(shape.id);
+    if (!panel || !button || !chart) return;
+    const place = () => {
+      const bounds = chart.getBoundingClientRect();
+      const gap = 8;
+      const right = bounds.right + gap;
+      const left = bounds.left - gap - panel.offsetWidth;
+      panel.style.left = `${right + panel.offsetWidth + gap > window.innerWidth && left >= gap ? left : right}px`;
+      const top = button.getBoundingClientRect().bottom - panel.offsetHeight;
+      panel.style.top = `${Math.max(gap, Math.min(top, window.innerHeight - panel.offsetHeight - gap))}px`;
+    };
+    place();
+    const observer = new ResizeObserver(place);
+    observer.observe(panel);
+    observer.observe(chart);
+    const unsubscribe = editor.store.listen(place);
+    window.addEventListener("resize", place);
+    window.addEventListener("scroll", place, true);
+    return () => {
+      observer.disconnect();
+      unsubscribe();
+      window.removeEventListener("resize", place);
+      window.removeEventListener("scroll", place, true);
+    };
+  }, [editor, settingsOpen, shape.id]);
   useEffect(() => {
     if (!settingsOpen) return;
     settingsRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
@@ -1457,130 +1487,125 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
           </button>
         )}
       </div>
-      {settingsOpen && (
-        <div
-          ref={settingsRef}
-          id={settingsId}
-          role="dialog"
-          aria-label="Chart options"
-          className="kavla-scatter__settings"
-          onPointerDown={(event) => event.stopPropagation()}
-          onKeyDown={(event) => event.stopPropagation()}
-          onWheel={(event) => event.stopPropagation()}
-        >
-          <div className="kavla-scatter__settings-heading">
-            Options
-            <button
-              type="button"
-              className="kavla-scatter__button kavla-scatter__button--icon"
-              aria-label="Close options"
-              onClick={() => {
-                setSettingsOpen(false);
-                settingsButton.current?.focus();
-              }}
-            >
-              <X size={14} />
-            </button>
-          </div>
-          {!yLog && (
-            <div role="group" aria-label="Y-axis baseline">
-              <span className="kavla-control-label">Y-axis baseline</span>
-              <div className="kavla-scatter__scales">
-                {(["auto", "zero"] as const).map((value) => (
+      {settingsOpen &&
+        createPortal(
+          <div
+            ref={settingsRef}
+            id={settingsId}
+            role="dialog"
+            aria-label="Chart options"
+            className="kavla-scatter__settings"
+            onPointerDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            onWheel={(event) => event.stopPropagation()}
+          >
+            <div className="kavla-scatter__settings-heading">
+              Options
+              <button
+                type="button"
+                className="kavla-scatter__button kavla-scatter__button--icon"
+                aria-label="Close options"
+                onClick={() => {
+                  setSettingsOpen(false);
+                  settingsButton.current?.focus();
+                }}
+              >
+                <X size={14} />
+              </button>
+            </div>
+            {!yLog && (
+              <div role="group" aria-label="Y-axis baseline">
+                <span className="kavla-control-label">Y-axis baseline</span>
+                <div className="kavla-scatter__scales">
+                  {(["auto", "zero"] as const).map((value) => (
+                    <button
+                      key={value}
+                      type="button"
+                      className="kavla-scatter__button"
+                      aria-pressed={yBaseline(shape.props) === value}
+                      onClick={() => updateProps({ yAxisScale: value })}
+                    >
+                      {value === "auto" ? "Auto" : "Include zero"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
+            {(kind === "bar" || kind === "area") && shape.props.color && (
+              <div className="kavla-scatter__scales" role="group" aria-label="Series layout">
+                {[false, true].map((value) => (
                   <button
-                    key={value}
-                    type="button"
+                    key={String(value)}
                     className="kavla-scatter__button"
-                    aria-pressed={yBaseline(shape.props) === value}
-                    onClick={() => updateProps({ yAxisScale: value })}
+                    aria-pressed={Boolean(shape.props.isStacked) === value}
+                    onClick={() => updateProps({ isStacked: value })}
                   >
-                    {value === "auto" ? "Auto" : "Include zero"}
+                    {value ? "Stacked" : "Grouped"}
                   </button>
                 ))}
               </div>
-            </div>
-          )}
-          {(kind === "bar" || kind === "area") && shape.props.color && (
-            <div className="kavla-scatter__scales" role="group" aria-label="Series layout">
-              {[false, true].map((value) => (
-                <button
-                  key={String(value)}
-                  className="kavla-scatter__button"
-                  aria-pressed={Boolean(shape.props.isStacked) === value}
-                  onClick={() => updateProps({ isStacked: value })}
-                >
-                  {value ? "Stacked" : "Grouped"}
-                </button>
-              ))}
-            </div>
-          )}
-          {!shape.props.x && !shape.props.y && numericColumns.length > 0 && (
-            <button
-              className="kavla-scatter__button"
-              onClick={() => {
-                const x =
-                  source?.schema.find((column) => /^(DATE|TIMESTAMP)/i.test(column.type)) ??
-                  numericColumns[1] ??
-                  source?.schema.find((column) => column.name !== numericColumns[0].name) ??
-                  numericColumns[0];
-                updateProps({
-                  x: x.name,
-                  y: numericColumns[0].name,
-                  chartType: "scatter",
-                });
-              }}
-            >
-              Suggest axes
-            </button>
-          )}
-          <div className="kavla-scatter__scales">
-            <button
-              className="kavla-scatter__button"
-              disabled={!currentPlot || exporting}
-              onClick={() => void download("png")}
-            >
-              Export PNG
-            </button>
-            <button
-              className="kavla-scatter__button"
-              disabled={!currentPlot || exporting}
-              onClick={() => void download("svg")}
-            >
-              Export SVG
-            </button>
-          </div>
-          {compact && currentPlot?.page && currentPlot.page.total > currentPlot.page.size && (
+            )}
+            {!shape.props.x && !shape.props.y && numericColumns.length > 0 && (
+              <button
+                className="kavla-scatter__button"
+                onClick={() => {
+                  const x =
+                    source?.schema.find((column) => /^(DATE|TIMESTAMP)/i.test(column.type)) ??
+                    numericColumns[1] ??
+                    source?.schema.find((column) => column.name !== numericColumns[0].name) ??
+                    numericColumns[0];
+                  updateProps({
+                    x: x.name,
+                    y: numericColumns[0].name,
+                    chartType: "scatter",
+                  });
+                }}
+              >
+                Suggest axes
+              </button>
+            )}
             <div className="kavla-scatter__scales">
               <button
                 className="kavla-scatter__button"
-                disabled={busy || currentPlot.page.offset === 0}
-                onClick={() => setPageOffset(currentPlot.page!.offset - currentPlot.page!.size)}
+                disabled={!currentPlot || exporting}
+                onClick={() => void download("png")}
               >
-                Previous categories
+                Export PNG
               </button>
               <button
                 className="kavla-scatter__button"
-                disabled={busy || currentPlot.page.offset + currentPlot.page.size >= currentPlot.page.total}
-                onClick={() => setPageOffset(currentPlot.page!.offset + currentPlot.page!.size)}
+                disabled={!currentPlot || exporting}
+                onClick={() => void download("svg")}
               >
-                Next categories
+                Export SVG
               </button>
             </div>
-          )}
-          {(saved.error || firstRegion) && (
-            <button className="kavla-scatter__button" onClick={() => deleteDrawing(null)}>
-              {saved.error ? "Clear unsupported selection" : "Clear all drawings"}
-            </button>
-          )}
-          <p className="kavla-scatter__settings-note">
-            {kind === "bar"
-              ? barAggregation === "none"
-                ? "Each bar uses one result row per X value and color."
-                : `This saved chart uses ${barAggregationLabels[barAggregation ?? "sum"]} per X value and color.`
-              : "All eligible rows contribute. Large scatterplots use density bins; large lines preserve extrema and gaps."}
-          </p>
-        </div>
-      )}
+            {compact && currentPlot?.page && currentPlot.page.total > currentPlot.page.size && (
+              <div className="kavla-scatter__scales">
+                <button
+                  className="kavla-scatter__button"
+                  disabled={busy || currentPlot.page.offset === 0}
+                  onClick={() => setPageOffset(currentPlot.page!.offset - currentPlot.page!.size)}
+                >
+                  Previous categories
+                </button>
+                <button
+                  className="kavla-scatter__button"
+                  disabled={busy || currentPlot.page.offset + currentPlot.page.size >= currentPlot.page.total}
+                  onClick={() => setPageOffset(currentPlot.page!.offset + currentPlot.page!.size)}
+                >
+                  Next categories
+                </button>
+              </div>
+            )}
+            {(saved.error || firstRegion) && (
+              <button className="kavla-scatter__button" onClick={() => deleteDrawing(null)}>
+                {saved.error ? "Clear unsupported selection" : "Clear all drawings"}
+              </button>
+            )}
+          </div>,
+          document.body
+        )}
     </HTMLContainer>
   );
 }
