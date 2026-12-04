@@ -38,6 +38,7 @@ export const SeriesMarks = memo(function SeriesMarks({
     return new Set(data.marks.filter((m) => selections.some((r) => selectsPoint(m, r))));
   }, [data, selections]);
   const runs = useMemo(() => {
+    if (data.kind === "bar") return [];
     const groups = new Map<string, Mark[]>();
     for (const mark of data.marks) {
       const key = JSON.stringify([mark.group, mark.run]);

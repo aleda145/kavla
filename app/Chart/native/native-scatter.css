@@ -557,13 +557,6 @@
   flex-shrink: 0;
   margin-right: 3px;
 }
-.kavla-chart__pages {
-  display: flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 10px;
-  white-space: nowrap;
-}
 .kavla-scatter__field input {
   width: 100%;
   box-sizing: border-box;
