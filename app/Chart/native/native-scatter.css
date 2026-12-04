@@ -485,16 +485,6 @@
     gap: 6px;
   }
 }
-@media (prefers-reduced-motion: no-preference) {
-  .kavla-scatter__busy {
-    animation: kavla-scatter-spin 1.2s linear infinite;
-  }
-  @keyframes kavla-scatter-spin {
-    to {
-      transform: rotate(360deg);
-    }
-  }
-}
 .kavla-scatter__tooltip {
   position: fixed;
   z-index: 10000;
