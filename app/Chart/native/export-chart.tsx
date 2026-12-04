@@ -1,5 +1,5 @@
 import { chartYLabel, type ChartData } from "./chart-data";
-import { chartGeometry } from "./geometry";
+import { chartGeometry, chartHighlights } from "./geometry";
 import type { ChartSelection } from "./selection";
 import { ScatterMarks } from "./ScatterMarks";
 import { ScatterAxes } from "./ScatterAxes";
@@ -16,6 +16,7 @@ export async function exportNativeChart(
 ) {
   const { renderToStaticMarkup } = await import("react-dom/server");
   const geometry = chartGeometry(width, height, data.x, data.y);
+  const highlighted = chartHighlights(data, selections).marks;
   const columns = Math.max(1, Math.floor(width / 150));
   const legendHeight = Math.ceil(data.groups.length / columns) * 22;
   const top = 40 + legendHeight,
@@ -52,7 +53,7 @@ export async function exportNativeChart(
               marks={data.marks}
               geometry={geometry}
               plan={data.plan}
-              selections={selections}
+              highlighted={highlighted}
               width={width}
               height={height}
               renderer="svg"
@@ -65,7 +66,7 @@ export async function exportNativeChart(
               width={width}
               height={height}
               renderer="svg"
-              selections={selections}
+              highlighted={highlighted}
             />
           )}
           <ScatterAxes

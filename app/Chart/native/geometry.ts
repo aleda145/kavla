@@ -3,6 +3,7 @@ import {
   containsPoint,
   hasSelectableArea,
   normalize,
+  selectsPoint,
   type Axis,
   type BarKey,
   type ChartSelection,
@@ -12,6 +13,45 @@ import {
 import type { Mark } from "./ScatterMarks";
 import type { ChartData } from "./chart-data";
 import { groupColor } from "./appearance.ts";
+
+export function chartHighlights(data: ChartData, regions: ChartSelection[], queryOption: string | null = null) {
+  if (queryOption === "grouped") {
+    const outlines = new Set(regions.filter((area) => area.groupName).map((area) => area.drawingId));
+    return { marks: new Set(data.marks), outlines };
+  }
+  const cluster = queryOption?.startsWith("cluster:") ? queryOption.slice("cluster:".length) : null;
+  const areas = queryOption?.startsWith("area:")
+    ? regions.filter((area) => `area:${area.drawingId}` === queryOption)
+    : regions;
+  const outlines =
+    queryOption === null
+      ? undefined
+      : new Set(areas.filter((area) => cluster === null || area.groupName === cluster).map((area) => area.drawingId));
+  if (!areas.length) return { marks: null, outlines };
+
+  // clustered_rows assigns an overlap to its first matching named area in draw order.
+  const candidates = cluster === null ? areas : areas.filter((area) => area.groupName);
+  if (data.kind === "bar") {
+    const owners = new Map<string, string | undefined>();
+    for (const { series, groupName } of candidates) {
+      if (series?.kind !== "bar") continue;
+      for (const key of series.keys) {
+        const id = JSON.stringify(key);
+        if (!owners.has(id)) owners.set(id, groupName);
+      }
+    }
+    const matches = data.marks.filter((mark) => {
+      const id = JSON.stringify([mark.xValue, mark.colorValue]);
+      return cluster === null ? owners.has(id) : owners.get(id) === cluster;
+    });
+    return { outlines, marks: new Set(matches) };
+  }
+  const matches = data.marks.filter((mark) => {
+    const area = candidates.find((candidate) => selectsPoint(mark, candidate));
+    return area !== undefined && (cluster === null || area.groupName === cluster);
+  });
+  return { outlines, marks: new Set(matches) };
+}
 
 export function drawingToPlotPoints(
   points: Point[],

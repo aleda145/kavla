@@ -79,7 +79,7 @@ try {
               marks={marks}
               geometry={geometry}
               plan={plan}
-              selections={[]}
+              highlighted={null}
               width={592}
               height={268}
               renderer="svg"

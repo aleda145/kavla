@@ -1,3 +1,10 @@
+.kavla-action-menu-popup {
+  position: fixed;
+  width: max-content;
+  padding-left: 8px;
+  z-index: 9999999;
+  pointer-events: all;
+}
 .kavla-table-download-menu {
   display: flex;
   flex-direction: column;
@@ -8,7 +15,10 @@
   border: 2px solid #000;
   border-radius: 4px;
   box-shadow: 4px 4px 0px 0px rgba(0, 0, 0, 1);
-  overflow: hidden;
+  max-height: calc(100dvh - 8px);
+  max-width: min(320px, 85vw);
+  overflow: auto;
+  overscroll-behavior: contain;
 }
 
 .kavla-table-download-menu button {
@@ -18,6 +28,8 @@
   border: none;
   color: inherit;
   text-align: left;
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   cursor: pointer;
   font-weight: bold;
   font-size: 12px;

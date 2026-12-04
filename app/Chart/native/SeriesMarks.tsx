@@ -2,7 +2,6 @@ import { line } from "d3";
 import { memo, useEffect, useId, useMemo, useRef } from "react";
 import { groupColor } from "./appearance";
 import { barRectangles, type chartGeometry } from "./geometry";
-import { selectsPoint, type ChartSelection } from "./selection";
 import type { ChartData } from "./chart-data";
 import type { Mark } from "./ScatterMarks";
 
@@ -13,7 +12,8 @@ export const SeriesMarks = memo(function SeriesMarks({
   height,
   renderer,
   pixelRatio = 1,
-  selections,
+  highlighted: selected,
+  previewing = false,
 }: {
   data: ChartData;
   geometry: ReturnType<typeof chartGeometry>;
@@ -21,22 +21,12 @@ export const SeriesMarks = memo(function SeriesMarks({
   height: number;
   renderer: "svg" | "canvas";
   pixelRatio?: number;
-  selections: ChartSelection[];
+  highlighted: ReadonlySet<Mark> | null;
+  previewing?: boolean;
 }) {
   const id = useId(),
     canvas = useRef<HTMLCanvasElement>(null);
   const bars = useMemo(() => barRectangles(data, geometry), [data, geometry]);
-  const selected = useMemo(() => {
-    if (!selections.length) return null;
-    if (data.kind === "bar") {
-      const keys = new Set<string>();
-      for (const { series } of selections) {
-        if (series?.kind === "bar") for (const key of series.keys) keys.add(JSON.stringify(key));
-      }
-      return new Set(data.marks.filter((m) => keys.has(JSON.stringify([m.xValue, m.colorValue]))));
-    }
-    return new Set(data.marks.filter((m) => selections.some((r) => selectsPoint(m, r))));
-  }, [data, selections]);
   const runs = useMemo(() => {
     if (data.kind === "bar") return [];
     const groups = new Map<string, Mark[]>();
@@ -55,6 +45,7 @@ export const SeriesMarks = memo(function SeriesMarks({
     }));
   }, [data, geometry]);
   const symbols = data.marks.length <= 200;
+  const lineOpacity = previewing && selected?.size !== data.marks.length ? 0.25 : 1;
   useEffect(() => {
     if (renderer !== "canvas" || !canvas.current) return;
     const ratio = Math.min(4, (window.devicePixelRatio || 1) * Math.max(1, pixelRatio));
@@ -68,12 +59,14 @@ export const SeriesMarks = memo(function SeriesMarks({
     ctx.clip();
     if (data.kind === "bar") {
       for (const bar of bars) {
+        ctx.globalAlpha = previewing && !selected?.has(bar.mark) ? 0.25 : 1;
         ctx.fillStyle = selected?.has(bar.mark) ? "#fde047" : bar.color;
         ctx.fillRect(bar.x, bar.y, bar.width, bar.height);
       }
       return;
     }
     for (const run of runs) {
+      ctx.globalAlpha = lineOpacity;
       ctx.strokeStyle = run.color;
       ctx.lineWidth = 3.5;
       ctx.lineJoin = "round";
@@ -82,6 +75,7 @@ export const SeriesMarks = memo(function SeriesMarks({
       if (!symbols && run.marks.length > 1 && !selected?.size) continue;
       for (const mark of run.marks) {
         if (!symbols && run.marks.length > 1 && !selected?.has(mark)) continue;
+        ctx.globalAlpha = previewing && !selected?.has(mark) ? 0.25 : 1;
         const p = geometry.fromAnalytical(mark);
         ctx.beginPath();
         ctx.arc(p.x, p.y, 3.5, 0, 2 * Math.PI);
@@ -92,7 +86,7 @@ export const SeriesMarks = memo(function SeriesMarks({
         ctx.stroke();
       }
     }
-  }, [renderer, width, height, pixelRatio, geometry, data, bars, runs, symbols, selected]);
+  }, [renderer, width, height, pixelRatio, geometry, data, bars, runs, symbols, selected, previewing, lineOpacity]);
   if (renderer === "canvas")
     return <canvas ref={canvas} style={{ position: "absolute", inset: 0, width, height, pointerEvents: "none" }} />;
   return (
@@ -116,6 +110,7 @@ export const SeriesMarks = memo(function SeriesMarks({
                 y={bar.y}
                 width={bar.width}
                 height={bar.height}
+                opacity={previewing && !selected?.has(bar.mark) ? 0.25 : 1}
                 fill={selected?.has(bar.mark) ? "#fde047" : bar.color}
               />
             ))
@@ -125,6 +120,7 @@ export const SeriesMarks = memo(function SeriesMarks({
                   d={run.line}
                   fill="none"
                   stroke={run.color}
+                  opacity={lineOpacity}
                   strokeWidth={3.5}
                   strokeLinejoin="round"
                   strokeLinecap="round"
@@ -136,6 +132,7 @@ export const SeriesMarks = memo(function SeriesMarks({
                     return (
                       <circle
                         key={j}
+                        opacity={previewing && !selected?.has(mark) ? 0.25 : 1}
                         cx={p.x}
                         cy={p.y}
                         r={3.5}

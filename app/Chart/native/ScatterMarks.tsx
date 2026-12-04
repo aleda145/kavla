@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useMemo, useRef } from "react";
-import { selectsPoint, type ChartSelection, type Point } from "./selection";
+import type { Point } from "./selection";
 import type { chartGeometry } from "./geometry";
 import type { ScatterPlan } from "./planner";
 import type { ColorGroup } from "./chart-data";
@@ -19,7 +19,8 @@ export const ScatterMarks = memo(function ScatterMarks({
   marks,
   geometry,
   plan,
-  selections,
+  highlighted,
+  previewing = false,
   width,
   height,
   renderer,
@@ -29,7 +30,8 @@ export const ScatterMarks = memo(function ScatterMarks({
   marks: Mark[];
   geometry: ReturnType<typeof chartGeometry>;
   plan: ScatterPlan;
-  selections: Pick<ChartSelection, "polygon" | "inverted">[];
+  highlighted: ReadonlySet<Mark> | null;
+  previewing?: boolean;
   width: number;
   height: number;
   renderer: "svg" | "canvas";
@@ -63,8 +65,9 @@ export const ScatterMarks = memo(function ScatterMarks({
     ctx.clip();
     for (const mark of marks) {
       const p = geometry.fromAnalytical(mark);
-      const selected = selections.some((r) => selectsPoint(mark, r));
+      const selected = highlighted?.has(mark);
       if (plan.mode === "density") {
+        ctx.globalAlpha = previewing && !selected ? 0.25 : 1;
         ctx.fillStyle = (selected ? selectedColor : color)(mark.count);
         const cellWidth = plot.width / plan.columns,
           cellHeight = plot.height / plan.rows;
@@ -73,7 +76,7 @@ export const ScatterMarks = memo(function ScatterMarks({
         const right = Math.round((p.x + cellWidth / 2) * dpr) / dpr;
         const bottom = Math.round((p.y + cellHeight / 2) * dpr) / dpr;
         if (colorBy && mark.groups) {
-          ctx.globalAlpha = densityOpacity(mark.count, maximum);
+          ctx.globalAlpha *= densityOpacity(mark.count, maximum);
           let start = left;
           for (const group of mark.groups) {
             const end = start + ((right - left) * Number(group.count)) / mark.count;
@@ -84,7 +87,7 @@ export const ScatterMarks = memo(function ScatterMarks({
         } else ctx.fillRect(left, top, right - left, bottom - top);
       } else {
         ctx.fillStyle = selected ? "#fde047" : colorBy ? groupColor(mark.group) : "#3b82f6";
-        ctx.globalAlpha = selections.length && !selected ? 0.3 : 1;
+        ctx.globalAlpha = highlighted && !selected ? 0.3 : 1;
         ctx.strokeStyle = "#000";
         ctx.lineWidth = point.stroke;
         ctx.beginPath();
@@ -97,7 +100,8 @@ export const ScatterMarks = memo(function ScatterMarks({
     marks,
     geometry,
     plan,
-    selections,
+    highlighted,
+    previewing,
     width,
     height,
     renderer,
@@ -126,11 +130,11 @@ export const ScatterMarks = memo(function ScatterMarks({
       <g clipPath={`url(#${clipId})`}>
         {marks.map((mark, i) => {
           const p = geometry.fromAnalytical(mark);
-          const selected = selections.some((r) => selectsPoint(mark, r));
+          const selected = highlighted?.has(mark);
           if (plan.mode === "density" && colorBy && mark.groups) {
             let start = p.x - geometry.plot.width / plan.columns / 2;
             return (
-              <g key={i} opacity={densityOpacity(mark.count, maximum)}>
+              <g key={i} opacity={densityOpacity(mark.count, maximum) * (previewing && !selected ? 0.25 : 1)}>
                 {mark.groups.map((group, j) => {
                   const cellWidth = ((geometry.plot.width / plan.columns) * Number(group.count)) / mark.count;
                   const left = start;
@@ -153,6 +157,7 @@ export const ScatterMarks = memo(function ScatterMarks({
             <rect
               key={i}
               shapeRendering="crispEdges"
+              opacity={previewing && !selected ? 0.25 : 1}
               x={p.x - geometry.plot.width / plan.columns / 2}
               y={p.y - geometry.plot.height / plan.rows / 2}
               width={geometry.plot.width / plan.columns}
@@ -168,7 +173,7 @@ export const ScatterMarks = memo(function ScatterMarks({
               fill={selected ? "#fde047" : colorBy ? groupColor(mark.group) : "#3b82f6"}
               stroke="#000"
               strokeWidth={point.stroke}
-              opacity={selections.length && !selected ? 0.3 : 1}
+              opacity={highlighted && !selected ? 0.3 : 1}
             />
           );
         })}

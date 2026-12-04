@@ -574,11 +574,10 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.kavla-chart__group-form {
+.kavla-chart__label-editor,
+.kavla-chart__stroke-width {
   position: absolute;
-  bottom: 2px;
-  right: 4px;
-  max-width: calc(100% - 8px);
+  box-sizing: border-box;
   display: flex;
   align-items: center;
   gap: 3px;
@@ -589,21 +588,23 @@
   z-index: 2;
   pointer-events: auto;
 }
-.kavla-chart__group-form input {
-  width: 10ch;
+.kavla-chart__stroke-width {
+  bottom: 2px;
+  right: 4px;
+  max-width: calc(100% - 8px);
+  font-size: 12px;
+  font-weight: 700;
+}
+.kavla-chart__label-editor {
+  bottom: 0;
+}
+.kavla-chart__label-editor input {
+  width: 100%;
   min-width: 0;
+  height: 22px;
   padding: 2px 4px;
   font:
     600 12px Inter,
     sans-serif;
   user-select: text;
-}
-.kavla-chart__stroke-width {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  padding-right: 4px;
-  border-right: 1px solid #000;
-  font-size: 12px;
-  font-weight: 700;
 }
