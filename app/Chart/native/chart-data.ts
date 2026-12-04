@@ -7,7 +7,7 @@ import { Query, bin2d, column, count, m4, verbatim } from "@uwdata/mosaic-sql";
 export class RepeatedBarKeysError extends Error {}
 export class ChartConfigurationError extends Error {}
 
-export type ChartKind = "scatter" | "line" | "area" | "bar";
+export type ChartKind = "scatter" | "line" | "bar";
 export type XKind = "number" | "time" | "category";
 // Undefined is the combined scatter group. SQL NULL remains a distinct color value.
 export type ColorGroup = string | null | undefined;
@@ -34,7 +34,7 @@ export type ChartQuery = (sql: Query) => PromiseLike<{ numRows: number; toArray(
 export const isNumericColumn = (type: string) =>
   /^(U?INT|U?BIGINT|HUGEINT|SMALLINT|TINYINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)/i.test(type);
 export function yBaseline(props: ChartShape["props"]) {
-  const zeroByDefault = props.chartType === "bar" || props.chartType === "area";
+  const zeroByDefault = props.chartType === "bar";
   return props.yAxisScale === "zero" || (props.yAxisScale === "default" && zeroByDefault) ? "zero" : "auto";
 }
 export function chartYLabel(data: ChartData) {
@@ -57,7 +57,7 @@ export async function loadChartData(
   options: { xLog: boolean; yLog: boolean; width: number; height: number }
 ): Promise<ChartData> {
   const kind = props.chartType ?? "scatter";
-  if (!["scatter", "line", "area", "bar"].includes(kind))
+  if (!["scatter", "line", "bar"].includes(kind))
     throw new ChartConfigurationError(`Unsupported chart type: ${kind}. Choose another chart type.`);
   const barAggregation = kind === "bar" ? (props.barAggregation ?? "sum") : undefined;
   const countRows = barAggregation === "count";
@@ -68,9 +68,9 @@ export async function loadChartData(
       throw new ChartConfigurationError(`Column “${field}” is no longer available. Choose a new column below.`);
   }
   const xKind = xKindFor(props.x, source.schema.find((c) => c.name === props.x)!.type, kind as ChartKind);
-  const stacked = Boolean(props.color && props.isStacked && (kind === "bar" || kind === "area"));
+  const stacked = Boolean(props.color && props.isStacked && kind === "bar");
   const xLog = options.xLog && xKind === "number",
-    yLog = options.yLog && !stacked && kind !== "bar";
+    yLog = options.yLog && kind !== "bar";
   const limit = props.limit === null ? "" : ` LIMIT ${Math.max(1, Math.floor(props.limit))}`;
   if (props.limit !== null && !Number.isFinite(props.limit))
     throw new ChartConfigurationError("The saved row limit must be a finite number.");
@@ -85,15 +85,15 @@ export async function loadChartData(
   const nativeMeasure = isNumericColumn(yType) && !yType.includes("[") && !/^INTERVAL/i.test(yType);
   const measure = nativeMeasure ? rawY : `TRY_CAST(${rawY} AS DOUBLE)`;
   const rank = "row_number() OVER (PARTITION BY vx, g ORDER BY ord)";
-  let observations = `SELECT *, ${stacked && barAggregation !== "none" ? rank : "1"} AS duplicate FROM positioned`;
+  let observations = "SELECT * FROM positioned";
   if (barAggregation === "first") {
-    observations = `SELECT *, 1 AS duplicate FROM positioned QUALIFY ${rank} = 1`;
+    observations = `SELECT * FROM positioned QUALIFY ${rank} = 1`;
   } else if (barAggregation && barAggregation !== "none") {
     const finite = "FILTER (WHERE isfinite(vy))";
     const contributors = countRows ? "count(*)" : `count(*) ${finite}`;
     const aggregate = countRows ? "count(*)" : `${barAggregation === "sum" ? "sum" : "avg"}(measure) ${finite}`;
     observations = `SELECT *, CAST(bar_value AS DOUBLE) AS vy, CAST(bar_value AS VARCHAR) AS label_y FROM (
-      SELECT vx, label_x, g, min(ord) AS ord, 1 AS duplicate, ${aggregate} AS bar_value,
+      SELECT vx, label_x, g, min(ord) AS ord, ${aggregate} AS bar_value,
         ${contributors} AS contributors
       FROM positioned GROUP BY vx, label_x, g) AS bars`;
   }
@@ -109,12 +109,12 @@ export async function loadChartData(
     baselines AS (SELECT *, ${
       stacked
         ? `coalesce(sum(vy) FILTER (WHERE isfinite(vy)) OVER (
-      PARTITION BY vx, duplicate, (vy >= 0) ORDER BY g NULLS FIRST ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)`
+      PARTITION BY vx, (vy >= 0) ORDER BY g NULLS FIRST ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)`
         : "0::DOUBLE"
     } AS y0 FROM observations),
     plotted_values AS (SELECT *, vy + ${stacked ? "y0" : "0"} AS yt,
       ${eligible} AS eligible FROM baselines),
-    runs AS (SELECT *, ${kind === "line" || kind === "area" ? "sum(CASE WHEN eligible THEN 0 ELSE 1 END) OVER (PARTITION BY g ORDER BY ord)" : "0"} AS run FROM plotted_values)`;
+    runs AS (SELECT *, ${kind === "line" ? "sum(CASE WHEN eligible THEN 0 ELSE 1 END) OVER (PARTITION BY g ORDER BY ord)" : "0"} AS run FROM plotted_values)`;
   const columns = Math.max(1, Math.min(256, Math.floor(options.width / 4)));
   const rows = Math.max(1, Math.min(256, Math.floor(options.height / 4)));
   const includeZero = !yLog && yBaseline(props) === "zero";
@@ -196,13 +196,9 @@ export async function loadChartData(
       });
     } else {
       // M4 bins by display X and preserves source order within each color and null-separated run.
-      // Stacked areas need the extrema of both the top and the baseline.
       const bin = verbatim(`nx*${Math.max(1, Math.floor(options.width))}`);
       const keys = [column("g"), column("run")];
-      const upper = Query.from({ upper: m4("large_line", bin, "ord", "yt", keys) }).select("ord");
-      const extrema = stacked
-        ? Query.union(upper, Query.from({ lower: m4("large_line", bin, "ord", "y0", keys) }).select("ord"))
-        : upper;
+      const extrema = Query.from({ extrema: m4("large_line", bin, "ord", "yt", keys) }).select("ord");
       reduced = Query.with({ large_line: Query.from(plotInput).select("*").where("large") })
         .from("large_line")
         .select(...markFields)
@@ -221,9 +217,9 @@ export async function loadChartData(
         ) steps GROUP BY g, run HAVING bool_or(vx > previous_x) AND bool_or(vx < previous_x)
       ) AS line_backtracks`
       : "";
-  // Scatter and line selections use every key. Bar and area axes need only the labeled ticks.
+  // Scatter and line selections use every key. Bar axes need only the labeled ticks.
   const categoryFilter =
-    kind === "bar" || kind === "area"
+    kind === "bar"
       ? `CROSS JOIN stats WHERE cid % greatest(1, ceil(category_count / ${Math.max(2, Math.floor(options.width / 90))})::BIGINT) = 0`
       : "";
   const plotSQL = `${common}, marks AS (${marksSQL}),
@@ -340,6 +336,6 @@ export async function loadChartData(
     groups: [...groups].sort((a, b) => String(a).localeCompare(String(b))),
     stacked,
     barAggregation,
-    reduced: density || ((kind === "line" || kind === "area") && valid > pointBudget),
+    reduced: density || (kind === "line" && valid > pointBudget),
   };
 }

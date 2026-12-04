@@ -31,7 +31,6 @@ import {
   X,
   LineChart,
   BarChart3,
-  AreaChart,
 } from "lucide-react";
 import { densityScale, densityOpacity, groupColor, groupLabel } from "./appearance";
 import "./native-scatter.css";
@@ -186,7 +185,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     source?.schema.find((column) => column.name === shape.props.x)?.type ?? "",
     kind
   );
-  const stacked = Boolean(shape.props.color && shape.props.isStacked && (kind === "bar" || kind === "area"));
+  const stacked = Boolean(shape.props.color && shape.props.isStacked && kind === "bar");
   const canSelect = Boolean(source?.canSelect) && (kind === "line" || kind === "bar" || kind === "scatter");
   const areaValue = useValue("placed chart area", () => chartAreaValue(editor, shape), [editor, shape]);
   const saved = useMemo(() => {
@@ -299,7 +298,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   const width = Math.max(1, shape.props.w - actionBarWidth - 8),
     height = Math.max(1, shape.props.h - headerHeight - controlsHeight - axisBarHeight - 8);
   const xLog = shape.meta.nativeXLog === true && xKind === "number",
-    yLog = shape.meta.nativeYLog === true && !stacked && kind !== "bar";
+    yLog = shape.meta.nativeYLog === true && kind !== "bar";
   const [size, setSize] = useState({ width, height });
   const [pixelRatio, setPixelRatio] = useState(zoomLevel);
   useEffect(() => {
@@ -1360,7 +1359,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 ["scatter", ScatterChart],
                 ["line", LineChart],
                 ["bar", BarChart3],
-                ["area", AreaChart],
               ] as const
             ).map(([type, Icon]) => (
               <button
@@ -1500,7 +1498,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 </div>
               </div>
             )}
-            {(kind === "bar" || kind === "area") && shape.props.color && (
+            {kind === "bar" && shape.props.color && (
               <div className="kavla-scatter__scales" role="group" aria-label="Series layout">
                 {[false, true].map((value) => (
                   <button

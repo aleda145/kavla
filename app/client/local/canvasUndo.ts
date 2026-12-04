@@ -124,6 +124,14 @@ function validDiff(editor: Editor, value: unknown): value is RecordsDiff<TLRecor
         const candidate = record as TLRecord;
         if (candidate.id !== id || !editor.store.scopedTypes.document.has(candidate.typeName)) return false;
         try {
+          // Undo records are restored separately from tldraw's snapshot migrations.
+          if (
+            candidate.typeName === "shape" &&
+            candidate.type === "chart-shape" &&
+            "chartType" in candidate.props &&
+            candidate.props.chartType === "area"
+          )
+            candidate.props.chartType = "line";
           editor.store.schema.types[candidate.typeName].validate(candidate);
         } catch {
           return false;

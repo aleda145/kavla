@@ -1,4 +1,4 @@
-import { area, line } from "d3";
+import { line } from "d3";
 import { memo, useEffect, useId, useMemo, useRef } from "react";
 import { groupColor } from "./appearance";
 import { barRectangles, type chartGeometry } from "./geometry";
@@ -48,14 +48,9 @@ export const SeriesMarks = memo(function SeriesMarks({
     const stroke = line<Mark>()
       .x((p) => geometry.fromAnalytical(p).x)
       .y((p) => geometry.fromAnalytical(p).y);
-    const fill = area<Mark>()
-      .x((p) => geometry.fromAnalytical(p).x)
-      .y1((p) => geometry.fromAnalytical(p).y)
-      .y0((p) => geometry.fromAnalytical({ x: p.x, y: p.y0 ?? 0 }).y);
     return [...groups.values()].map((marks) => ({
       marks,
       line: stroke(marks) ?? "",
-      area: fill(marks) ?? "",
       color: data.groups.length ? groupColor(marks[0].group) : "#3b82f6",
     }));
   }, [data, geometry]);
@@ -79,12 +74,6 @@ export const SeriesMarks = memo(function SeriesMarks({
       return;
     }
     for (const run of runs) {
-      if (data.kind === "area") {
-        ctx.fillStyle = run.color;
-        ctx.globalAlpha = data.stacked ? 0.75 : 0.25;
-        ctx.fill(new Path2D(run.area));
-      }
-      ctx.globalAlpha = 1;
       ctx.strokeStyle = run.color;
       ctx.lineWidth = 3.5;
       ctx.lineJoin = "round";
@@ -132,7 +121,6 @@ export const SeriesMarks = memo(function SeriesMarks({
             ))
           : runs.map((run, i) => (
               <g key={i}>
-                {data.kind === "area" && <path d={run.area} fill={run.color} opacity={data.stacked ? 0.75 : 0.25} />}
                 <path
                   d={run.line}
                   fill="none"

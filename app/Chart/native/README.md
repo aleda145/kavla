@@ -1,8 +1,8 @@
 # Native chart implementation
 
-`ChartUtil` always renders `NativeChart`. Scatter, line, area, and bar charts share settings, axes, hover, color legends, and PNG/SVG exports. Small plots use SVG; larger plots use Canvas. Existing chart props, migration IDs, archive formats, and annotation resize behavior remain intact. `nativeVisualization` no longer selects a renderer.
+`ChartUtil` always renders `NativeChart`. The available chart types are scatter, line, and bar. Saved area charts open as line charts with their original source, axes, and color grouping. Small plots use SVG; larger plots use Canvas. Existing chart props, migration IDs, archive formats, and annotation resize behavior remain intact. `nativeVisualization` no longer selects a renderer.
 
-Chart types and Options live in the right-hand action bar. Charts update automatically when the upstream query finishes a successful run. X, Y, and Color remain visible across the bottom. For a linear Y axis, Options offers **Auto** and **Include zero**. Bar and area charts include zero by default. Charts honor previously saved log scales and row limits. New transformations and limits belong in the source SQL.
+Chart types and Options live in the right-hand action bar. Charts update automatically when the upstream query finishes a successful run. X, Y, and Color remain visible across the bottom. For a linear Y axis, Options offers **Auto** and **Include zero**. Bar charts include zero by default. Charts honor previously saved log scales and row limits. New transformations and limits belong in the source SQL.
 
 ## Data and semantics
 
@@ -10,7 +10,7 @@ Chart types and Options live in the right-hand action bar. Charts update automat
 - Missing views use the existing result restoration helper. Its restrictions on automatic BigQuery restoration remain in effect. Dirty or running upstream queries must finish before plotting.
 - Explicit saved `limit` values limit the input. Each plot reads the result view once. Its counts, axis bounds, category positions, and marks all describe the same rows, including when the source uses sampling or other volatile SQL.
 - Scatter switches from observations to full-input bins above 10,000 eligible rows. A bin contains counts, not a representative sampled row. With color grouping, strip widths show group shares and logarithmic opacity shows total count. Without grouping, a logarithmic blue color scale shows count.
-- Large lines and areas keep first/last/min/max per horizontal pixel and null-separated run, retaining source order. Stacked area reduction also retains extrema of the baseline. Use `ORDER BY` in the source query to define line order.
+- Large line charts keep first/last/min/max per horizontal pixel and null-separated run, retaining source order. Use `ORDER BY` in the source query to define line order.
 - New bars plot one query result row per category and color. Repeated keys offer Sum, Average, or Count rows in a new linked SQL query. Saved bars retain their aggregation and can move it to SQL from the axis bar. Positive and negative stacks accumulate separately.
 - Categorical axes preserve first-occurrence order. All chart types fit the full category range across the plot and label as many ticks as the width allows. Continuous axes use full eligible domains. Temporal axes use UTC timestamps; numeric log axes exclude non-positive values.
 - Hover operates on plotted data with spatial/grid indexes and no extra queries. Point values are retained as source strings; density bounds are approximate and clearly labeled.
@@ -26,12 +26,12 @@ Chart types and Options live in the right-hand action bar. Charts update automat
 ## Mosaic optimization
 
 - The active planner submits a single Mosaic query per plot. A query-local materialized input keeps the statistics and marks consistent. Identical plot requests can share the revision-qualified result.
-- Scatter aggregation uses Mosaic SQL's `bin2d`; large lines and areas use its `m4` transform. M4 bins by display X and orders by source ordinal, with separate color/run groups. Stacked areas union upper and baseline extrema, then retrieve the original observations from a query-local materialized CTE. Equal extrema within one pixel may select a different tied observation; endpoints and extrema are preserved.
-- Scatter skips duplicate-ranking and null-run windows, which are only needed for bars/stacks and lines/areas respectively. All reduction still executes in the existing CLI DuckDB session.
+- Scatter aggregation uses Mosaic SQL's `bin2d`; large lines use its `m4` transform. M4 bins by display X and orders by source ordinal, with separate color/run groups. Equal extrema within one pixel may select a different tied observation; endpoints and extrema are preserved.
+- Scatter skips the first-row ranking used for saved bars and the null-run window used for lines. All reduction still executes in the existing CLI DuckDB session.
 - The document coordinator retains Mosaic's 32 MiB LRU cache and in-flight request sharing across unrelated SQL runs. Successful SQL runs assign `meta.nativeQueryRevision`; upstream tokens qualify cache keys even when execution time and row count match an earlier run. Old documents retain their original revision identity until rerun. Backend/document/connection changes still dispose the session.
 - Mosaic 0.33 consolidation drops individual request options and cannot cancel its frame queue. Signal-bearing, uncached, prioritized, and opaque string requests bypass consolidation. Canceling a chart explicitly rejects its consumer promises, including those waiting for consolidation; shared backend work may still finish for other consumers. Closing the session aborts connector work.
 - Automatic preaggregation remains disabled: it targets linked point/interval filters and materialized aggregate views, neither of which is used by the current full-source chart queries or exact polygon snapshots. Enabling the flag alone would add no optimization. Compute remains read-only.
-- Scatter colors show the eight most frequent values among all eligible rows. DuckDB sends the labels once and up to eight color counts per density bin. Remaining rows share the gray **Other values** group. Point tooltips retain the original value. Line, area, and bar charts ask for a different color column when the visible plot exceeds 256 groups, since combining series would change their meaning.
+- Scatter colors show the eight most frequent values among all eligible rows. DuckDB sends the labels once and up to eight color counts per density bin. Remaining rows share the gray **Other values** group. Point tooltips retain the original value. Line and bar charts ask for a different color column when the visible plot exceeds 256 groups, since combining series would change their meaning.
 
 ## ECharts compatibility
 
@@ -39,6 +39,6 @@ Standard charts have no ECharts render path. `legacy-widget-charts.ts` is a dyna
 
 ## Validation
 
-TypeScript, the production build, and existing selection/coordinator/series/archive compatibility checks are used for validation. Direct queries through the existing test bridge additionally exercise the active planner's full-input density counts, temporal axes, categorical domains, limits, signed stacks, duplicate area observations, empty/log inputs, and null gaps. Build-manifest inspection verifies that the legacy chart module is outside the static startup graph.
+TypeScript, the production build, and existing selection/coordinator/series/archive compatibility checks are used for validation. Direct queries through the existing test bridge additionally exercise the active planner's full-input density counts, temporal axes, categorical domains, limits, signed bar stacks, empty/log inputs, and null gaps. Build-manifest inspection verifies that the legacy chart module is outside the static startup graph.
 
 Browser appearance, pointer interactions, and actual download behavior have not been visually verified; repository instructions require permission before viewing the app.
