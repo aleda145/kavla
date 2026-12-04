@@ -34,6 +34,10 @@ export type ChartData = {
 export type ChartQuery = (sql: Query) => PromiseLike<{ numRows: number; toArray(): Record<string, unknown>[] }>;
 export const isNumericColumn = (type: string) =>
   /^(U?INT|U?BIGINT|HUGEINT|SMALLINT|TINYINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)/i.test(type);
+export function yBaseline(props: ChartShape["props"]) {
+  const zeroByDefault = props.chartType === "bar" || props.chartType === "area";
+  return props.yAxisScale === "zero" || (props.yAxisScale === "default" && zeroByDefault) ? "zero" : "auto";
+}
 export function chartYLabel(data: ChartData) {
   const aggregation = data.barAggregation;
   if (!aggregation || aggregation === "none") return data.y.field;
@@ -115,8 +119,7 @@ export async function loadChartData(
   const size = Math.max(12, Math.floor(options.width / (kind === "bar" ? 12 : 6)));
   const columns = Math.max(1, Math.min(256, Math.floor(options.width / 4)));
   const rows = Math.max(1, Math.min(256, Math.floor(options.height / 4)));
-  const includeZero =
-    !yLog && (props.yAxisScale === "zero" || (props.yAxisScale === "default" && (kind === "bar" || kind === "area")));
+  const includeZero = !yLog && yBaseline(props) === "zero";
   const categorical = xKind === "category";
   // The result view can contain SAMPLE, LIMIT or volatile expressions. Bounds, category positions,
   // and both rendering plans must read the very same observations, even if a rerun replaces the view.

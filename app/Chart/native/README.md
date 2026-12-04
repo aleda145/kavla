@@ -2,7 +2,7 @@
 
 `ChartUtil` always renders `NativeChart`. Scatter, line, area, and bar charts share settings, axes, hover, color legends, and PNG/SVG exports. Small plots use SVG; larger plots use Canvas. Existing chart props, migration IDs, archive formats, and annotation resize behavior remain intact. `nativeVisualization` no longer selects a renderer.
 
-Chart types, refresh, and Options live in the right-hand action bar; X, Y, and Color remain visible across the bottom. Log scales, Y-range overrides, and row limits are no longer editing controls. Transformations and limits belong in the source SQL. Previously saved values are still honored for document compatibility.
+Chart types, refresh, and Options live in the right-hand action bar. X, Y, and Color remain visible across the bottom. For a linear Y axis, Options offers **Auto** and **Include zero**. Bar and area charts include zero by default. Charts honor previously saved log scales and row limits. New transformations and limits belong in the source SQL.
 
 ## Data and semantics
 
