@@ -114,8 +114,10 @@ export function resolveSelectedAreaSQL(editor: Editor, sql: string, shapeId?: TL
   );
   const limit = area.chart.props.limit;
   const input = `SELECT * FROM ${identifier(area.source.props.name)}${limit == null ? "" : ` LIMIT ${Math.max(1, Math.floor(limit))}`}`;
+  const drawingId = shape?.meta.selectedAreaDrawingId;
+  const selected = typeof drawingId === "string" ? regions.filter((region) => region.drawingId === drawingId) : regions;
   const tables = area.relations.map((name) => {
-    const rows = name === "clustered_rows" ? clusteredRowsSQL(input, regions) : selectionSQL(input, regions);
+    const rows = name === "clustered_rows" ? clusteredRowsSQL(input, regions) : selectionSQL(input, selected);
     return `${name} AS (${rows})`;
   });
   return `WITH ${tables.join(",\n")}\nSELECT * FROM (${stripTrailingSemicolons(sql)}) AS kavla_area_query`;

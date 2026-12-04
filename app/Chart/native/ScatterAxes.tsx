@@ -21,6 +21,7 @@ export const ScatterAxes = memo(function ScatterAxes({
   focusedId,
   zoom = 1,
   previewId,
+  previewOutlines,
   xKind = "number",
   categories = [],
 }: {
@@ -34,6 +35,7 @@ export const ScatterAxes = memo(function ScatterAxes({
   zoom?: number;
   focusedId?: string | null;
   previewId?: string;
+  previewOutlines?: ReadonlySet<string>;
   xKind?: XKind;
   categories?: { value: number; label: string }[];
 }) {
@@ -94,10 +96,11 @@ export const ScatterAxes = memo(function ScatterAxes({
             clipPath={`url(#${clipId})`}
             d={frame + outlinePath}
             fill="#fde047"
-            fillOpacity={previewId === drawingId || focusedId === drawingId ? 0.28 : 0.08}
+            opacity={previewOutlines && !previewOutlines.has(drawingId) ? 0.15 : 1}
+            fillOpacity={previewOutlines ? 0 : previewId === drawingId || focusedId === drawingId ? 0.28 : 0.08}
             fillRule="evenodd"
             stroke={outline?.color ?? "#000"}
-            strokeWidth={outline?.width ?? 2}
+            strokeWidth={previewOutlines?.has(drawingId) ? Math.max(3, outline?.width ?? 0) : (outline?.width ?? 2)}
             strokeOpacity={outline?.opacity ?? 1}
             strokeDasharray={
               outline
@@ -126,6 +129,7 @@ export const ScatterAxes = memo(function ScatterAxes({
             y={Math.min(bottom - 2, anchor.y + 14)}
             clipPath={`url(#${clipId})`}
             textAnchor="middle"
+            opacity={previewOutlines && !previewOutlines.has(drawingId) ? 0.2 : 1}
             fontSize={12}
             fontWeight={700}
             stroke="white"
@@ -194,16 +198,18 @@ export const ScatterAxes = memo(function ScatterAxes({
         {shorten(yLabel, plot.height)}
       </text>
       {focused && handlersFor && nw && se && (
-        <DrawingHandles
-          drawing={focused}
-          index={focusedIndex}
-          handlersFor={handlersFor}
-          nw={nw}
-          se={se}
-          width={width}
-          height={height}
-          zoom={zoom}
-        />
+        <g opacity={previewOutlines ? 0.15 : 1}>
+          <DrawingHandles
+            drawing={focused}
+            index={focusedIndex}
+            handlersFor={handlersFor}
+            nw={nw}
+            se={se}
+            width={width}
+            height={height}
+            zoom={zoom}
+          />
+        </g>
       )}
     </svg>
   );

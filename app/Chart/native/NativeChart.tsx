@@ -38,6 +38,8 @@ import "./native-scatter.css";
 import { Priority } from "@uwdata/mosaic-core";
 import { barAggregationLabels, type ChartShape } from "../chart-shape-types";
 import { ChartSelect } from "../ChartSelect";
+import { ActionButtonMenu, type ActionButtonOption } from "../../src/components/ActionButtonMenu";
+import { quoteSqlString } from "../../src/duckdb/sql";
 import { useTldrawScrollArea } from "../../DataSource/useTldrawScrollArea";
 import { TldrawScrollAreaIndicator } from "../../DataSource/TldrawScrollAreaIndicator";
 import { createBarQuery } from "./create-bar-query";
@@ -65,7 +67,14 @@ import {
 import { lassoLoop, limitLassoVertices } from "./lasso-loop";
 import { createStrokeBand, strokeBandRegion } from "./stroke-band";
 import { enclosesArea, joinLassoStrokes } from "./join-lasso-strokes";
-import { chartGeometry, drawingToPlotPoints, firstPlotEntry, selectionBounds, selectionRegion } from "./geometry";
+import {
+  chartGeometry,
+  chartHighlights,
+  drawingToPlotPoints,
+  firstPlotEntry,
+  selectionBounds,
+  selectionRegion,
+} from "./geometry";
 import { useSelectionDrag } from "./useSelectionDrag";
 import {
   ChartConfigurationError,
@@ -223,6 +232,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     setPendingSlice((current) => (current === pendingSlice ? null : current));
     setHoveredSide(null);
   };
+  const [hoveredQuery, setHoveredQuery] = useState<string | null>(null);
   const [hoveredSide, setHoveredSide] = useState<StrokeChoice | null>(null);
   const sliceDrawingCurrent = useValue(
     "chart slice drawing",
@@ -590,7 +600,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     if (draft) return placed.map((r) => (r.drawingId === draft.drawingId ? draft : r));
     return placed;
   }, [placed, hoveredSelection, drag.draft]);
-  const focused = canMove && !slice && !settingsOpen ? displayed.find((r) => r.drawingId === focusedId) : undefined;
+  const focused =
+    (canMove || capturing) && !slice && !settingsOpen ? displayed.find((r) => r.drawingId === focusedId) : undefined;
 
   useEffect(() => {
     if (!focusedId) return;
@@ -852,19 +863,28 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
 
   const branchController = useRef<AbortController | null>(null);
   useEffect(() => () => branchController.current?.abort(), []);
-  function createDrawingQuery(name: string, relation: ChartRowsRelation, focus = true) {
-    const grouped = relation === "clustered_rows";
-    const text = `SELECT\n  *\nFROM\n  ${relation}`;
+  function createDrawingQuery(
+    name: string,
+    relation: ChartRowsRelation,
+    options: { focus?: boolean; drawingId?: string; cluster?: string; suffix?: string } = {}
+  ) {
+    const grouped = relation === "clustered_rows" && options.cluster === undefined;
+    const where = options.cluster === undefined ? "" : `\nWHERE\n  cluster = ${quoteSqlString(options.cluster)}`;
+    const text = `SELECT\n  *\nFROM\n  ${relation}${where}`;
     const id = createLinkedQuery(
       editor,
       shape.id,
       {
-        name: getUniqueName(editor, `${name}_${grouped ? "clustered" : "selected"}`),
+        name: getUniqueName(editor, `${name}_${options.suffix ?? (grouped ? "clustered" : "selected")}`),
         text,
       },
       {
-        focus,
-        meta: { selectedAreaChartId: shape.id, ...(grouped ? { clusterQuery: true } : {}) },
+        focus: options.focus,
+        meta: {
+          selectedAreaChartId: shape.id,
+          ...(options.drawingId ? { selectedAreaDrawingId: options.drawingId } : {}),
+          ...(grouped ? { clusterQuery: true } : {}),
+        },
       }
     );
     return { id, text };
@@ -894,6 +914,52 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     : drag.draft
       ? "Finish adjusting the selection to query it"
       : "Draw a selection on the chart to query its rows";
+  const queryOptions: ActionButtonOption[] = [];
+  if (canQuerySelection && source) {
+    queryOptions.push({
+      key: "all",
+      label: "All selected rows",
+      onSelect: () => createDrawingQuery(source.name, "selected_area"),
+    });
+    if (regions.length > 1) {
+      const clusters = new Set<string>();
+      regions.forEach((region, index) => {
+        if (region.groupName) {
+          clusters.add(region.groupName);
+          return;
+        }
+        queryOptions.push({
+          key: `area:${region.drawingId}`,
+          label: `Area ${index + 1}`,
+          onSelect: () =>
+            createDrawingQuery(source.name, "selected_area", {
+              drawingId: region.drawingId,
+              suffix: `area_${index + 1}`,
+            }),
+        });
+      });
+      if (clusters.size) {
+        queryOptions.push({
+          key: "grouped",
+          label: "All rows (with cluster column)",
+          onSelect: () => void openGroupedRows(),
+        });
+        for (const cluster of clusters) {
+          queryOptions.push({
+            key: `cluster:${cluster}`,
+            label: cluster,
+            onSelect: () => createDrawingQuery(source.name, "clustered_rows", { cluster, suffix: "cluster" }),
+          });
+        }
+      }
+    }
+  }
+  const previewKey = hoveredQuery && queryOptions.some((option) => option.key === hoveredQuery) ? hoveredQuery : null;
+  const highlightRegions = previewKey ? regions : displayed;
+  const highlights = useMemo(
+    () => currentPlot && chartHighlights(currentPlot, highlightRegions, previewKey),
+    [currentPlot, highlightRegions, previewKey]
+  );
   const errorText = sourceError || (source && error?.message);
   let plotMessage: string | null = null;
   if (source && error && !sourceError) plotMessage = error.message;
@@ -947,11 +1013,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   };
   const updateProps = (props: Partial<ChartShape["props"]>) =>
     editor.updateShape<ChartShape>({ id: shape.id, type: "chart-shape", props });
-  const groupDrawing =
-    !slice && !settingsOpen && !drag.draft && canSelect && (canMove || capturing)
-      ? displayed.find((r) => r.drawingId === focusedId)
-      : undefined;
-  const selectedDrawingId = focused?.drawingId ?? groupDrawing?.drawingId;
+  const groupDrawing = canSelect && !drag.draft ? focused : undefined;
+  const selectedDrawingId = focused?.drawingId;
   useLayoutEffect(() => {
     if (!selectedDrawingId) return;
     const chart = document.getElementById(shape.id);
@@ -975,7 +1038,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     if (groupName === groupDrawing.groupName) return;
     editor.markHistoryStoppingPoint("name chart group");
     editor.run(() => {
-      if (groupName && !groupedId) createDrawingQuery(source.name, "clustered_rows", false);
+      if (groupName && !groupedId) createDrawingQuery(source.name, "clustered_rows", { focus: false });
       // Updating the page schedules the linked query and its dependents, including on undo.
       setChartArea(
         editor,
@@ -1032,7 +1095,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     const left = geometry.fromAnalytical({ x: bounds.left, y: bounds.top }).x;
     drawingActionsPosition = {
       x: corner.x + 44 <= width ? corner.x + 12 : Math.max(2, left - 40),
-      y: Math.max(14, Math.min(corner.y, height - 48)),
+      y: Math.max(14, Math.min(corner.y, height - (groupDrawing ? 80 : 48))),
     };
   }
   const axes = geometry && currentPlot && (
@@ -1044,6 +1107,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       yLabel={chartYLabel(currentPlot) + (yLog ? " · log" : "")}
       selections={displayed}
       previewId={hoveredSelection?.drawingId}
+      previewOutlines={highlights?.outlines}
       focusedId={focused?.drawingId}
       zoom={zoomLevel}
       xKind={currentPlot.xKind}
@@ -1161,7 +1225,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                     marks={currentPlot.marks}
                     geometry={geometry}
                     plan={currentPlot.plan}
-                    selections={displayed}
+                    highlighted={highlights?.marks ?? null}
+                    previewing={previewKey !== null}
                     width={width}
                     height={height}
                     renderer={renderer}
@@ -1171,7 +1236,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 ) : (
                   <SeriesMarks
                     data={currentPlot}
-                    selections={displayed}
+                    highlighted={highlights?.marks ?? null}
+                    previewing={previewKey !== null}
                     geometry={geometry}
                     width={width}
                     height={height}
@@ -1206,8 +1272,9 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 role="group"
                 aria-label="Drawing actions"
                 className="kavla-chart__drawing-actions"
-                style={{ left: drawingActionsPosition.x, top: drawingActionsPosition.y }}
+                style={{ left: drawingActionsPosition.x, top: drawingActionsPosition.y, opacity: previewKey ? 0.2 : 1 }}
                 data-chart-drawing={focused.drawingId}
+                onDoubleClick={(event) => event.stopPropagation()}
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => event.stopPropagation()}
                 onKeyDown={(event) => {
@@ -1234,14 +1301,22 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 >
                   <Contrast size={14} aria-hidden />
                 </button>
+                {groupDrawing && (
+                  <DrawingLabel
+                    key={groupDrawing.drawingId}
+                    drawing={groupDrawing}
+                    regions={regions}
+                    toolbarX={drawingActionsPosition.x}
+                    plotWidth={width}
+                    save={nameDrawing}
+                  />
+                )}
               </div>
             )}
-            {groupDrawing && (
-              <DrawingGroupForm
-                key={JSON.stringify([groupDrawing.drawingId, groupDrawing.groupName])}
-                drawing={groupDrawing}
-                regions={regions}
-                save={nameDrawing}
+            {groupDrawing?.strokeBand && (
+              <StrokeWidthControls
+                drawingId={groupDrawing.drawingId}
+                width={groupDrawing.strokeBand.width}
                 changeWidth={(width) => {
                   if (!groupDrawing.strokeBand || !geometry || !currentPlot) return;
                   const band = strokeBandRegion({ ...groupDrawing.strokeBand, width });
@@ -1258,7 +1333,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                     ),
                   });
                 }}
-                open={groupDrawing.groupName || groupedId ? () => void openGroupedRows() : undefined}
                 dismiss={() => setFocusedId(null)}
               />
             )}
@@ -1418,18 +1492,17 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               <Settings2 size={16} aria-hidden="true" />
               <span className="kavla-control-label">Options</span>
             </button>
-            <span className="w-full" title={queryHint} onPointerDown={(event) => event.stopPropagation()}>
-              <button
-                type="button"
-                className={`${queryActionButtonClass} disabled:pointer-events-none`}
-                aria-description={queryHint}
-                disabled={!canQuerySelection}
-                onClick={() => source && createDrawingQuery(source.name, "selected_area")}
-              >
-                <Search size={16} aria-hidden="true" />
-                <span className="kavla-control-label">Query</span>
-              </button>
-            </span>
+            <ActionButtonMenu
+              options={queryOptions}
+              onPreview={setHoveredQuery}
+              className={`${queryActionButtonClass} disabled:pointer-events-none`}
+              aria-label="Query"
+              title={queryOptions.length > 1 ? "Choose rows to query" : queryHint}
+              disabled={!canQuerySelection}
+            >
+              <Search size={16} aria-hidden="true" />
+              <span className="kavla-control-label">Query</span>
+            </ActionButtonMenu>
           </div>
         </div>
       </div>
@@ -1620,37 +1693,116 @@ function ChartColorLegend({ column, groups }: { column: string; groups: ChartDat
   );
 }
 
-function DrawingGroupForm({
+function nextDrawingLabel(regions: ChartSelection[]) {
+  const taken = new Set(regions.map((region) => region.groupName));
+  for (let index = 1; ; index++) {
+    let label = "";
+    for (let n = index; n > 0; n = Math.floor((n - 1) / 26)) {
+      label = String.fromCharCode(65 + ((n - 1) % 26)) + label;
+    }
+    if (!taken.has(label)) return label;
+  }
+}
+
+function DrawingLabel({
   drawing,
   regions,
+  toolbarX,
+  plotWidth,
   save,
-  changeWidth,
-  open,
-  dismiss,
 }: {
   drawing: ChartSelection;
   regions: ChartSelection[];
+  toolbarX: number;
+  plotWidth: number;
   save: (name: string) => void;
+}) {
+  const [editing, setEditing] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
+  useLayoutEffect(() => {
+    if (editing) input.current?.focus({ preventScroll: true });
+  }, [editing]);
+
+  function close() {
+    setEditing(false);
+    button.current?.focus({ preventScroll: true });
+  }
+
+  const openLeft = toolbarX > (plotWidth - 28) / 2;
+  const room = openLeft ? toolbarX : plotWidth - toolbarX - 28;
+  return (
+    <>
+      <button
+        ref={button}
+        type="button"
+        className="kavla-scatter__button kavla-scatter__button--icon"
+        title="Label selected area"
+        aria-label="Label selected area"
+        aria-expanded={editing}
+        onClick={() => setEditing(!editing)}
+      >
+        <Tag size={14} aria-hidden />
+      </button>
+      {editing && (
+        <form
+          className="kavla-chart__label-editor"
+          style={{ [openLeft ? "right" : "left"]: "calc(100% + 4px)", width: Math.min(160, room - 8) }}
+          onBlur={(event) => {
+            if (event.relatedTarget !== button.current && !event.currentTarget.contains(event.relatedTarget))
+              setEditing(false);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") {
+              event.stopPropagation();
+              close();
+            }
+          }}
+          onSubmit={(event) => {
+            event.preventDefault();
+            const typed = input.current!.value.trim();
+            save(typed || nextDrawingLabel(regions));
+            close();
+          }}
+        >
+          <input ref={input} aria-label="Area label" placeholder="Type a label" />
+          {drawing.groupName && (
+            <button
+              type="button"
+              className="kavla-scatter__button kavla-scatter__button--icon"
+              title="Remove label"
+              aria-label="Remove label"
+              onClick={() => {
+                save("");
+                close();
+              }}
+            >
+              <X size={14} aria-hidden />
+            </button>
+          )}
+        </form>
+      )}
+    </>
+  );
+}
+
+function StrokeWidthControls({
+  drawingId,
+  width,
+  changeWidth,
+  dismiss,
+}: {
+  drawingId: string;
+  width: number;
   changeWidth: (width: number) => void;
-  open?: () => void;
   dismiss: () => void;
 }) {
-  const [name, setName] = useState(() => {
-    if (drawing.groupName) return drawing.groupName;
-    const taken = new Set(regions.map((region) => region.groupName));
-    for (let index = 0; ; index++) {
-      const suffix = index < 26 ? String.fromCharCode(65 + index) : String(index + 1);
-      const candidate = `Cluster ${suffix}`;
-      if (!taken.has(candidate)) return candidate;
-    }
-  });
-  const action = drawing.groupName ? (name.trim() ? "Rename group" : "Ungroup") : "Make group";
-  const band = drawing.strokeBand;
   return (
-    <form
-      className="kavla-chart__group-form"
-      data-chart-drawing={drawing.drawingId}
-      aria-label="Drawing group"
+    <div
+      className="kavla-chart__stroke-width"
+      data-chart-drawing={drawingId}
+      role="group"
+      aria-label="Stroke selection width"
       onPointerDown={(event) => event.stopPropagation()}
       onClick={(event) => event.stopPropagation()}
       onDoubleClick={(event) => event.stopPropagation()}
@@ -1658,62 +1810,28 @@ function DrawingGroupForm({
         event.stopPropagation();
         if (event.key === "Escape") dismiss();
       }}
-      onSubmit={(event) => {
-        event.preventDefault();
-        save(name);
-      }}
     >
-      {band && (
-        <div className="kavla-chart__stroke-width" role="group" aria-label="Stroke selection width">
-          <span className="kavla-control-label">Width</span>
-          <button
-            type="button"
-            className="kavla-scatter__button kavla-scatter__button--icon"
-            aria-label="Narrow selection"
-            title="Narrow selection"
-            disabled={band.width <= 2}
-            onClick={() => changeWidth(Math.max(2, Math.round(band.width / 1.5)))}
-          >
-            <Minus size={14} aria-hidden />
-          </button>
-          <button
-            type="button"
-            className="kavla-scatter__button kavla-scatter__button--icon"
-            aria-label="Widen selection"
-            title="Widen selection"
-            disabled={band.width >= 512}
-            onClick={() => changeWidth(Math.min(512, Math.round(band.width * 1.5)))}
-          >
-            <Plus size={14} aria-hidden />
-          </button>
-        </div>
-      )}
-      <input
-        aria-label="Group name"
-        value={name}
-        placeholder="Group name"
-        onChange={(event) => setName(event.target.value)}
-      />
+      <span className="kavla-control-label">Width</span>
       <button
-        type="submit"
-        className="kavla-scatter__button"
-        title={action}
-        disabled={name.trim() === (drawing.groupName ?? "")}
+        type="button"
+        className="kavla-scatter__button kavla-scatter__button--icon"
+        aria-label="Narrow selection"
+        title="Narrow selection"
+        disabled={width <= 2}
+        onClick={() => changeWidth(Math.max(2, Math.round(width / 1.5)))}
       >
-        <Tag size={14} aria-hidden />
-        <span className="kavla-control-label">{action}</span>
+        <Minus size={14} aria-hidden />
       </button>
-      {open && (
-        <button
-          type="button"
-          className="kavla-scatter__button kavla-scatter__button--icon"
-          title="Open grouped rows"
-          aria-label="Open grouped rows"
-          onClick={open}
-        >
-          <ArrowUpRight size={14} aria-hidden />
-        </button>
-      )}
-    </form>
+      <button
+        type="button"
+        className="kavla-scatter__button kavla-scatter__button--icon"
+        aria-label="Widen selection"
+        title="Widen selection"
+        disabled={width >= 512}
+        onClick={() => changeWidth(Math.min(512, Math.round(width * 1.5)))}
+      >
+        <Plus size={14} aria-hidden />
+      </button>
+    </div>
   );
 }
