@@ -167,7 +167,7 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
   }
   let from = `${input} AS observation`;
   if (!regions.length) return project("observation.*", from, []);
-  // Every outline is bound to the same plot and visible category page.
+  // Every outline is bound to the same plot.
   const { series, x, y } = regions[0];
   if (!series)
     return project(

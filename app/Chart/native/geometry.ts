@@ -234,7 +234,8 @@ export function transformSelection(
 export type BarRect = { mark: Mark; x: number; y: number; width: number; height: number; color: string };
 export function barRectangles(data: ChartData, geometry: ReturnType<typeof chartGeometry>): BarRect[] {
   if (data.kind !== "bar") return [];
-  const bandwidth = (geometry.plot.width / Math.max(1, data.categories.length)) * 0.78;
+  const slots = data.x.domain[1] - data.x.domain[0];
+  const bandwidth = (geometry.plot.width / slots) * 0.78;
   const groups = data.groups.length || 1;
   const width = bandwidth / (data.stacked ? 1 : groups);
   return data.marks.map((mark) => {
@@ -251,7 +252,7 @@ export function barRectangles(data: ChartData, geometry: ReturnType<typeof chart
       mark,
       x: point.x - bandwidth / 2 + (data.stacked ? 0 : Math.max(0, data.groups.indexOf(mark.group ?? null))) * width,
       y,
-      width: Math.max(0.5, width - (data.stacked ? 0 : 1)),
+      width: data.stacked || groups === 1 ? width : width - Math.min(1, width * 0.1),
       height: zero ? 1 : Math.abs(point.y - base),
       color: data.groups.length ? groupColor(mark.group) : "#3b82f6",
     };
@@ -286,7 +287,7 @@ export function hitBarKeys(
   return keys;
 }
 
-// Drawing and moving an outline both bind it to the currently plotted axes and category page.
+// Drawing and moving an outline both bind it to the currently plotted axes.
 export function selectionRegion(
   data: ChartData,
   geometry: ReturnType<typeof chartGeometry>,
@@ -298,7 +299,7 @@ export function selectionRegion(
   const region = { x: data.x, y: data.y, polygon, holes, ...(inverted ? { inverted } : {}) };
   let series: SeriesSelection;
   if (data.kind === "bar") {
-    // Store the selected keys from this page so SQL and both renderers use the same bars.
+    // Store the selected keys so SQL and both renderers use the same bars.
     series = {
       kind: "bar",
       color,

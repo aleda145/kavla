@@ -1,4 +1,4 @@
-import { quadtree } from "d3";
+import { group, quadtree } from "d3";
 import {
   memo,
   useCallback,
@@ -59,28 +59,25 @@ export const ScatterTooltip = memo(function ScatterTooltip({
   );
   // Points use a spatial index; density bins have a direct grid lookup. Neither
   // renderer needs DOM hit testing or a query on each pointer movement.
-  const index = useMemo(
-    () =>
-      plan.mode === "points"
-        ? {
-            points: quadtree<Mark>()
-              .x((mark) => geometry.fromAnalytical(mark).x)
-              .y((mark) => geometry.fromAnalytical(mark).y)
-              .addAll(marks),
-            bins: null,
-          }
-        : {
-            points: null,
-            bins: new Map(
-              marks.map((mark) => [
-                Math.floor(mark.y * plan.rows) * plan.columns + Math.floor(mark.x * plan.columns),
-                mark,
-              ])
-            ),
-          },
-    [marks, geometry, plan]
+  const index = useMemo(() => {
+    if (data?.kind === "bar") return { points: null, bins: null };
+    if (plan.mode === "points") {
+      const points = quadtree<Mark>()
+        .x((mark) => geometry.fromAnalytical(mark).x)
+        .y((mark) => geometry.fromAnalytical(mark).y)
+        .addAll(marks);
+      return { points, bins: null };
+    }
+    const bins = new Map(
+      marks.map((mark) => [Math.floor(mark.y * plan.rows) * plan.columns + Math.floor(mark.x * plan.columns), mark])
+    );
+    return { points: null, bins };
+  }, [marks, geometry, plan, data?.kind]);
+  const slots = data?.kind === "bar" ? data.x.domain[1] - data.x.domain[0] : 0;
+  const barsBySlot = useMemo(
+    () => group(data ? barRectangles(data, geometry) : [], (bar) => Math.floor(bar.mark.x * slots)),
+    [data, geometry, slots]
   );
-  const bars = useMemo(() => (data ? barRectangles(data, geometry) : []), [data, geometry]);
   const [mark, setMark] = useState<Mark | null>(null);
   const lastPointer = useRef<Point | null>(null);
   const tooltipRef = useRef<HTMLDivElement>(null);
@@ -107,9 +104,12 @@ export const ScatterTooltip = memo(function ScatterTooltip({
       const analytical = geometry.toAnalytical(point);
       let next: Mark | undefined;
       if (data?.kind === "bar") {
-        next = bars.find(
-          (bar) => point.x >= bar.x && point.x <= bar.x + bar.width && point.y >= bar.y && point.y <= bar.y + bar.height
-        )?.mark;
+        next = barsBySlot
+          .get(Math.floor(analytical.x * slots))
+          ?.find(
+            (bar) =>
+              point.x >= bar.x && point.x <= bar.x + bar.width && point.y >= bar.y && point.y <= bar.y + bar.height
+          )?.mark;
       } else if (plan.mode === "density") {
         if (analytical.x >= 0 && analytical.x <= 1 && analytical.y >= 0 && analytical.y <= 1) {
           const column = Math.min(plan.columns - 1, Math.floor(analytical.x * plan.columns));
@@ -122,7 +122,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
       }
       return next ?? null;
     },
-    [editor, shapeId, enabled, plotOffset.x, plotOffset.y, geometry, data, bars, plan, index, marks]
+    [editor, shapeId, enabled, plotOffset.x, plotOffset.y, geometry, data, barsBySlot, slots, plan, index, marks]
   );
 
   useLayoutEffect(() => {
@@ -141,7 +141,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
     setMark(findMark(pointer));
   }
 
-  const hoveredBar = mark && bars.find((bar) => bar.mark === mark);
+  const hoveredBar = mark && barsBySlot.get(Math.floor(mark.x * slots))?.find((bar) => bar.mark === mark);
   const anchor = mark ? geometry.fromAnalytical(mark) : { x: 0, y: 0 };
   const doc = editor.getContainer().ownerDocument;
   let position;

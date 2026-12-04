@@ -88,9 +88,6 @@ export async function exportNativeChart(
                 ? " · density bins"
                 : " · extrema preserved"
               : ""}
-          {data.page
-            ? ` · categories ${data.page.offset + 1}–${Math.min(data.page.total, data.page.offset + data.page.size)} of ${data.page.total}`
-            : ""}
         </text>
         {data.plan.mode === "density" && (
           <g transform={`translate(16,${exportHeight - 16})`}>

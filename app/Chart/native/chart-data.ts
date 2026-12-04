@@ -29,7 +29,6 @@ export type ChartData = {
   stacked: boolean;
   barAggregation?: BarAggregation;
   reduced: boolean;
-  page: { offset: number; size: number; total: number } | null;
 };
 export type ChartQuery = (sql: Query) => PromiseLike<{ numRows: number; toArray(): Record<string, unknown>[] }>;
 export const isNumericColumn = (type: string) =>
@@ -55,7 +54,7 @@ export async function loadChartData(
   query: ChartQuery,
   source: { sql: string; schema: { name: string; type: string }[] },
   props: ChartShape["props"],
-  options: { xLog: boolean; yLog: boolean; width: number; height: number; offset: number }
+  options: { xLog: boolean; yLog: boolean; width: number; height: number }
 ): Promise<ChartData> {
   const kind = props.chartType ?? "scatter";
   if (!["scatter", "line", "area", "bar"].includes(kind))
@@ -116,7 +115,6 @@ export async function loadChartData(
     plotted_values AS (SELECT *, vy + ${stacked ? "y0" : "0"} AS yt,
       ${eligible} AS eligible FROM baselines),
     runs AS (SELECT *, ${kind === "line" || kind === "area" ? "sum(CASE WHEN eligible THEN 0 ELSE 1 END) OVER (PARTITION BY g ORDER BY ord)" : "0"} AS run FROM plotted_values)`;
-  const size = Math.max(12, Math.floor(options.width / (kind === "bar" ? 12 : 6)));
   const columns = Math.max(1, Math.min(256, Math.floor(options.width / 4)));
   const rows = Math.max(1, Math.min(256, Math.floor(options.height / 4)));
   const includeZero = !yLog && yBaseline(props) === "zero";
@@ -138,11 +136,8 @@ export async function loadChartData(
     max(greatest(yt, ${stacked ? "y0" : "yt"})) FILTER (WHERE eligible) AS ymax,
     ${categorical ? "(SELECT count(*) FROM category_ids)" : "0"} AS category_count,
     ${excludedSQL} AS excluded FROM runs`;
-  const offsetSQL = categorical
-    ? `least(${Math.max(0, Math.floor(options.offset / size) * size)}, floor(greatest(category_count - 1, 0) / ${size})::BIGINT * ${size})`
-    : "0";
-  const xlo = categorical ? "page_offset - 0.5" : "xmin";
-  const xhi = categorical ? `greatest(page_offset + 0.5, least(category_count, page_offset + ${size}) - 0.5)` : "xmax";
+  const xlo = categorical ? "-0.5" : "xmin";
+  const xhi = categorical ? "greatest(0.5, category_count - 0.5)" : "xmax";
   const ylo = includeZero ? "least(0, ymin)" : "ymin";
   const yhi = includeZero ? "greatest(0, ymax)" : "ymax";
   const coordinate = (field: string, lo: string, hi: string, log: boolean) => {
@@ -153,10 +148,8 @@ export async function loadChartData(
   };
   let common = `${base},
     stats AS (${statsSQL}),
-    bounds AS (SELECT *, ${offsetSQL} AS page_offset FROM stats),
     visible AS (SELECT v.*, ${coordinate("vx", xlo, xhi, xLog)} AS nx, ${coordinate("yt", ylo, yhi, yLog)} AS ny,
-      valid > ${pointBudget} AS large FROM runs v CROSS JOIN bounds WHERE eligible AND NOT repeated_bar_keys
-      ${categorical ? `AND vx >= page_offset AND vx < page_offset + ${size}` : ""})`;
+      valid > ${pointBudget} AS large FROM runs v CROSS JOIN stats WHERE eligible AND NOT repeated_bar_keys)`;
 
   const coloredScatter = kind === "scatter" && Boolean(props.color);
   const coloredSeries = kind !== "scatter" && Boolean(props.color);
@@ -228,15 +221,17 @@ export async function loadChartData(
         ) steps GROUP BY g, run HAVING bool_or(vx > previous_x) AND bool_or(vx < previous_x)
       ) AS line_backtracks`
       : "";
+  // Scatter and line selections use every key. Bar and area axes need only the labeled ticks.
+  const categoryFilter =
+    kind === "bar" || kind === "area"
+      ? `CROSS JOIN stats WHERE cid % greatest(1, ceil(category_count / ${Math.max(2, Math.floor(options.width / 90))})::BIGINT) = 0`
+      : "";
   const plotSQL = `${common}, marks AS (${marksSQL}),
     chart_rows AS (
-      SELECT 0 AS part, *${lineOrderSQL}${coloredSeries ? ", (SELECT n FROM series_color_count) AS color_count" : ""} FROM bounds
+      SELECT 0 AS part, *${lineOrderSQL}${coloredSeries ? ", (SELECT n FROM series_color_count) AS color_count" : ""} FROM stats
       ${coloredScatter ? "UNION ALL BY NAME SELECT 3 AS part, color_id AS ord, g FROM scatter_colors" : ""}
       ${
-        categorical
-          ? `UNION ALL BY NAME SELECT 1 AS part, cid AS ord, label_x FROM category_ids CROSS JOIN bounds
-        WHERE cid >= page_offset AND cid < page_offset + ${size}`
-          : ""
+        categorical ? `UNION ALL BY NAME SELECT 1 AS part, cid AS ord, label_x FROM category_ids ${categoryFilter}` : ""
       }
       UNION ALL BY NAME SELECT 2 AS part, * FROM marks)
     SELECT * FROM chart_rows`;
@@ -252,8 +247,7 @@ export async function loadChartData(
     );
   const total = Number(stats.total);
   const valid = Number(stats.valid);
-  const offset = Number(stats.page_offset);
-  const page = categorical ? { offset, size, total: Number(stats.category_count) } : null;
+  const categoryCount = Number(stats.category_count);
   const categories = records
     .filter((r) => Number(r.part) === 1)
     .map((r) => ({
@@ -268,7 +262,7 @@ export async function loadChartData(
     type: xLog ? "log" : "linear",
     domain:
       xKind === "category"
-        ? [offset - 0.5, Math.max(offset + 0.5, offset + categories.length - 0.5)]
+        ? [-0.5, Math.max(0.5, categoryCount - 0.5)]
         : valid
           ? xKind === "time" && Number(stats.xmin) === Number(stats.xmax)
             ? [Number(stats.xmin) - 43200000, Number(stats.xmax) + 43200000]
@@ -347,6 +341,5 @@ export async function loadChartData(
     stacked,
     barAggregation,
     reduced: density || ((kind === "line" || kind === "area") && valid > pointBudget),
-    page,
   };
 }

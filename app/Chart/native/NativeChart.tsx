@@ -29,8 +29,6 @@ import {
   ScatterChart,
   Settings2,
   X,
-  ChevronLeft,
-  ChevronRight,
   LineChart,
   BarChart3,
   AreaChart,
@@ -180,7 +178,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   );
   const source = sourceInfo.source;
   const compact = shape.props.w < 280 || shape.props.h < 260;
-  const [pageOffset, setPageOffset] = useState(0);
   const kind = (shape.props.chartType ?? "scatter") as ChartKind;
   const barAggregation = kind === "bar" ? (shape.props.barAggregation ?? "sum") : undefined;
   const hasAxes = Boolean(shape.props.x && (shape.props.y || barAggregation === "count"));
@@ -387,9 +384,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     shape.props.limit,
     xLog,
     yLog,
-    pageOffset,
   ]);
-  useEffect(() => setPageOffset(0), [shape.props.x, shape.props.y, shape.props.color, kind, shape.props.limit]);
 
   useEffect(() => {
     setError(null);
@@ -420,7 +415,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
           yLog,
           width: size.width - 90,
           height: size.height - 64,
-          offset: pageOffset,
         });
       const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => current);
       if (current) setLoaded({ ...result, revision: requestKey });
@@ -479,7 +473,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     () => (currentPlot ? chartGeometry(width, height, currentPlot.x, currentPlot.y) : null),
     [width, height, currentPlot]
   );
-  // Rebind to the active page of categories and current scales when the plot changes.
+  // Rebind to the current categories and scales when the plot changes.
   const refreshArea = useEffectEvent(() => {
     if (
       !canSelect ||
@@ -1320,31 +1314,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                     )}
                   </span>
                 )}
-                {!compact && currentPlot?.page && currentPlot.page.total > currentPlot.page.size && (
-                  <div className="kavla-chart__pages">
-                    <button
-                      className="kavla-scatter__button kavla-scatter__button--icon"
-                      aria-label="Previous categories"
-                      disabled={busy || currentPlot.page.offset === 0}
-                      onClick={() => setPageOffset(currentPlot.page!.offset - currentPlot.page!.size)}
-                    >
-                      <ChevronLeft size={14} />
-                    </button>
-                    <span>
-                      {currentPlot.page.offset + 1}–
-                      {Math.min(currentPlot.page.total, currentPlot.page.offset + currentPlot.page.size)} /{" "}
-                      {currentPlot.page.total.toLocaleString()}
-                    </span>
-                    <button
-                      className="kavla-scatter__button kavla-scatter__button--icon"
-                      aria-label="Next categories"
-                      disabled={busy || currentPlot.page.offset + currentPlot.page.size >= currentPlot.page.total}
-                      onClick={() => setPageOffset(currentPlot.page!.offset + currentPlot.page!.size)}
-                    >
-                      <ChevronRight size={14} />
-                    </button>
-                  </div>
-                )}
                 {(selectionCurrent || exploredId) && canSelect && (
                   <button
                     type="button"
@@ -1580,24 +1549,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 Export SVG
               </button>
             </div>
-            {compact && currentPlot?.page && currentPlot.page.total > currentPlot.page.size && (
-              <div className="kavla-scatter__scales">
-                <button
-                  className="kavla-scatter__button"
-                  disabled={busy || currentPlot.page.offset === 0}
-                  onClick={() => setPageOffset(currentPlot.page!.offset - currentPlot.page!.size)}
-                >
-                  Previous categories
-                </button>
-                <button
-                  className="kavla-scatter__button"
-                  disabled={busy || currentPlot.page.offset + currentPlot.page.size >= currentPlot.page.total}
-                  onClick={() => setPageOffset(currentPlot.page!.offset + currentPlot.page!.size)}
-                >
-                  Next categories
-                </button>
-              </div>
-            )}
             {(saved.error || firstRegion) && (
               <button className="kavla-scatter__button" onClick={() => deleteDrawing(null)}>
                 {saved.error ? "Clear unsupported selection" : "Clear all drawings"}
