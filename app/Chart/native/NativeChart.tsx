@@ -100,6 +100,7 @@ import { useVisualizationSession } from "./VisualizationProvider";
 
 const headerHeight = 42;
 const axisBarHeight = 64;
+const iconBarWidth = 56;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 type Loaded = ChartData & { revision: string };
 
@@ -159,7 +160,7 @@ async function withResultView<T>(
 }
 
 export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartShape }) {
-  const actionBarWidth = useJustIcons() ? 56 : 108;
+  const actionBarWidth = useJustIcons() ? iconBarWidth : 108;
   const { coordinator } = useVisualizationSession();
   const data = useData();
   const { addToast } = useToasts();
@@ -299,19 +300,23 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       document.removeEventListener("keydown", escape, true);
     };
   }, [settingsOpen]);
-  const width = Math.max(1, shape.props.w - actionBarWidth - 8),
+  const innerWidth = shape.props.w - 8;
+  const width = Math.max(1, innerWidth - actionBarWidth),
     height = Math.max(1, shape.props.h - headerHeight - controlsHeight - axisBarHeight - 8);
   const xLog = shape.meta.nativeXLog === true && xKind === "number",
     yLog = shape.meta.nativeYLog === true && kind !== "bar";
-  const [size, setSize] = useState({ width, height });
+  // Plan for the widest plot so toggling toolbar labels only reprojects the existing marks.
+  const queryWidth = Math.max(1, innerWidth - iconBarWidth - 90);
+  const queryHeight = Math.max(1, height - 64);
+  const [querySize, setQuerySize] = useState({ width: queryWidth, height: queryHeight });
   const [pixelRatio, setPixelRatio] = useState(zoomLevel);
   useEffect(() => {
     const timer = setTimeout(() => {
-      setSize({ width, height });
+      setQuerySize({ width: queryWidth, height: queryHeight });
       setPixelRatio(zoomLevel);
     }, 150);
     return () => clearTimeout(timer);
-  }, [width, height, zoomLevel]);
+  }, [queryWidth, queryHeight, zoomLevel]);
   const [pickerActivated, setPickerActivated] = useState(false);
   const [columnLabels, setColumnLabels] = useState<Map<string, string> | null>(null);
   const [columnStatsError, setColumnStatsError] = useState<string | null>(null);
@@ -416,8 +421,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
         loadChartData(query, { ...source, sql: stamp + source.sql }, shape.props, {
           xLog,
           yLog,
-          width: size.width - 90,
-          height: size.height - 64,
+          ...querySize,
         });
       const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => current);
       if (current) setLoaded({ ...result, revision: requestKey });
@@ -435,7 +439,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       current = false;
       coordinator.cancel(requests);
     };
-  }, [coordinator, requestKey, size.width, size.height, sourceState, visible]);
+  }, [coordinator, requestKey, querySize.width, querySize.height, sourceState, visible]);
 
   const currentPlot = loaded?.revision === requestKey ? loaded : null;
   const canEditSource = useValue(
