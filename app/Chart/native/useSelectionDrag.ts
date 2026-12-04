@@ -51,7 +51,6 @@ export function useSelectionDrag(
   chartRotation: number,
   focusedId: string | null,
   onFocus: (drawingId: string | null) => void,
-  onDelete: (drawingId: string) => void,
   onCommit: (next: ChartSelection) => void
 ) {
   const [gesture, setGesture] = useState<{
@@ -189,10 +188,6 @@ export function useSelectionDrag(
                 ?.focus();
             }
           }
-        } else if (event.key === "Delete" || event.key === "Backspace") {
-          event.preventDefault();
-          event.stopPropagation();
-          onDelete(selection.drawingId);
         } else if (event.key === "Enter" || event.key === " " || event.key === "Escape") {
           event.stopPropagation();
           event.preventDefault();
@@ -203,6 +198,7 @@ export function useSelectionDrag(
         if (!geometry || !event.isPrimary || event.button !== 0 || editor.inputs.isPanning || active) return;
         event.stopPropagation();
         event.preventDefault();
+        event.currentTarget.focus({ preventScroll: true });
         const start = plotPoint(event, geometry);
         // Repeated clicks cycle through overlapping drawings. Drag the one already in focus.
         let grabbed = selection;
