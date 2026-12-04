@@ -89,6 +89,7 @@ export const ScatterAxes = memo(function ScatterAxes({
           <path
             key={drawingId}
             data-chart-drawing={drawingId}
+            tabIndex={-1}
             {...dragHandlers}
             clipPath={`url(#${clipId})`}
             d={frame + outlinePath}

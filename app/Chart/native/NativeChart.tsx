@@ -582,7 +582,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     chartRotation,
     focusedId,
     setFocusedId,
-    deleteDrawing,
     updateDrawing
   );
   const displayed = useMemo(() => {
@@ -952,6 +951,16 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     !slice && !settingsOpen && !drag.draft && canSelect && (canMove || capturing)
       ? displayed.find((r) => r.drawingId === focusedId)
       : undefined;
+  const selectedDrawingId = focused?.drawingId ?? groupDrawing?.drawingId;
+  useLayoutEffect(() => {
+    if (!selectedDrawingId) return;
+    const chart = document.getElementById(shape.id);
+    if (!chart) return;
+    const selector = `[data-chart-drawing="${CSS.escape(selectedDrawingId)}"]`;
+    const active = document.activeElement;
+    if (active && chart.contains(active) && active.closest(selector)) return;
+    chart.querySelector<SVGPathElement>(`path${selector}`)?.focus({ preventScroll: true });
+  }, [shape.id, selectedDrawingId]);
   function nameDrawing(value: string) {
     if (
       !groupDrawing ||
@@ -1087,6 +1096,27 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     <HTMLContainer
       id={shape.id}
       className="kavla-scatter"
+      tabIndex={-1}
+      onKeyDownCapture={(event) => {
+        if (event.key !== "Delete" && event.key !== "Backspace") return;
+        const target = event.target;
+        if (event.repeat && target === event.currentTarget) {
+          event.preventDefault();
+          event.stopPropagation();
+          return;
+        }
+        if (
+          !selectedDrawingId ||
+          !(target instanceof Element) ||
+          !target.closest("[data-chart-drawing]") ||
+          target.closest("input, textarea, select, [contenteditable]")
+        )
+          return;
+        event.preventDefault();
+        event.stopPropagation();
+        event.currentTarget.focus({ preventScroll: true });
+        deleteDrawing(selectedDrawingId);
+      }}
       style={{
         width: shape.props.w,
         height: shape.props.h,
