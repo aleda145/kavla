@@ -2,7 +2,7 @@
 
 `ChartUtil` always renders `NativeChart`. The available chart types are scatter, line, and bar. Saved area charts open as line charts with their original source, axes, and color grouping. Small plots use SVG; larger plots use Canvas. Existing chart props, migration IDs, archive formats, and annotation resize behavior remain intact. `nativeVisualization` no longer selects a renderer.
 
-Chart types and Options live in the right-hand action bar. Charts update automatically when the upstream query finishes a successful run. X, Y, and Color remain visible across the bottom. For a linear Y axis, Options offers **Auto** and **Include zero**. Bar charts include zero by default. Charts honor previously saved log scales and row limits. New transformations and limits belong in the source SQL.
+The right-hand action bar contains the chart types, selection tool, Query, and Options. Query creates a linked SQL node for selected rows. The bar follows the canvas Just icons preference. Charts update automatically when the upstream query finishes a successful run. X, Y, and Color remain visible across the bottom. For a linear Y axis, Options offers **Auto** and **Include zero**. Bar charts include zero by default. Charts honor previously saved log scales and row limits. New transformations and limits belong in the source SQL.
 
 ## Data and semantics
 
