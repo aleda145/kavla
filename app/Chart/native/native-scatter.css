@@ -427,13 +427,15 @@
   font-size: 13px;
 }
 .kavla-scatter__settings {
-  position: absolute;
-  right: 56px;
-  bottom: 72px;
-  z-index: 2;
-  width: min(280px, calc(100% - 68px));
-  max-height: calc(100% - 124px);
+  position: fixed;
+  z-index: 10000;
+  width: min(280px, calc(100vw - 16px));
+  max-height: calc(100dvh - 16px);
   overflow-y: auto;
+  color: #000;
+  font:
+    12px Inter,
+    sans-serif;
   box-sizing: border-box;
   background: #fff;
   padding: 12px;
@@ -458,12 +460,6 @@
 }
 .kavla-scatter__scales button {
   flex: 1;
-}
-.kavla-scatter__settings-note {
-  margin: 0;
-  font-size: 11px;
-  line-height: 1.5;
-  color: #52525b;
 }
 @container (max-width: 420px) {
   .kavla-scatter__optional {
