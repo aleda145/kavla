@@ -420,6 +420,8 @@ function barAggregationArgument(args: ToolArguments) {
 }
 
 async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEnvironment): Promise<ToolResult> {
+  const chartType = requiredString(args, "chartType");
+  if (!["scatter", "line", "bar"].includes(chartType)) throw new Error(`Unsupported chart type ${chartType}.`);
   const sourceShapeId = requiredString(args, "sourceShapeId") as TLShapeId;
   const selected = getShapeOrThrow(editor, sourceShapeId);
   const resolvedId =
@@ -434,8 +436,6 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
     if (!result.success) throw new Error(result.error || "The source query failed.");
   }
   env.signal.throwIfAborted();
-  const chartType = requiredString(args, "chartType");
-  if (!["scatter", "line", "bar", "area"].includes(chartType)) throw new Error(`Unsupported chart type ${chartType}.`);
   const x = requiredString(args, "x");
   const barAggregation = "barAggregation" in args ? barAggregationArgument(args) : "none";
   const y = chartType === "bar" && barAggregation === "count" ? optionalString(args, "y") : requiredString(args, "y");
@@ -449,8 +449,8 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   const shapeId = createShapeId();
   const w = typeof args.w === "number" ? Math.max(400, Math.min(1200, args.w)) : 600;
   const h = typeof args.h === "number" ? Math.max(300, Math.min(1000, args.h)) : 400;
-  if (args.isStacked === true && (!color || !["bar", "area"].includes(chartType)))
-    throw new Error("Stacking requires a bar or area chart with a grouping column.");
+  if (args.isStacked === true && (!color || chartType !== "bar"))
+    throw new Error("Stacking requires a bar chart with a grouping column.");
   editor.createShape<ChartShape>({
     meta: agentPlacementMeta(),
     id: shapeId,
@@ -464,8 +464,7 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
       y,
       color,
       yAxisScale: ["default", "auto", "zero"].includes(String(args.yAxisScale)) ? String(args.yAxisScale) : "default",
-      isStacked:
-        typeof args.isStacked === "boolean" ? args.isStacked : Boolean(color && ["bar", "area"].includes(chartType)),
+      isStacked: typeof args.isStacked === "boolean" ? args.isStacked : Boolean(color && chartType === "bar"),
       limit: typeof args.limit === "number" ? Math.max(1, Math.min(10000, Math.round(args.limit))) : null,
       w,
       h,
@@ -534,7 +533,7 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   if (changes.chartType === "bar" && chart.props.chartType !== "bar" && !changes.barAggregation)
     changes.barAggregation = "none";
   const next = { ...chart.props, ...changes };
-  if (!next.chartType || !["scatter", "line", "bar", "area"].includes(next.chartType)) {
+  if (!next.chartType || !["scatter", "line", "bar"].includes(next.chartType)) {
     throw new Error(`Unsupported chart type ${next.chartType}.`);
   }
   if (!["default", "auto", "zero"].includes(next.yAxisScale)) throw new Error("Unsupported y-axis scale.");
@@ -555,8 +554,9 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   for (const column of [next.x, countRows ? null : next.y, next.color]) {
     if (column && !columns.has(column)) throw new Error(`Column ${column} is not in the chart's source query.`);
   }
-  if (!["bar", "area"].includes(next.chartType) || !next.color) {
-    if (args.isStacked === true) throw new Error("Stacking needs a bar or area chart with a grouping column.");
+  if (next.chartType !== "bar" || !next.color) {
+    if (args.isStacked === true)
+      throw new Error("Stacking requires a grouping column on a chart that supports stacking.");
     changes.isStacked = false;
   }
   editor.updateShape<ChartShape>({ id: chart.id, type: "chart-shape", props: changes });

@@ -8,6 +8,7 @@ const versions = createShapePropsMigrationIds("chart-shape", {
   AddLimit: 5,
   RemoveGeneratedWidgetState: 6,
   AddBarAggregation: 7,
+  ReplaceAreaWithLine: 8,
 });
 
 export const ChartShapeMigrations = createShapePropsMigrationSequence({
@@ -76,6 +77,14 @@ export const ChartShapeMigrations = createShapePropsMigrationSequence({
       down(props) {
         delete props.barAggregation;
       },
+    },
+    {
+      id: versions.ReplaceAreaWithLine,
+      up(props) {
+        if (props.chartType === "area") props.chartType = "line";
+      },
+      // Earlier versions already support line charts.
+      down() {},
     },
   ],
 });
