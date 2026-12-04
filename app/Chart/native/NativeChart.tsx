@@ -28,6 +28,7 @@ import {
   Lasso,
   ScatterChart,
   Settings2,
+  Search,
   X,
   LineChart,
   BarChart3,
@@ -43,6 +44,9 @@ import { BrokenChart } from "./BrokenChart";
 import { AutoChartSuggestion } from "./AutoChartSuggestion";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { useData } from "../../client/useLocalServer";
+import { useJustIcons } from "../../client/justIcons";
+import { queryActionButtonClass } from "../../SQLTextArea/SQLTextAreaActionBar";
+import { SQL_RESULT_BUTTON_CLASS } from "../../SQLResultArea/sql-result-area-styles";
 import { setSQLResultSort } from "../../SQLResultArea/sql-result-sorting";
 import { executeSQLShape } from "../../SQLTextArea/executeSQLShape";
 import { getUniqueName } from "../../util/getUniqueName";
@@ -96,7 +100,6 @@ import { useVisualizationSession } from "./VisualizationProvider";
 
 const headerHeight = 42;
 const axisBarHeight = 64;
-const actionBarWidth = 48;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 type Loaded = ChartData & { revision: string };
 
@@ -156,6 +159,7 @@ async function withResultView<T>(
 }
 
 export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartShape }) {
+  const actionBarWidth = useJustIcons() ? 56 : 108;
   const { coordinator } = useVisualizationSession();
   const data = useData();
   const { addToast } = useToasts();
@@ -1313,18 +1317,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                     )}
                   </span>
                 )}
-                {(selectionCurrent || exploredId) && canSelect && (
-                  <button
-                    type="button"
-                    className="kavla-scatter__button kavla-scatter__button--primary"
-                    title="Create a query from selected rows"
-                    disabled={!source || Boolean(drag.draft)}
-                    onClick={() => source && createDrawingQuery(source.name, "selected_area")}
-                  >
-                    Query
-                    <ArrowUpRight size={14} />
-                  </button>
-                )}
               </div>
               {!compact && shape.props.color && (
                 <div
@@ -1345,7 +1337,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
           )}
         </div>
         <div
-          className="kavla-chart__action-bar"
+          className="kavla-chart__action-bar kavla-shape-actions"
+          style={{ width: actionBarWidth }}
           role="group"
           aria-label="Chart actions"
           onPointerDown={stopControlPointerDown}
@@ -1364,7 +1357,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               <button
                 key={type}
                 type="button"
-                className="kavla-scatter__button kavla-scatter__button--icon"
+                className={`${SQL_RESULT_BUTTON_CLASS} bg-white`}
                 title={`${type[0].toUpperCase() + type.slice(1)} chart`}
                 aria-label={`${type[0].toUpperCase() + type.slice(1)} chart`}
                 aria-pressed={kind === type}
@@ -1375,13 +1368,14 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                   })
                 }
               >
-                <Icon size={18} />
+                <Icon size={16} aria-hidden="true" />
+                <span className="kavla-control-label capitalize">{type}</span>
               </button>
             ))}
             {canSelect && (
               <button
                 type="button"
-                className="kavla-scatter__button kavla-scatter__button--icon"
+                className={`${SQL_RESULT_BUTTON_CLASS} bg-white`}
                 disabled={!currentPlot}
                 title={capturing ? "Finish drawing" : "Draw around rows, trace a trend, or slice across the plot"}
                 aria-label={capturing ? "Finish drawing" : firstRegion ? "Add selection drawing" : "Select rows"}
@@ -1391,7 +1385,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                   editor.setCurrentTool(capturing ? "select" : "draw");
                 }}
               >
-                <Lasso size={18} />
+                <Lasso size={16} aria-hidden="true" />
+                <span className="kavla-control-label">{capturing ? "Finish" : "Select"}</span>
               </button>
             )}
           </div>
@@ -1399,14 +1394,26 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
             <button
               ref={settingsButton}
               type="button"
-              className="kavla-scatter__button kavla-scatter__button--icon"
+              className={`${SQL_RESULT_BUTTON_CLASS} bg-white`}
               title="Options"
               aria-label="Chart options"
               aria-expanded={settingsOpen}
               aria-controls={settingsId}
               onClick={() => setSettingsOpen((open) => !open)}
             >
-              <Settings2 size={18} />
+              <Settings2 size={16} aria-hidden="true" />
+              <span className="kavla-control-label">Options</span>
+            </button>
+            <button
+              type="button"
+              className={queryActionButtonClass}
+              title={selectionCurrent || exploredId ? "Create a query from selected rows" : "Select rows to query"}
+              aria-label="Create a query from selected rows"
+              disabled={!canSelect || (!selectionCurrent && !exploredId) || Boolean(drag.draft)}
+              onClick={() => source && createDrawingQuery(source.name, "selected_area")}
+            >
+              <Search size={16} aria-hidden="true" />
+              <span className="kavla-control-label">Query</span>
             </button>
           </div>
         </div>
