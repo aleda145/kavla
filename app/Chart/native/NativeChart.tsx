@@ -883,6 +883,12 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   }
 
   const sourceError = sourceInfo.error || (source && error instanceof ChartSourceError ? error.message : null);
+  const canQuerySelection = selectionCurrent && !drag.draft;
+  const queryHint = canQuerySelection
+    ? "Create a query from selected rows"
+    : drag.draft
+      ? "Finish adjusting the selection to query it"
+      : "Draw a selection on the chart to query its rows";
   const errorText = sourceError || (source && error?.message);
   let plotMessage: string | null = null;
   if (source && error && !sourceError) plotMessage = error.message;
@@ -1372,23 +1378,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 <span className="kavla-control-label capitalize">{type}</span>
               </button>
             ))}
-            {canSelect && (
-              <button
-                type="button"
-                className={`${SQL_RESULT_BUTTON_CLASS} bg-white`}
-                disabled={!currentPlot}
-                title={capturing ? "Finish drawing" : "Draw around rows, trace a trend, or slice across the plot"}
-                aria-label={capturing ? "Finish drawing" : firstRegion ? "Add selection drawing" : "Select rows"}
-                aria-pressed={capturing}
-                onClick={() => {
-                  setSelectionError(null);
-                  editor.setCurrentTool(capturing ? "select" : "draw");
-                }}
-              >
-                <Lasso size={16} aria-hidden="true" />
-                <span className="kavla-control-label">{capturing ? "Finish" : "Select"}</span>
-              </button>
-            )}
           </div>
           <div className="kavla-chart__action-tools">
             <button
@@ -1404,17 +1393,18 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               <Settings2 size={16} aria-hidden="true" />
               <span className="kavla-control-label">Options</span>
             </button>
-            <button
-              type="button"
-              className={queryActionButtonClass}
-              title={selectionCurrent || exploredId ? "Create a query from selected rows" : "Select rows to query"}
-              aria-label="Create a query from selected rows"
-              disabled={!canSelect || (!selectionCurrent && !exploredId) || Boolean(drag.draft)}
-              onClick={() => source && createDrawingQuery(source.name, "selected_area")}
-            >
-              <Search size={16} aria-hidden="true" />
-              <span className="kavla-control-label">Query</span>
-            </button>
+            <span className="w-full" title={queryHint} onPointerDown={(event) => event.stopPropagation()}>
+              <button
+                type="button"
+                className={`${queryActionButtonClass} disabled:pointer-events-none`}
+                aria-description={queryHint}
+                disabled={!canQuerySelection}
+                onClick={() => source && createDrawingQuery(source.name, "selected_area")}
+              >
+                <Search size={16} aria-hidden="true" />
+                <span className="kavla-control-label">Query</span>
+              </button>
+            </span>
           </div>
         </div>
       </div>
