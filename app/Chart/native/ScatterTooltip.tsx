@@ -262,7 +262,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
               {data?.groups.length && plan.mode === "points" ? (
                 <p>
                   <i className="kavla-chart__swatch" style={{ background: groupColor(mark.group) }} />
-                  {groupLabel(mark.colorValue === undefined ? mark.group : mark.colorValue)}
+                  {groupLabel(mark.colorValue)}
                 </p>
               ) : null}
               {mark.groups && (

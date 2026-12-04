@@ -1,4 +1,4 @@
-import { scaleLinear, scaleLog, line, scaleBand } from "d3";
+import { group, scaleLinear, scaleLog, line, scaleBand } from "d3";
 import {
   containsPoint,
   hasSelectableArea,
@@ -236,9 +236,8 @@ export function barRectangles(data: ChartData, geometry: ReturnType<typeof chart
   if (data.kind !== "bar") return [];
   const slots = data.x.domain[1] - data.x.domain[0];
   const bandwidth = (geometry.plot.width / slots) * 0.78;
-  const groups = data.groups.length || 1;
-  const width = bandwidth / (data.stacked ? 1 : groups);
-  return data.marks.map((mark) => {
+  function rectangle(mark: Mark, index: number, seriesCount: number): BarRect {
+    const width = bandwidth / seriesCount;
     const point = geometry.fromAnalytical(mark);
     const base = geometry.fromAnalytical({ x: mark.x, y: mark.y0 ?? 0 }).y;
     // A group can sum to zero. A one-pixel baseline keeps its contributors reachable.
@@ -250,13 +249,21 @@ export function barRectangles(data: ChartData, geometry: ReturnType<typeof chart
         : Math.min(point.y, base);
     return {
       mark,
-      x: point.x - bandwidth / 2 + (data.stacked ? 0 : Math.max(0, data.groups.indexOf(mark.group ?? null))) * width,
+      x: point.x - bandwidth / 2 + index * width,
       y,
-      width: data.stacked || groups === 1 ? width : width - Math.min(1, width * 0.1),
+      width: seriesCount === 1 ? width : width - Math.min(1, width * 0.1),
       height: zero ? 1 : Math.abs(point.y - base),
       color: data.groups.length ? groupColor(mark.group) : "#3b82f6",
     };
-  });
+  }
+  if (data.stacked || data.groups.length <= 1) return data.marks.map((mark) => rectangle(mark, 0, 1));
+
+  const bars: BarRect[] = [];
+  for (const series of group(data.marks, (mark) => mark.x).values()) {
+    series.sort((a, b) => String(a.colorValue).localeCompare(String(b.colorValue)));
+    series.forEach((mark, index) => bars.push(rectangle(mark, index, series.length)));
+  }
+  return bars;
 }
 
 export function hitBarKeys(
@@ -282,7 +289,7 @@ export function hitBarKeys(
       max.y > min.y &&
       firstPlotEntry(path, true, min, max) !== null &&
       !cutouts?.some((ring) => containsPoint(center, ring, false) && firstPlotEntry(ring, false, min, max) === null);
-    if (hit !== inverted) keys.push([bar.mark.xValue ?? null, bar.mark.group ?? null]);
+    if (hit !== inverted) keys.push([bar.mark.xValue ?? null, bar.mark.colorValue ?? null]);
   }
   return keys;
 }

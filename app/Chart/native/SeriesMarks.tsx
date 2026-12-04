@@ -33,7 +33,7 @@ export const SeriesMarks = memo(function SeriesMarks({
       for (const { series } of selections) {
         if (series?.kind === "bar") for (const key of series.keys) keys.add(JSON.stringify(key));
       }
-      return new Set(data.marks.filter((m) => keys.has(JSON.stringify([m.xValue, m.group]))));
+      return new Set(data.marks.filter((m) => keys.has(JSON.stringify([m.xValue, m.colorValue]))));
     }
     return new Set(data.marks.filter((m) => selections.some((r) => selectsPoint(m, r))));
   }, [data, selections]);
@@ -41,7 +41,7 @@ export const SeriesMarks = memo(function SeriesMarks({
     if (data.kind === "bar") return [];
     const groups = new Map<string, Mark[]>();
     for (const mark of data.marks) {
-      const key = JSON.stringify([mark.group, mark.run]);
+      const key = JSON.stringify([mark.colorValue, mark.run]);
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(mark);
     }

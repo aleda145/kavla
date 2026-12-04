@@ -19,8 +19,8 @@ export function pointStyle(count: number) {
 
 export const chartPalette = ["#8b5cf6", "#ec4899", "#3b82f6", "#eab308", "#22c55e", "#06b6d4", "#f97316", "#6366f1"];
 export function groupLabel(group: ColorGroup) {
-  if (group === undefined) return "Other values";
-  if (group === "Other values") return '"Other values"';
+  if (group === undefined) return "Other";
+  if (group === "Other") return '"Other"';
   return group ?? "(null)";
 }
 
