@@ -528,14 +528,19 @@
   color: #52525b;
 }
 .kavla-chart__legend {
-  display: flex;
-  gap: 14px;
   overflow-x: auto;
   min-height: 20px;
   font-size: 10px;
   scrollbar-width: thin;
 }
-.kavla-chart__legend > span {
+.kavla-chart__legend-values {
+  display: flex;
+  gap: 14px;
+  width: max-content;
+  min-width: 100%;
+  min-height: 100%;
+}
+.kavla-chart__legend-values > span {
   display: inline-flex;
   align-items: center;
   gap: 5px;

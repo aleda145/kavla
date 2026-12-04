@@ -38,9 +38,13 @@ const isElementScrollable = (element: HTMLElement) =>
 
 type TldrawScrollAreaOptions = {
   requireScrollable?: boolean;
+  horizontalWheel?: boolean;
 };
 
-export function useTldrawScrollArea({ requireScrollable = true }: TldrawScrollAreaOptions = {}) {
+export function useTldrawScrollArea({
+  requireScrollable = true,
+  horizontalWheel = false,
+}: TldrawScrollAreaOptions = {}) {
   const ref = useRef<HTMLElement | null>(null);
   const [element, setElement] = useState<HTMLElement | null>(null);
   const [indicator, setIndicator] = useState<TldrawScrollAreaIndicatorState>(HIDDEN_INDICATOR);
@@ -132,12 +136,25 @@ export function useTldrawScrollArea({ requireScrollable = true }: TldrawScrollAr
       stopNativePropagation(event);
     };
 
+    const onWheel = (event: globalThis.WheelEvent) => {
+      if (!canWheelScroll.current) return;
+      if (horizontalWheel) {
+        if (event.ctrlKey || event.metaKey || element.scrollWidth <= element.clientWidth) return;
+        if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
+          const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? element.clientWidth : 1;
+          event.preventDefault();
+          element.scrollLeft += event.deltaY * unit;
+        }
+      }
+      stopNativePropagation(event);
+    };
+
     element.addEventListener("pointerenter", onPointerEnter);
     element.addEventListener("pointerleave", onPointerLeave);
     element.addEventListener("pointermove", onPointerMove);
     element.addEventListener("touchstart", stopProp, { passive: false });
     element.addEventListener("touchmove", stopProp, { passive: false });
-    element.addEventListener("wheel", stopProp, { passive: false });
+    element.addEventListener("wheel", onWheel, { passive: false });
 
     return () => {
       resetHold();
@@ -146,9 +163,9 @@ export function useTldrawScrollArea({ requireScrollable = true }: TldrawScrollAr
       element.removeEventListener("pointermove", onPointerMove);
       element.removeEventListener("touchstart", stopProp);
       element.removeEventListener("touchmove", stopProp);
-      element.removeEventListener("wheel", stopProp);
+      element.removeEventListener("wheel", onWheel);
     };
-  }, [clearHoverTimer, element, hideIndicator, requireScrollable, resetHold]);
+  }, [clearHoverTimer, element, hideIndicator, horizontalWheel, requireScrollable, resetHold]);
 
   useEffect(() => {
     const handlePointerUp = () => {
