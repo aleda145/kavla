@@ -9,10 +9,9 @@ export class ChartConfigurationError extends Error {}
 
 export type ChartKind = "scatter" | "line" | "bar";
 export type XKind = "number" | "time" | "category";
-// Undefined is the combined scatter group. SQL NULL remains a distinct color value.
+// Undefined is the shared Other color. SQL NULL remains a distinct color value.
 export type ColorGroup = string | null | undefined;
-const scatterColorLimit = 8;
-const seriesColorLimit = 256;
+const colorLimit = 8;
 export type ChartData = {
   x: Axis;
   y: Axis;
@@ -152,34 +151,30 @@ export async function loadChartData(
       valid > ${pointBudget} AS large FROM runs v CROSS JOIN stats WHERE eligible AND NOT repeated_bar_keys)`;
 
   const coloredScatter = kind === "scatter" && Boolean(props.color);
-  const coloredSeries = kind !== "scatter" && Boolean(props.color);
-  if (coloredScatter) {
+  if (props.color) {
+    const frequency = aggregateValues || countRows ? "sum(contributors)" : "count(*)";
     common += `, top_colors AS (
-      SELECT g, count(*) AS frequency FROM visible GROUP BY g ORDER BY frequency DESC, g NULLS FIRST LIMIT ${scatterColorLimit}),
-      scatter_colors AS (
-        SELECT g, row_number() OVER (ORDER BY frequency DESC, g NULLS FIRST) AS color_id FROM top_colors),
-      density_input AS (
-        SELECT nx, ny, large, color_id FROM visible LEFT JOIN scatter_colors
-        ON visible.g IS NOT DISTINCT FROM scatter_colors.g)`;
-  } else if (coloredSeries) {
-    // Combining unrelated series would change line paths, bar aggregates, and saved bar selections.
-    common += `, series_color_count AS (
-      SELECT count(*) AS n FROM (SELECT DISTINCT g FROM visible LIMIT ${seriesColorLimit + 1})),
-      drawable_series AS (SELECT * FROM visible WHERE (SELECT n FROM series_color_count) <= ${seriesColorLimit})`;
+      SELECT g, ${frequency} AS frequency FROM visible GROUP BY g ORDER BY frequency DESC, g NULLS FIRST LIMIT ${colorLimit}),
+      palette AS (
+        SELECT g, row_number() OVER (ORDER BY frequency DESC, g NULLS FIRST) AS color_id FROM top_colors)`;
+    if (coloredScatter) {
+      common += `, density_input AS (
+        SELECT nx, ny, large, color_id FROM visible LEFT JOIN palette
+        ON visible.g IS NOT DISTINCT FROM palette.g)`;
+    }
   }
-  const plotInput = coloredSeries ? "drawable_series" : "visible";
   const markFields = ["ord", "nx", "ny", "label_x", "label_y", "g", "run", "y0"];
   if (aggregateValues || countRows) markFields.push("contributors");
-  let marksSQL = String(Query.from(plotInput).select(...markFields));
+  let marksSQL = String(Query.from("visible").select(...markFields));
   if (kind !== "bar") {
-    const points = Query.from(plotInput)
+    const points = Query.from("visible")
       .select(...markFields)
       .where("NOT large");
     let reduced: Query;
     if (kind === "scatter") {
       const colorCounts: Record<string, ReturnType<typeof verbatim>> = {};
       if (coloredScatter) {
-        for (let id = 1; id <= scatterColorLimit; id++)
+        for (let id = 1; id <= colorLimit; id++)
           colorCounts[`color_${id}`] = verbatim(`count(*) FILTER (WHERE color_id = ${id})`);
       }
       const cells = bin2d(
@@ -199,7 +194,7 @@ export async function loadChartData(
       const bin = verbatim(`nx*${Math.max(1, Math.floor(options.width))}`);
       const keys = [column("g"), column("run")];
       const extrema = Query.from({ extrema: m4("large_line", bin, "ord", "yt", keys) }).select("ord");
-      reduced = Query.with({ large_line: Query.from(plotInput).select("*").where("large") })
+      reduced = Query.with({ large_line: Query.from("visible").select("*").where("large") })
         .from("large_line")
         .select(...markFields)
         .where(verbatim(`ord IN (${extrema})`));
@@ -224,8 +219,8 @@ export async function loadChartData(
       : "";
   const plotSQL = `${common}, marks AS (${marksSQL}),
     chart_rows AS (
-      SELECT 0 AS part, *${lineOrderSQL}${coloredSeries ? ", (SELECT n FROM series_color_count) AS color_count" : ""} FROM stats
-      ${coloredScatter ? "UNION ALL BY NAME SELECT 3 AS part, color_id AS ord, g FROM scatter_colors" : ""}
+      SELECT 0 AS part, *${lineOrderSQL} FROM stats
+      ${props.color ? "UNION ALL BY NAME SELECT 3 AS part, color_id AS ord, g FROM palette" : ""}
       ${
         categorical ? `UNION ALL BY NAME SELECT 1 AS part, cid AS ord, label_x FROM category_ids ${categoryFilter}` : ""
       }
@@ -237,10 +232,6 @@ export async function loadChartData(
   const records = (await query(plotQuery)).toArray();
   const stats = records[0];
   if (stats.repeated_bar_keys) throw new RepeatedBarKeysError("Multiple source rows per bar.");
-  if (coloredSeries && Number(stats.color_count) > seriesColorLimit)
-    throw new ChartConfigurationError(
-      `“${props.color}” exceeds ${seriesColorLimit} visible color groups. Choose another Color or None.`
-    );
   const total = Number(stats.total);
   const valid = Number(stats.valid);
   const categoryCount = Number(stats.category_count);
@@ -281,9 +272,9 @@ export async function loadChartData(
         : [0, 1],
   };
   // Palette records arrive in color_id order, so bins carry only counts over Arrow.
-  const scatterColors = records.filter((r) => Number(r.part) === 3).map((r) => (r.g === null ? null : String(r.g)));
-  const namedColors = new Set(scatterColors);
-  const groups = new Set<ColorGroup>(scatterColors);
+  const palette = records.filter((r) => Number(r.part) === 3).map((r) => (r.g === null ? null : String(r.g)));
+  const namedColors = new Set(palette);
+  const groups = new Set<ColorGroup>(palette);
   const marks: Mark[] = plottedRows.map((r) => {
     if (density) {
       const mark: Mark = {
@@ -294,7 +285,7 @@ export async function loadChartData(
       if (coloredScatter) {
         mark.groups = [];
         let other = mark.count;
-        for (const [index, key] of scatterColors.entries()) {
+        for (const [index, key] of palette.entries()) {
           const count = Number(r[`color_${index + 1}`]);
           if (count) mark.groups.push({ key, count });
           other -= count;
@@ -307,7 +298,7 @@ export async function loadChartData(
       return mark;
     }
     const value = r.g === null ? null : String(r.g);
-    const group = coloredScatter && !namedColors.has(value) ? undefined : value;
+    const group = props.color && !namedColors.has(value) ? undefined : value;
     if (props.color) groups.add(group);
     return {
       x: Number(r.nx),
@@ -316,7 +307,7 @@ export async function loadChartData(
       xValue: r.label_x === null ? null : String(r.label_x),
       yValue: r.label_y === null ? "(null)" : String(r.label_y),
       group,
-      ...(group === undefined ? { colorValue: value } : {}),
+      colorValue: value,
       run: Number(r.run),
       y0: normalize(yLog ? Math.max(y.domain[0], Number(r.y0)) : Number(r.y0), y),
     };
