@@ -25,7 +25,6 @@ import {
   Spline,
   Tag,
   Lasso,
-  RefreshCw,
   ScatterChart,
   Settings2,
   X,
@@ -283,7 +282,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     }, 150);
     return () => clearTimeout(timer);
   }, [width, height, zoomLevel]);
-  const [refresh, setRefresh] = useState(0);
   const [pickerActivated, setPickerActivated] = useState(false);
   const [columnLabels, setColumnLabels] = useState<Map<string, string> | null>(null);
   const [columnStatsError, setColumnStatsError] = useState<string | null>(null);
@@ -294,7 +292,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     if (!pickerActivated || !visible || !source?.schema.length) return;
     const controller = new AbortController();
     const counts = source.schema.map(({ name }, i) => `count(*) - count(s.${identifier(name)}) AS n${i}`);
-    const sql = `/* kavla-null-counts ${encodeURIComponent(JSON.stringify([source.revision, refresh]))} */
+    const sql = `/* kavla-null-counts ${encodeURIComponent(source.revision)} */
       SELECT count(*) AS total, ${counts.join(", ")} FROM (${source.sql}) s`;
     const load = () => coordinator.query(sql, { signal: controller.signal });
     void withResultView(load, source.id, editor, runRemoteQuery, () => !controller.signal.aborted).then(
@@ -317,7 +315,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       }
     );
     return () => controller.abort();
-  }, [coordinator, editor, runRemoteQuery, source, refresh, pickerActivated, visible]);
+  }, [coordinator, editor, runRemoteQuery, source, pickerActivated, visible]);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [loadingPlot, setLoadingPlot] = useState(false);
@@ -359,7 +357,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     shape.props.limit,
     xLog,
     yLog,
-    refresh,
     pageOffset,
   ]);
   useEffect(() => setPageOffset(0), [shape.props.x, shape.props.y, shape.props.color, kind, shape.props.limit]);
@@ -378,7 +375,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     let current = true;
     const requests: ReturnType<typeof coordinator.query>[] = [];
     // The revision is part of SQL because Mosaic 0.33 keys its cache by SQL.
-    const stamp = `/* kavla-view ${encodeURIComponent(JSON.stringify([source.revision, refresh]))} */\n`;
+    const stamp = `/* kavla-view ${encodeURIComponent(source.revision)} */\n`;
     const query: ChartQuery = (sql) => {
       if (!current) throw new DOMException("Chart query was cancelled.", "AbortError");
       const request = coordinator.query(sql);
@@ -819,7 +816,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       controller.abort();
       coordinator.cancel([request]);
     };
-  }, [coordinator, regions, firstRegion, selectionCurrent, currentPlot, refresh, visible]);
+  }, [coordinator, regions, firstRegion, selectionCurrent, currentPlot, visible]);
 
   const branchController = useRef<AbortController | null>(null);
   useEffect(() => () => branchController.current?.abort(), []);
@@ -1227,7 +1224,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               </div>
             ) : visible && source && !shape.props.x && !shape.props.y ? (
               <AutoChartSuggestion
-                key={JSON.stringify([source.id, source.revision, refresh])}
+                key={JSON.stringify([source.id, source.revision])}
                 editor={editor}
                 source={source}
                 limit={shape.props.limit}
@@ -1402,19 +1399,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
             )}
           </div>
           <div className="kavla-chart__action-tools">
-            <button
-              type="button"
-              className="kavla-scatter__button kavla-scatter__button--icon"
-              title="Refresh data"
-              aria-label="Refresh data"
-              disabled={busy}
-              onClick={() => {
-                setSelectionError(null);
-                setRefresh((n) => n + 1);
-              }}
-            >
-              <RefreshCw size={16} className={loadingPlot ? "kavla-scatter__busy" : undefined} />
-            </button>
             <button
               ref={settingsButton}
               type="button"
