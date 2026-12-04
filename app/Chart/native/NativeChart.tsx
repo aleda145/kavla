@@ -71,6 +71,7 @@ import {
   chartYLabel,
   isNumericColumn,
   xKindFor,
+  yBaseline,
   type ChartData,
   type ChartKind,
   type ChartQuery,
@@ -1497,6 +1498,24 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               <X size={14} />
             </button>
           </div>
+          {!yLog && (
+            <div role="group" aria-label="Y-axis baseline">
+              <span className="kavla-control-label">Y-axis baseline</span>
+              <div className="kavla-scatter__scales">
+                {(["auto", "zero"] as const).map((value) => (
+                  <button
+                    key={value}
+                    type="button"
+                    className="kavla-scatter__button"
+                    aria-pressed={yBaseline(shape.props) === value}
+                    onClick={() => updateProps({ yAxisScale: value })}
+                  >
+                    {value === "auto" ? "Auto" : "Include zero"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
           {(kind === "bar" || kind === "area") && shape.props.color && (
             <div className="kavla-scatter__scales" role="group" aria-label="Series layout">
               {[false, true].map((value) => (
