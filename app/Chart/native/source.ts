@@ -32,12 +32,15 @@ export function scatterSource(editor: Editor, chart: ChartShape) {
   const resultId = query.id.replaceAll("'", "''");
   const resultSQL = `SELECT * FROM query_table('_kavla_result_' || substr(sha256('${resultId}'), 1, 32))`;
   const limit = chart.props.limit;
-  const sql = limit === null ? resultSQL : `${resultSQL} LIMIT ${Math.max(1, Math.floor(limit))}`;
+  const rowLimit = limit === null ? "" : ` LIMIT ${Math.max(1, Math.floor(limit))}`;
+  const selectable = canSelect && !/\b(?:bigquery_query|postgres_query)\s*\(/i.test(expanded);
   return {
     id: query.id,
     name: query.props.name,
-    sql,
-    canSelect: canSelect && !/\b(?:bigquery_query|postgres_query)\s*\(/i.test(expanded),
+    sql: resultSQL + rowLimit,
+    // Live selection counts can run the same local SQL as a downstream selection query,
+    // even when a cached plot outlives the session's prepared result view.
+    selectionInputSQL: selectable ? expanded + rowLimit : null,
     revision: JSON.stringify([
       expanded,
       orderedDependencies.map((d) => (d.type === "sql-text-area" ? d.props.lastRunStats : getRemoteSourceMetadata(d))),

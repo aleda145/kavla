@@ -205,7 +205,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     kind
   );
   const stacked = Boolean(shape.props.color && shape.props.isStacked && kind === "bar");
-  const canSelect = Boolean(source?.canSelect) && (kind === "line" || kind === "bar" || kind === "scatter");
+  const selectionInputSQL = source?.selectionInputSQL;
+  const canSelect = Boolean(selectionInputSQL) && (kind === "line" || kind === "bar" || kind === "scatter");
   const areaValue = useValue("placed chart area", () => chartAreaValue(editor, shape), [editor, shape]);
   const saved = useMemo(() => {
     try {
@@ -398,6 +399,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       { history: "ignore" }
     );
   }, [editor, shape.meta.nativeLassoError, shape.meta.nativeLassoDrawing, setMeta]);
+  const baseline = yBaseline(shape.props);
   const requestKey = JSON.stringify([
     source?.revision,
     shape.props.x,
@@ -406,7 +408,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     kind,
     barAggregation,
     shape.props.isStacked,
-    shape.props.yAxisScale,
+    baseline,
     shape.props.limit,
     xLog,
     yLog,
@@ -460,6 +462,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   }, [coordinator, requestKey, querySize.width, querySize.height, sourceState, visible]);
 
   const currentPlot = loaded?.revision === requestKey ? loaded : null;
+  const autoIncludesZero =
+    baseline === "auto" && currentPlot !== null && currentPlot.y.domain[0] <= 0 && currentPlot.y.domain[1] >= 0;
   const canEditSource = useValue(
     "chart source editable",
     () => Boolean(source && !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(source.id)),
@@ -857,14 +861,15 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
 
   useEffect(() => {
     setCount(null);
-    if (!selectionCurrent || !firstRegion || !visible) return;
+    if (!selectionCurrent || !selectionInputSQL || !visible) return;
     const controller = new AbortController();
     let current = true;
     // Authoritative counts are always live and never use the result cache.
-    const request = coordinator.query(
-      `SELECT count(*) AS count FROM (${selectionSQL(firstRegion.sourceSQL, regions)})`,
-      { cache: false, priority: Priority.High, signal: controller.signal }
-    );
+    const request = coordinator.query(`SELECT count(*) AS count FROM (${selectionSQL(selectionInputSQL, regions)})`, {
+      cache: false,
+      priority: Priority.High,
+      signal: controller.signal,
+    });
     void request.then(
       (table) => {
         if (current) {
@@ -881,7 +886,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       controller.abort();
       coordinator.cancel([request]);
     };
-  }, [coordinator, regions, firstRegion, selectionCurrent, currentPlot, visible]);
+  }, [coordinator, regions, selectionInputSQL, selectionCurrent, visible]);
 
   const branchController = useRef<AbortController | null>(null);
   useEffect(() => () => branchController.current?.abort(), []);
@@ -1575,8 +1580,12 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                       key={value}
                       type="button"
                       className="kavla-scatter__button"
-                      aria-pressed={yBaseline(shape.props) === value}
-                      onClick={() => updateProps({ yAxisScale: value })}
+                      aria-pressed={baseline === value}
+                      disabled={value === "zero" && (!currentPlot || autoIncludesZero)}
+                      title={value === "zero" && autoIncludesZero ? "The Y-axis already includes zero!" : undefined}
+                      onClick={() => {
+                        if (baseline !== value) updateProps({ yAxisScale: value });
+                      }}
                     >
                       {value === "auto" ? "Auto" : "Include zero"}
                     </button>
