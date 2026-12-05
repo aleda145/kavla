@@ -42,6 +42,8 @@ import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { buildRemoteSQLFromDag, walkSQLDag } from "./walkSQLDag";
 import { createKnobEditorExtensions, getKnobHoverSource } from "./knob-editor";
 import { getKnobReferences } from "../Knob/knobReferences";
+import { useSelectedAreaNames } from "./selected-area-navigation";
+import { createSelectedAreaEditorExtensions } from "./selected-area-editor";
 
 const spatialMark = Decoration.mark({
   class: "cm-spatial-link",
@@ -281,6 +283,7 @@ export const LiveCodeMirror = ({
 }: LiveCodeMirrorProps) => {
   const registry = useSchemaRegistry();
   const editor = useEditor();
+  const areaNames = useSelectedAreaNames(editor, shapeId);
   const { runRemoteQuery, cancelRemoteQuery } = useData();
   const isFormattingRef = useRef(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -413,7 +416,7 @@ export const LiveCodeMirror = ({
       const queryShape = editor.getShape<SQLTextAreaShape>(shapeId as TLShapeId);
       if (!queryShape) continue;
 
-      const dagWalk = walkSQLDag(editor, queryShape.props.text);
+      const dagWalk = walkSQLDag(editor, queryShape.props.text, queryShape.id);
       if (!dagWalk.ok) continue;
 
       const { executionState, orderedDependencies } = dagWalk.plan;
@@ -421,8 +424,8 @@ export const LiveCodeMirror = ({
         remoteMap.set(entry.tableName, {
           sourceName: executionState.sourceName ?? "uploaded_files",
           sourceType: executionState.sourceNativePreview ? executionState.sourceType : "duckdb",
-          fullTableRef: `query:${queryShape.id}:${buildRemoteSQLFromDag(queryShape.props.text, orderedDependencies, editor)}`,
-          tableSql: buildRemoteSQLFromDag(queryShape.props.text, orderedDependencies, editor),
+          fullTableRef: `query:${queryShape.id}:${buildRemoteSQLFromDag(queryShape.props.text, orderedDependencies, editor, queryShape.id)}`,
+          tableSql: buildRemoteSQLFromDag(queryShape.props.text, orderedDependencies, editor, queryShape.id),
           runRemoteQuery,
           cancelRemoteQuery,
         });
@@ -625,7 +628,13 @@ export const LiveCodeMirror = ({
         schema: schemaConfig,
         tables: Array.from(tableNames).map((t) => ({ label: t, type: "table" })),
       }),
-      createSpatialPlugin(tableNames, sources, queries, onNavigateTable),
+      createSpatialPlugin(
+        new Set([...tableNames].filter((name) => !areaNames.includes(name.toLowerCase()))),
+        sources,
+        queries,
+        onNavigateTable
+      ),
+      ...(areaNames.length ? createSelectedAreaEditorExtensions(editor, shapeId, areaNames) : []),
       createKnobEditorExtensions(editor),
       createColumnHighlightPlugin(columnMapping, upstreamTableNames, tableNames), // Add column highlighting
       gracePeriodHoverTooltip(
@@ -732,6 +741,7 @@ export const LiveCodeMirror = ({
       ),
     ];
   }, [
+    areaNames,
     schemaConfig,
     tableNames,
     onRun,

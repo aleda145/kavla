@@ -18,7 +18,8 @@ import {
   type TLShapeId,
 } from "tldraw";
 import { format } from "sql-formatter";
-import type { ChartShape } from "../Chart/chart-shape-types";
+import { createBarQuery } from "../Chart/native/create-bar-query";
+import { barAggregations, type ChartShape } from "../Chart/chart-shape-types";
 import type { DataSourceShape } from "../DataSource/data-source-types";
 import { type SQLShapeRunResult } from "../SQLTextArea/sqlShapeRun";
 import type { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
@@ -177,6 +178,7 @@ function describeShape(editor: Editor, shape: TLShape): Record<string, unknown> 
       color: chart.props.color,
       yAxisScale: chart.props.yAxisScale,
       isStacked: chart.props.isStacked,
+      barAggregation: chart.props.barAggregation,
       limit: chart.props.limit,
     };
   }
@@ -234,7 +236,7 @@ export function buildPromptCanvasContext(editor: Editor, explicitShapeIds?: stri
       includedIds.add(shape.props.sourceShapeId as TLShapeId);
     if (shape.type === "sql-text-area") {
       for (const knob of getSQLKnobs(editor, (shape as SQLTextAreaShape).props.text)) includedIds.add(knob.id);
-      for (const dep of getOrderedDependenciesForSQL(editor, (shape as SQLTextAreaShape).props.text)
+      for (const dep of getOrderedDependenciesForSQL(editor, (shape as SQLTextAreaShape).props.text, shape.id)
         .orderedDependencies)
         includedIds.add(dep.id);
     }
@@ -411,7 +413,15 @@ async function updateQuery(editor: Editor, args: ToolArguments, env: AgentToolEn
   });
 }
 
+function barAggregationArgument(args: ToolArguments) {
+  const value = barAggregations.find((mode) => mode === args.barAggregation);
+  if (!value) throw new Error("Choose none, sum, average, count, or first for barAggregation.");
+  return value;
+}
+
 async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEnvironment): Promise<ToolResult> {
+  const chartType = requiredString(args, "chartType");
+  if (!["scatter", "line", "bar"].includes(chartType)) throw new Error(`Unsupported chart type ${chartType}.`);
   const sourceShapeId = requiredString(args, "sourceShapeId") as TLShapeId;
   const selected = getShapeOrThrow(editor, sourceShapeId);
   const resolvedId =
@@ -426,10 +436,9 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
     if (!result.success) throw new Error(result.error || "The source query failed.");
   }
   env.signal.throwIfAborted();
-  const chartType = requiredString(args, "chartType");
-  if (!["scatter", "line", "bar", "area"].includes(chartType)) throw new Error(`Unsupported chart type ${chartType}.`);
   const x = requiredString(args, "x");
-  const y = requiredString(args, "y");
+  const barAggregation = "barAggregation" in args ? barAggregationArgument(args) : "none";
+  const y = chartType === "bar" && barAggregation === "count" ? optionalString(args, "y") : requiredString(args, "y");
   const color = optionalString(args, "color");
   const columns = new Set(
     (editor.getShape<SQLTextAreaShape>(query.id)?.props.outputSchema ?? []).map((column) => column.name)
@@ -440,8 +449,8 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   const shapeId = createShapeId();
   const w = typeof args.w === "number" ? Math.max(400, Math.min(1200, args.w)) : 600;
   const h = typeof args.h === "number" ? Math.max(300, Math.min(1000, args.h)) : 400;
-  if (args.isStacked === true && (!color || !["bar", "area"].includes(chartType)))
-    throw new Error("Stacking requires a bar or area chart with a grouping column.");
+  if (args.isStacked === true && (!color || chartType !== "bar"))
+    throw new Error("Stacking requires a bar chart with a grouping column.");
   editor.createShape<ChartShape>({
     meta: agentPlacementMeta(),
     id: shapeId,
@@ -450,12 +459,12 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
     props: {
       sourceShapeId: query.id,
       chartType,
+      barAggregation: "none",
       x,
       y,
       color,
       yAxisScale: ["default", "auto", "zero"].includes(String(args.yAxisScale)) ? String(args.yAxisScale) : "default",
-      isStacked:
-        typeof args.isStacked === "boolean" ? args.isStacked : Boolean(color && ["bar", "area"].includes(chartType)),
+      isStacked: typeof args.isStacked === "boolean" ? args.isStacked : Boolean(color && chartType === "bar"),
       limit: typeof args.limit === "number" ? Math.max(1, Math.min(10000, Math.round(args.limit))) : null,
       w,
       h,
@@ -463,7 +472,18 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
     },
   });
   connectShapes(editor, query.id, shapeId);
-  return { shapeId, sourceShapeId: query.id, chartType, x, y, color, bounds: getAgentShapeBounds(editor, shapeId) };
+  if (chartType === "bar" && barAggregation !== "none")
+    await createBarQuery(editor, env.data, editor.getShape<ChartShape>(shapeId)!, barAggregation, env.signal);
+  const props = editor.getShape<ChartShape>(shapeId)!.props;
+  return {
+    shapeId,
+    sourceShapeId: props.sourceShapeId,
+    chartType,
+    x,
+    y: props.y,
+    color,
+    bounds: getAgentShapeBounds(editor, shapeId),
+  };
 }
 
 function createNote(editor: Editor, args: ToolArguments): ToolResult {
@@ -490,6 +510,7 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   if (shape.type !== "chart-shape") throw new Error("The selected shape is not a chart.");
   const chart = shape as ChartShape;
   const changes: Partial<ChartShape["props"]> = {};
+  if ("barAggregation" in args) changes.barAggregation = barAggregationArgument(args);
   for (const key of ["chartType", "x", "y", "yAxisScale"] as const) {
     if (key in args) changes[key] = requiredString(args, key);
   }
@@ -509,15 +530,18 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
     changes.limit = args.limit as number | null;
   }
   if (!Object.keys(changes).length) throw new Error("Provide at least one chart setting to change.");
+  if (changes.chartType === "bar" && chart.props.chartType !== "bar" && !changes.barAggregation)
+    changes.barAggregation = "none";
   const next = { ...chart.props, ...changes };
-  if (!next.chartType || !["scatter", "line", "bar", "area"].includes(next.chartType)) {
+  if (!next.chartType || !["scatter", "line", "bar"].includes(next.chartType)) {
     throw new Error(`Unsupported chart type ${next.chartType}.`);
   }
   if (!["default", "auto", "zero"].includes(next.yAxisScale)) throw new Error("Unsupported y-axis scale.");
   const source = next.sourceShapeId ? editor.getShape(next.sourceShapeId as TLShapeId) : null;
   if (!source || source.type !== "sql-text-area")
     throw new Error("The chart is not connected to an existing SQL query.");
-  if (!next.x || !next.y) throw new Error("Choose both x and y columns for the chart.");
+  const countRows = next.chartType === "bar" && next.barAggregation === "count";
+  if (!next.x || (!next.y && !countRows)) throw new Error("Choose both x and y columns for the chart.");
   const query = source as SQLTextAreaShape;
   if (query.props.isDirty || query.props.stale || query.props.error || !query.props.lastRunStats) {
     const result = await executeSQLShape(editor, env.data, query.id, query.props.text.trim(), env.signal);
@@ -527,15 +551,19 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   const schema = editor.getShape<SQLTextAreaShape>(query.id)?.props.outputSchema;
   if (!schema?.length) throw new Error("Run the chart's source query before editing its settings.");
   const columns = new Set(schema.map((column) => column.name));
-  for (const column of [next.x, next.y, next.color]) {
+  for (const column of [next.x, countRows ? null : next.y, next.color]) {
     if (column && !columns.has(column)) throw new Error(`Column ${column} is not in the chart's source query.`);
   }
-  if (!["bar", "area"].includes(next.chartType) || !next.color) {
-    if (args.isStacked === true) throw new Error("Stacking needs a bar or area chart with a grouping column.");
+  if (next.chartType !== "bar" || !next.color) {
+    if (args.isStacked === true)
+      throw new Error("Stacking requires a grouping column on a chart that supports stacking.");
     changes.isStacked = false;
   }
   editor.updateShape<ChartShape>({ id: chart.id, type: "chart-shape", props: changes });
-  return { ok: true, shapeId: chart.id, sourceShapeId: next.sourceShapeId, chart: { ...next, ...changes } };
+  if (next.chartType === "bar" && changes.barAggregation && changes.barAggregation !== "none")
+    await createBarQuery(editor, env.data, editor.getShape<ChartShape>(chart.id)!, changes.barAggregation, env.signal);
+  const props = editor.getShape<ChartShape>(chart.id)!.props;
+  return { ok: true, shapeId: chart.id, sourceShapeId: props.sourceShapeId, chart: props };
 }
 
 function updateNote(editor: Editor, args: ToolArguments): ToolResult {

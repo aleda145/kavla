@@ -6,6 +6,8 @@ import {
   type TLShape,
   type TLShapeId,
 } from "tldraw";
+import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
+import { getSelectedAreaSource } from "../../SQLTextArea/selected-area";
 import { extractTableNames } from "../../util/parseSql";
 import { crosses, readRoute, type Bounds, type Point, type Route } from "./arrowGeometry";
 import { captureConnectorLanes, resetConnectorLane } from "./connectorLanes";
@@ -117,16 +119,18 @@ export function getAdjacentPlacement(
   editor: Editor,
   anchor: TLShape,
   child: Pick<Bounds, "w" | "h">,
-  towardId: TLShapeId | undefined,
-  fallback: "LEFT" | "RIGHT"
+  neighborId: TLShapeId | undefined,
+  fallback: "LEFT" | "RIGHT",
+  direction: "toward" | "away" = "toward"
 ): Point {
   const center = editor.getShapePageBounds(anchor);
   if (!center) throw new Error("The query cannot be positioned on the canvas.");
   const originX = center.x + (center.w - child.w) / 2;
   const originY = center.y + (center.h - child.h) / 2;
-  const toward = towardId ? editor.getShapePageBounds(towardId) : undefined;
-  const dx = toward ? toward.center.x - center.center.x : 0;
-  const dy = toward ? toward.center.y - center.center.y : 0;
+  const neighbor = neighborId ? editor.getShapePageBounds(neighborId) : undefined;
+  const sign = direction === "away" ? -1 : 1;
+  const dx = neighbor ? sign * (neighbor.center.x - center.center.x) : 0;
+  const dy = neighbor ? sign * (neighbor.center.y - center.center.y) : 0;
   const length = Math.hypot(dx, dy);
   const ux = length ? dx / length : fallback === "LEFT" ? -1 : 1;
   const uy = length ? dy / length : 0;
@@ -151,7 +155,7 @@ export function getAdjacentPlacement(
       if (!route) continue;
       if (!route.ends.has(anchor.id)) {
         routes.push(route);
-      } else if (!alongArrow && towardId && route.ends.has(towardId)) {
+      } else if (direction === "toward" && !alongArrow && neighborId && route.ends.has(neighborId)) {
         // Follow the visible terminal segment when it leads toward the neighbor
         // and extends far enough to reach the center of the extracted query.
         const { start } = getArrowBindings(editor, shape as TLArrowShape);
@@ -183,7 +187,8 @@ export function getAdjacentPlacement(
     if (bestScore === 0 || !canContinue()) break;
     const forward = (candidate.x - originX) * ux + (candidate.y - originY) * uy;
     // Favor space between the two stages, with a small gap to the clicked query.
-    const pastNeighbor = length ? Math.max(0, forward - length) : 0;
+    if (direction === "away" && forward <= 0) continue;
+    const pastNeighbor = direction === "toward" && length ? Math.max(0, forward - length) : 0;
     const distance = Math.hypot(candidate.x - preferred.x, candidate.y - preferred.y);
     const offset = alongArrow
       ? Math.min(Math.hypot(candidate.x - alongArrow.x, candidate.y - alongArrow.y), distance + 24)
@@ -200,6 +205,14 @@ export function getAdjacentPlacement(
     }
   }
   return best ?? findEmptyPosition({ ...preferred, ...child }, obstacles);
+}
+
+export function getQueryPlacementObstacles(editor: Editor) {
+  return editor.getCurrentPageShapes().flatMap((shape) => {
+    if (shape.type === "arrow" || nonObstacles.has(shape.type)) return [];
+    const bounds = editor.getShapePageBounds(shape);
+    return bounds ? [bounds] : [];
+  });
 }
 
 const pendingAutoPlacements = new WeakMap<Editor, Set<TLShapeId>>();
@@ -270,12 +283,19 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
       text?: string;
       artifacts?: { shapeId: string }[];
     };
-    const ids = new Set<string>(props.upstreamShapeIds ?? []);
+    const area =
+      shape.type === "sql-text-area" && props.text
+        ? getSelectedAreaSource(editor, props.text, shape as SQLTextAreaShape)
+        : null;
+    // A selection query can also join other tables. Its placement starts at the chart.
+    const ids = new Set<string>(area?.chart ? [area.chart.id] : []);
+    for (const id of props.upstreamShapeIds ?? []) ids.add(id);
     if (props.sourceShapeId) ids.add(props.sourceShapeId);
     if (props.artifacts) props.artifacts.forEach((artifact) => ids.add(artifact.shapeId));
     if (shape.type === "knob") props.downstreamShapeIds?.forEach((id) => ids.add(id));
     if (shape.type === "sql-text-area" && props.text) {
       for (const name of extractTableNames(props.text)) {
+        if (area?.relations.some((relation) => relation === name.toLowerCase())) continue;
         const id = names.get(name.toLowerCase());
         if (id) ids.add(id);
       }
@@ -320,12 +340,13 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
     let anchorId = inputs.find((id) => editor.getShape(id)?.type !== "knob") ?? inputs[0];
     const visited = new Set<TLShapeId>();
     while (anchorId && views.has(editor.getShape(anchorId)!.type) && !visited.has(anchorId)) {
+      if (shape.type === "sql-text-area" && editor.getShape(anchorId)!.type === "chart-shape") break;
       visited.add(anchorId);
       const source = parents(editor.getShape(anchorId)!)[0];
       if (!source) break;
       anchorId = source;
     }
-    const anchor = anchorId && occupied.get(anchorId);
+    const anchor = anchorId && editor.getShapePageBounds(anchorId);
     let preferred = anchorId ? establishedDirection(anchorId) : "RIGHT";
     if (shape.type === "sql-text-area" && anchorId && anchor) {
       const counts = new Map<LayoutDirection, number>();
