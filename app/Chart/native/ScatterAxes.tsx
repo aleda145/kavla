@@ -1,4 +1,11 @@
-import { cornerHandles, edgeHandles, selectionBounds, type chartGeometry, type SelectionHandle } from "./geometry";
+import {
+  cornerHandles,
+  drawingLabelCenter,
+  edgeHandles,
+  selectionBounds,
+  type chartGeometry,
+  type SelectionHandle,
+} from "./geometry";
 import type { ChartSelection, Point } from "./selection";
 import { memo, useId, type SVGAttributes } from "react";
 import { scaleUtc } from "d3";
@@ -18,6 +25,7 @@ export const ScatterAxes = memo(function ScatterAxes({
   yLabel,
   selections,
   handlersFor,
+  onRename,
   focusedId,
   zoom = 1,
   previewId,
@@ -32,6 +40,7 @@ export const ScatterAxes = memo(function ScatterAxes({
   yLabel: string;
   selections: ChartSelection[];
   handlersFor?: DrawingHandlers;
+  onRename?: (drawingId: string, name: string) => void;
   zoom?: number;
   focusedId?: string | null;
   previewId?: string;
@@ -66,6 +75,15 @@ export const ScatterAxes = memo(function ScatterAxes({
       height={height}
       aria-label={`${yLabel} by ${xLabel}`}
       style={{ position: "absolute", inset: 0, pointerEvents: "none", fontFamily: "Inter, sans-serif", fill: "#000" }}
+      onDoubleClick={(event) => {
+        if (!onRename || !(event.target instanceof Element)) return;
+        const id = event.target.closest("[data-chart-drawing]")?.getAttribute("data-chart-drawing");
+        const drawing = selections.find((selection) => selection.drawingId === id);
+        if (!drawing) return;
+        event.stopPropagation();
+        event.preventDefault();
+        onRename(drawing.drawingId, drawing.groupName ?? "");
+      }}
     >
       <defs>
         <clipPath id={clipId}>
@@ -93,6 +111,7 @@ export const ScatterAxes = memo(function ScatterAxes({
             data-chart-drawing={drawingId}
             tabIndex={-1}
             {...dragHandlers}
+            pointerEvents={onRename ? "all" : undefined}
             clipPath={`url(#${clipId})`}
             d={frame + outlinePath}
             fill="#fde047"
@@ -114,28 +133,45 @@ export const ScatterAxes = memo(function ScatterAxes({
             strokeLinecap="round"
             strokeLinejoin="round"
           >
-            {dragHandlers && <title>Click to select this drawing or drag to move it</title>}
+            {dragHandlers && <title>Drag to move or double-click to edit the label</title>}
           </path>
         );
       })}
-      {selections.map(({ drawingId, groupName, polygon }) => {
+      {selections.map((selection, index) => {
+        const { drawingId, groupName } = selection;
         if (!groupName) return null;
-        const bounds = selectionBounds(polygon);
-        const anchor = geometry.fromAnalytical({ x: (bounds.left + bounds.right) / 2, y: bounds.top });
+        const anchor = geometry.fromAnalytical(drawingLabelCenter(selection));
+        const drag = handlersFor?.(selection, index);
         return (
           <text
             key={drawingId}
+            {...drag}
+            data-chart-drawing={drawingId}
             x={anchor.x}
-            y={Math.min(bottom - 2, anchor.y + 14)}
+            y={anchor.y}
             clipPath={`url(#${clipId})`}
             textAnchor="middle"
+            dominantBaseline="central"
             opacity={previewOutlines && !previewOutlines.has(drawingId) ? 0.2 : 1}
             fontSize={12}
             fontWeight={700}
             stroke="white"
             strokeWidth={3}
             paintOrder="stroke"
-            pointerEvents="none"
+            style={{ ...drag?.style, pointerEvents: onRename ? "all" : "none", cursor: onRename ? "text" : undefined }}
+            role={onRename ? "button" : undefined}
+            aria-label={onRename ? `Rename ${groupName}` : undefined}
+            tabIndex={onRename ? 0 : undefined}
+            onPointerDown={drag?.onPointerDown ?? ((event) => event.stopPropagation())}
+            onPointerUp={drag?.onPointerUp ?? ((event) => event.stopPropagation())}
+            onClick={(event) => event.stopPropagation()}
+            onKeyDown={(event) => {
+              if (onRename && (event.key === "Enter" || event.key === " ")) {
+                event.stopPropagation();
+                event.preventDefault();
+                onRename(drawingId, groupName);
+              } else drag?.onKeyDown?.(event);
+            }}
           >
             {groupName}
           </text>
