@@ -251,20 +251,21 @@
   outline: 2px solid #000;
   outline-offset: -2px;
 }
-.kavla-scatter__status,
-.kavla-scatter__actions {
+.kavla-scatter__status {
   display: flex;
   align-items: center;
   gap: 8px;
   min-width: 0;
 }
-.kavla-chart__choice-footer {
-  justify-content: flex-end;
-  padding-block: 0;
+.kavla-chart__slice-choice {
+  width: 28px;
+  align-items: flex-start;
 }
-.kavla-chart__choice-footer > .kavla-scatter__status,
-.kavla-chart__choice-footer > .kavla-chart__legend {
-  display: none;
+.kavla-chart__slice-choice[data-label-side="left"] {
+  align-items: flex-end;
+}
+.kavla-chart__slice-choice[data-label-side="left"] button {
+  flex-direction: row-reverse;
 }
 .kavla-chart__compact-footer {
   position: absolute;
@@ -272,9 +273,9 @@
   background: white;
 }
 .kavla-chart__slice-choice .kavla-scatter__button {
-  min-width: 24px;
-  height: 24px;
-  padding: 0 4px;
+  min-width: 28px;
+  width: max-content;
+  padding: 0 5px;
 }
 @container (max-width: 340px) {
   .kavla-chart__slice-choice .kavla-control-label {
@@ -473,8 +474,7 @@
     gap: 6px;
     padding: 0 8px;
   }
-  .kavla-scatter__status,
-  .kavla-scatter__actions {
+  .kavla-scatter__status {
     gap: 6px;
   }
 }
@@ -574,9 +574,9 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.kavla-chart__label-editor,
-.kavla-chart__stroke-width {
+.kavla-chart__label-editor {
   position: absolute;
+  bottom: 0;
   box-sizing: border-box;
   display: flex;
   align-items: center;
@@ -587,16 +587,6 @@
   border-radius: 6px;
   z-index: 2;
   pointer-events: auto;
-}
-.kavla-chart__stroke-width {
-  bottom: 2px;
-  right: 4px;
-  max-width: calc(100% - 8px);
-  font-size: 12px;
-  font-weight: 700;
-}
-.kavla-chart__label-editor {
-  bottom: 0;
 }
 .kavla-chart__label-editor input {
   width: 100%;
