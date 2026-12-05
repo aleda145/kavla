@@ -37,7 +37,6 @@ import { Priority } from "@uwdata/mosaic-core";
 import { barAggregationLabels, type ChartShape } from "../chart-shape-types";
 import { ChartSelect } from "../ChartSelect";
 import { ActionButtonMenu, type ActionButtonOption } from "../../src/components/ActionButtonMenu";
-import { quoteSqlString } from "../../src/duckdb/sql";
 import { useTldrawScrollArea } from "../../DataSource/useTldrawScrollArea";
 import { TldrawScrollAreaIndicator } from "../../DataSource/TldrawScrollAreaIndicator";
 import { createBarQuery } from "./create-bar-query";
@@ -51,6 +50,7 @@ import { queryActionButtonClass } from "../../SQLTextArea/SQLTextAreaActionBar";
 import { SQL_RESULT_BUTTON_CLASS } from "../../SQLResultArea/sql-result-area-styles";
 import { setSQLResultSort } from "../../SQLResultArea/sql-result-sorting";
 import { executeSQLShape } from "../../SQLTextArea/executeSQLShape";
+import { toValidSqlName } from "../../util/sql";
 import { getUniqueName } from "../../util/getUniqueName";
 import { createLinkedQuery } from "../../SQLTextArea/createLinkedQuery";
 import { chartSlice, type SliceSide } from "./chart-slice";
@@ -99,7 +99,12 @@ import {
   type ChartSelection,
   type Point,
 } from "./selection";
-import { getSelectedAreaSource, queriesForSelectedArea, type ChartRowsRelation } from "../../SQLTextArea/selected-area";
+import {
+  chartRowsRelations,
+  getSelectedAreaSource,
+  queriesForSelectedArea,
+  type ChartRowsRelation,
+} from "../../SQLTextArea/selected-area";
 import { scatterSource } from "./source";
 import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
 import { ScatterMarks } from "./ScatterMarks";
@@ -211,17 +216,18 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   }, [areaValue, shape.id]);
   const { regions } = saved;
   const firstRegion = regions[0];
+  const chartRows = useMemo(() => chartRowsRelations(shape.props.name, regions), [shape.props.name, regions]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [labelEditor, setLabelEditor] = useState<{ drawingId: string; initialValue: string } | null>(null);
   const { exploredId, groupedId } = useValue(
     "chart drawing queries",
     () => {
       const queries = queriesForSelectedArea(editor, shape.id);
-      const uses = (query: SQLTextAreaShape, name: ChartRowsRelation) =>
-        getSelectedAreaSource(editor, query.props.text, query)?.relations.includes(name);
+      const uses = (query: SQLTextAreaShape, kind: ChartRowsRelation["kind"]) =>
+        getSelectedAreaSource(editor, query.props.text, query)?.bindings.some((row) => row.kind === kind);
       return {
-        exploredId: queries.find((query) => uses(query, "selected_area"))?.id,
-        groupedId: queries.find((query) => query.meta.clusterQuery === true && uses(query, "clustered_rows"))?.id,
+        exploredId: queries.find((query) => uses(query, "selection"))?.id,
+        groupedId: queries.find((query) => uses(query, "clustered"))?.id,
       };
     },
     [editor, shape.id]
@@ -879,29 +885,14 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
 
   const branchController = useRef<AbortController | null>(null);
   useEffect(() => () => branchController.current?.abort(), []);
-  function createDrawingQuery(
-    name: string,
-    relation: ChartRowsRelation,
-    options: { focus?: boolean; drawingId?: string; cluster?: string; suffix?: string } = {}
-  ) {
-    const grouped = relation === "clustered_rows" && options.cluster === undefined;
-    const where = options.cluster === undefined ? "" : `\nWHERE\n  cluster = ${quoteSqlString(options.cluster)}`;
-    const text = `SELECT\n  *\nFROM\n  ${relation}${where}`;
+  function createDrawingQuery(relation: ChartRowsRelation, focus = true) {
+    const table = /^[a-z_][a-z0-9_]*$/i.test(relation.name) ? relation.name : identifier(relation.name);
+    const text = `SELECT\n  *\nFROM\n  ${table}`;
     const id = createLinkedQuery(
       editor,
       shape.id,
-      {
-        name: getUniqueName(editor, `${name}_${options.suffix ?? (grouped ? "clustered" : "selected")}`),
-        text,
-      },
-      {
-        focus: options.focus,
-        meta: {
-          selectedAreaChartId: shape.id,
-          ...(options.drawingId ? { selectedAreaDrawingId: options.drawingId } : {}),
-          ...(grouped ? { clusterQuery: true } : {}),
-        },
-      }
+      { name: getUniqueName(editor, `${toValidSqlName(relation.name)}_query`), text },
+      { focus, meta: { selectedAreaChartId: shape.id, chartRows: relation } }
     );
     return { id, text };
   }
@@ -913,7 +904,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     }
     if (!source || !selectionCurrent) return;
     try {
-      const { id, text } = createDrawingQuery(source.name, "clustered_rows");
+      const { id, text } = createDrawingQuery(chartRows.clustered);
       const controller = new AbortController();
       branchController.current = controller;
       const result = await executeSQLShape(editor, data, id, text, controller.signal, { createMissingKnobs: false });
@@ -935,36 +926,28 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     queryOptions.push({
       key: "all",
       label: "All selected rows",
-      onSelect: () => createDrawingQuery(source.name, "selected_area"),
+      onSelect: () => createDrawingQuery(regions.length === 1 ? chartRows.selected : chartRows.allSelected),
     });
     if (regions.length > 1) {
-      const clusters = new Set<string>();
       regions.forEach((region, index) => {
-        if (region.groupName) {
-          clusters.add(region.groupName);
-          return;
-        }
+        if (region.groupName) return;
         queryOptions.push({
           key: `area:${region.drawingId}`,
           label: `Area ${index + 1}`,
-          onSelect: () =>
-            createDrawingQuery(source.name, "selected_area", {
-              drawingId: region.drawingId,
-              suffix: `area_${index + 1}`,
-            }),
+          onSelect: () => createDrawingQuery(chartRows.areas[index]),
         });
       });
-      if (clusters.size) {
+      if (chartRows.clusters.size) {
         queryOptions.push({
           key: "grouped",
           label: "All rows (with cluster column)",
           onSelect: () => void openGroupedRows(),
         });
-        for (const cluster of clusters) {
+        for (const [cluster, relation] of chartRows.clusters) {
           queryOptions.push({
             key: `cluster:${cluster}`,
             label: cluster,
-            onSelect: () => createDrawingQuery(source.name, "clustered_rows", { cluster, suffix: "cluster" }),
+            onSelect: () => createDrawingQuery(relation),
           });
         }
       }
@@ -1058,7 +1041,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     if (groupName === groupDrawing.groupName) return;
     editor.markHistoryStoppingPoint("name chart group");
     editor.run(() => {
-      if (groupName && !groupedId) createDrawingQuery(source.name, "clustered_rows", { focus: false });
+      if (groupName && !groupedId) createDrawingQuery(chartRows.clustered, false);
       // Updating the page schedules the linked query and its dependents, including on undo.
       setChartArea(
         editor,
@@ -1219,8 +1202,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       }}
     >
       <div className="kavla-scatter__header" style={{ height: headerHeight }}>
-        <strong className="kavla-scatter__title" title={source?.name ?? "Chart"}>
-          {source?.name ?? "CHART"}
+        <strong className="kavla-scatter__title" title={shape.props.name}>
+          {shape.props.name}
         </strong>
         {currentPlot?.lineBacktracks && canEditSource && (
           <button

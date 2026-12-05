@@ -4,9 +4,8 @@ import React, { memo, useMemo } from "react";
 import { getColumnTypeMutedColor } from "../util/column-colors";
 import { DuckDBDialect } from "./duckdb-dialect";
 import { useEditor, useValue, type TLShapeId } from "tldraw";
-import { getSelectedAreaReferences, hasSelectedAreaBinding } from "./selected-area";
-import { navigateToSelectedArea } from "./selected-area-navigation";
-import type { SQLTextAreaShape } from "./sql-text-area-types";
+import { getSelectedAreaReferences } from "./selected-area";
+import { navigateToSelectedArea, useSelectedAreaNames } from "./selected-area-navigation";
 import { describeKnob, findKnob, getKnobReferences, navigateToKnob } from "../Knob/knobReferences";
 import {
   createSqlNameLookup,
@@ -56,11 +55,7 @@ export const StaticSQLHighlighter = memo(
     onNavigateTable,
   }: StaticSQLHighlighterProps) => {
     const editor = useEditor();
-    const hasArea = useValue(
-      "static SQL selected area",
-      () => hasSelectedAreaBinding(editor, shapeId ? editor.getShape<SQLTextAreaShape>(shapeId) : undefined),
-      [editor, shapeId]
-    );
+    const areaNames = useSelectedAreaNames(editor, shapeId);
     const spansByLine = useMemo(() => {
       const tableNames = createSqlNameLookup(validTableNames ?? []);
       const mentionedTables = findMentionedTables(contextSql ?? sql, tableNames);
@@ -91,8 +86,8 @@ export const StaticSQLHighlighter = memo(
         });
         tokens.push({ from: reference.from, to: reference.to, knobName: reference.name });
       }
-      if (hasArea)
-        for (const reference of getSelectedAreaReferences(sql)) {
+      if (areaNames.length)
+        for (const reference of getSelectedAreaReferences(sql, areaNames)) {
           tokens = tokens.flatMap((token) => {
             if (token.to <= reference.from || token.from >= reference.to) return [token];
             return [
@@ -226,7 +221,7 @@ export const StaticSQLHighlighter = memo(
       upstreamTableNames,
       onNavigateTable,
       editor,
-      hasArea,
+      areaNames,
       shapeId,
     ]);
 

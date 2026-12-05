@@ -13,6 +13,7 @@ import {
 import { ChartShape } from "./chart-shape-types";
 import { ChartShapeProps } from "./chart-shape-props";
 import { ChartShapeMigrations } from "./chart-shape-migrations";
+import { getUniqueName } from "../util/getUniqueName";
 import { NativeChart } from "./native/NativeChart";
 
 const initialChildrenState = new Map<
@@ -81,7 +82,7 @@ export class ChartUtil extends ShapeUtil<ChartShape> {
       limit: null,
       w: 600,
       h: 400,
-      name: "chart",
+      name: getUniqueName(this.editor, "chart"),
     };
   }
 
