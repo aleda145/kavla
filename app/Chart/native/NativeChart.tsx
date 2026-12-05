@@ -214,6 +214,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   const { regions } = saved;
   const firstRegion = regions[0];
   const [focusedId, setFocusedId] = useState<string | null>(null);
+  const [labelEditor, setLabelEditor] = useState<{ drawingId: string; initialValue: string } | null>(null);
   const { exploredId, groupedId } = useValue(
     "chart drawing queries",
     () => {
@@ -602,6 +603,11 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   }, [placed, hoveredSelection, drag.draft]);
   const focused =
     (canMove || capturing) && !slice && !settingsOpen ? displayed.find((r) => r.drawingId === focusedId) : undefined;
+  const canRename =
+    canSelect &&
+    !slice &&
+    !settingsOpen &&
+    (canMove || (capturing && !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(shape.id)));
 
   useEffect(() => {
     if (!focusedId) return;
@@ -1013,7 +1019,11 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   };
   const updateProps = (props: Partial<ChartShape["props"]>) =>
     editor.updateShape<ChartShape>({ id: shape.id, type: "chart-shape", props });
-  const groupDrawing = canSelect && !drag.draft ? focused : undefined;
+  const groupDrawing = canSelect ? focused : undefined;
+  const editingLabelId = groupDrawing?.drawingId;
+  useEffect(() => {
+    if (labelEditor && labelEditor.drawingId !== editingLabelId) setLabelEditor(null);
+  }, [labelEditor, editingLabelId]);
   const selectedDrawingId = focused?.drawingId;
   useLayoutEffect(() => {
     if (!selectedDrawingId) return;
@@ -1113,6 +1123,14 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       xKind={currentPlot.xKind}
       categories={currentPlot.categories}
       handlersFor={canMove && !slice && !settingsOpen ? drag.handlersFor : undefined}
+      onRename={
+        canRename
+          ? (drawingId, name) => {
+              setFocusedId(drawingId);
+              setLabelEditor({ drawingId, initialValue: name });
+            }
+          : undefined
+      }
     />
   );
   const slicePrompt = slice && (
@@ -1308,12 +1326,16 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                     regions={regions}
                     toolbarX={drawingActionsPosition.x}
                     plotWidth={width}
+                    initialValue={labelEditor?.drawingId === groupDrawing.drawingId ? labelEditor.initialValue : null}
+                    setEditing={(open) =>
+                      setLabelEditor(open ? { drawingId: groupDrawing.drawingId, initialValue: "" } : null)
+                    }
                     save={nameDrawing}
                   />
                 )}
               </div>
             )}
-            {groupDrawing?.strokeBand && (
+            {!drag.draft && groupDrawing?.strokeBand && (
               <StrokeWidthControls
                 drawingId={groupDrawing.drawingId}
                 width={groupDrawing.strokeBand.width}
@@ -1709,24 +1731,57 @@ function DrawingLabel({
   regions,
   toolbarX,
   plotWidth,
+  initialValue,
+  setEditing,
   save,
 }: {
   drawing: ChartSelection;
   regions: ChartSelection[];
   toolbarX: number;
   plotWidth: number;
+  initialValue: string | null;
+  setEditing: (open: boolean) => void;
   save: (name: string) => void;
 }) {
-  const [editing, setEditing] = useState(false);
+  const editing = initialValue !== null;
   const button = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
+  const finished = useRef(false);
+  const savedInput = useRef(initialValue);
   useLayoutEffect(() => {
-    if (editing) input.current?.focus({ preventScroll: true });
-  }, [editing]);
+    const field = input.current;
+    if (initialValue === null || !field) return;
+    finished.current = false;
+    savedInput.current = initialValue;
+    field.focus({ preventScroll: true });
+    field.select();
 
-  function close() {
+    // The canvas can deselect the drawing on pointerdown, before the browser blurs the field.
+    const blurOutside = (event: PointerEvent) => {
+      const target = event.target;
+      if (!(target instanceof Node) || field.form?.contains(target) || button.current?.contains(target)) return;
+      const active = field.ownerDocument.activeElement;
+      if (active instanceof HTMLElement && field.form?.contains(active)) active.blur();
+    };
+    window.addEventListener("pointerdown", blurOutside, true);
+    return () => window.removeEventListener("pointerdown", blurOutside, true);
+  }, [initialValue]);
+
+  function saveInput(submit: boolean) {
+    const value = input.current?.value;
+    if (value !== undefined && (submit || value !== savedInput.current)) {
+      save(value.trim() || nextDrawingLabel(regions));
+      savedInput.current = value;
+    }
+  }
+
+  function finish(action: "submit" | "blur" | "cancel" | "remove") {
+    if (finished.current) return;
+    finished.current = true;
+    if (action === "remove") save("");
+    else if (action !== "cancel") saveInput(action === "submit");
     setEditing(false);
-    button.current?.focus({ preventScroll: true });
+    if (action !== "blur") button.current?.focus({ preventScroll: true });
   }
 
   const openLeft = toolbarX > (plotWidth - 28) / 2;
@@ -1740,7 +1795,10 @@ function DrawingLabel({
         title="Label selected area"
         aria-label="Label selected area"
         aria-expanded={editing}
-        onClick={() => setEditing(!editing)}
+        onPointerDown={(event) => {
+          if (editing) event.preventDefault();
+        }}
+        onClick={() => (editing ? finish("blur") : setEditing(true))}
       >
         <Tag size={14} aria-hidden />
       </button>
@@ -1749,33 +1807,29 @@ function DrawingLabel({
           className="kavla-chart__label-editor"
           style={{ [openLeft ? "right" : "left"]: "calc(100% + 4px)", width: Math.min(160, room - 8) }}
           onBlur={(event) => {
-            if (event.relatedTarget !== button.current && !event.currentTarget.contains(event.relatedTarget))
-              setEditing(false);
+            if (!event.currentTarget.contains(event.relatedTarget)) finish("blur");
+            else if (!finished.current) saveInput(false);
           }}
           onKeyDown={(event) => {
             if (event.key === "Escape") {
               event.stopPropagation();
-              close();
+              finish("cancel");
             }
           }}
           onSubmit={(event) => {
             event.preventDefault();
-            const typed = input.current!.value.trim();
-            save(typed || nextDrawingLabel(regions));
-            close();
+            finish("submit");
           }}
         >
-          <input ref={input} aria-label="Area label" placeholder="Type a label" />
+          <input ref={input} defaultValue={initialValue ?? ""} aria-label="Area label" placeholder="Type a label" />
           {drawing.groupName && (
             <button
               type="button"
               className="kavla-scatter__button kavla-scatter__button--icon"
               title="Remove label"
               aria-label="Remove label"
-              onClick={() => {
-                save("");
-                close();
-              }}
+              onPointerDown={(event) => event.preventDefault()}
+              onClick={() => finish("remove")}
             >
               <X size={14} aria-hidden />
             </button>

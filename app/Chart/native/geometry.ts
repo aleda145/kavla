@@ -164,6 +164,34 @@ export function selectionBounds(polygon: Point[]) {
   };
 }
 
+export function drawingLabelCenter({ polygon, holes }: Pick<ChartSelection, "polygon" | "holes">): Point {
+  const { left, right, bottom, top } = selectionBounds(polygon);
+  const center = { x: (left + right) / 2, y: (bottom + top) / 2 };
+  if (selectsPoint(center, { polygon, holes })) return center;
+
+  // A concave outline or a hole can leave the midpoint outside the drawing.
+  // Center the label in the widest filled span at the same height.
+  const crossings: number[] = [];
+  for (const ring of [polygon, ...(holes ?? [])]) {
+    let a = ring[ring.length - 1];
+    for (const b of ring) {
+      if (a.y > center.y !== b.y > center.y) crossings.push(a.x + ((center.y - a.y) * (b.x - a.x)) / (b.y - a.y));
+      a = b;
+    }
+  }
+  crossings.sort((a, b) => a - b);
+  let widest = 0;
+  for (let i = 1; i < crossings.length; i += 2) {
+    const start = Math.max(left, crossings[i - 1]);
+    const end = Math.min(right, crossings[i]);
+    if (end - start > widest) {
+      widest = end - start;
+      center.x = (start + end) / 2;
+    }
+  }
+  return center;
+}
+
 // Weight edge midpoints by their length so extra pen samples on one side do not shift the pivot.
 // Use plot pixels throughout the turn to preserve the outline's proportions on rectangular charts.
 export function rotationCenter(polygon: Point[], geometry: ReturnType<typeof chartGeometry>): Point {
