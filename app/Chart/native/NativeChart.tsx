@@ -21,8 +21,6 @@ import {
   ArrowDownLeft,
   CircleAlert,
   Contrast,
-  Minus,
-  Plus,
   Spline,
   Tag,
   Lasso,
@@ -228,6 +226,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     },
     [editor, shape.id]
   );
+  const sliceMenu = useRef<HTMLDivElement>(null);
   const [pendingSlice, setPendingSlice] = useState<PendingSlice | null>(null);
   const dismissSlice = () => {
     setPendingSlice((current) => (current === pendingSlice ? null : current));
@@ -557,6 +556,17 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   useEffect(() => {
     if (pendingSlice && !slice) dismissSlice();
   }, [pendingSlice, slice]);
+  useEffect(() => {
+    if (!slice) return;
+    const dismissOutside = (event: PointerEvent) => {
+      if (event.target instanceof Node && !sliceMenu.current?.contains(event.target)) {
+        setPendingSlice((current) => (current === slice ? null : current));
+        setHoveredSide(null);
+      }
+    };
+    document.addEventListener("pointerdown", dismissOutside, true);
+    return () => document.removeEventListener("pointerdown", dismissOutside, true);
+  }, [slice]);
   const hoveredSelection = slice?.choices.find((choice) => choice.label === hoveredSide)?.selection;
   const placed = useMemo(() => (selectionCurrent ? regions : []), [selectionCurrent, regions]);
   const canMove = useValue(
@@ -787,16 +797,16 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               };
         };
         if (drawing.type !== "geo" && !loop && !legacy) {
-          const sides = chartSlice(limitLassoVertices(polygon, 508), geometry.plot.width, geometry.plot.height);
-          const choices: PendingSlice["choices"] = (sides ?? []).map(({ label, polygon }) => ({
-            label,
-            selection: makeSelection(polygon),
-          }));
+          const stroke = limitLassoVertices(polygon, 508);
+          const sides = chartSlice(stroke, geometry.plot.width, geometry.plot.height);
           const band = strokeBandRegion(createStrokeBand(points, geometry.toAnalytical));
-          choices.push({
-            label: "Along stroke",
-            selection: { ...makeSelection(band.polygon, band.holes), strokeBand: band.strokeBand },
-          });
+          const choices: PendingSlice["choices"] = [
+            {
+              label: "Along stroke",
+              selection: { ...makeSelection(band.polygon, band.holes), strokeBand: band.strokeBand },
+            },
+            ...(sides ?? []).map(({ label, polygon }) => ({ label, selection: makeSelection(polygon) })),
+          ];
           if (!sides && polygon.some(({ x, y }) => x <= 0 || x >= 1 || y <= 0 || y >= 1)) {
             const outline = limitLassoVertices(polygon);
             if (hasSelectableArea(outline)) choices.push({ label: "Close outline", selection: makeSelection(outline) });
@@ -1098,14 +1108,16 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     setMeta({ nativeLassoError: null, nativeLassoDrawing: null });
     editor.markHistoryStoppingPoint("chart drawing deleted");
   }
-  const bounds = focused && selectionBounds(focused.polygon);
+  // Anchor the choices to the same band that becomes the selected drawing on commit.
+  const toolbarDrawing = focused ?? slice?.choices[0].selection;
+  const bounds = toolbarDrawing && selectionBounds(toolbarDrawing.polygon);
   let drawingActionsPosition;
   if (bounds && geometry) {
     const corner = geometry.fromAnalytical({ x: bounds.right, y: bounds.top });
     const left = geometry.fromAnalytical({ x: bounds.left, y: bounds.top }).x;
     drawingActionsPosition = {
       x: corner.x + 44 <= width ? corner.x + 12 : Math.max(2, left - 40),
-      y: Math.max(14, Math.min(corner.y, height - (groupDrawing ? 80 : 48))),
+      y: Math.max(14, Math.min(corner.y, height - (slice || groupDrawing ? 80 : 48))),
     };
   }
   const axes = geometry && currentPlot && (
@@ -1133,9 +1145,15 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       }
     />
   );
-  const slicePrompt = slice && (
+  const slicePrompt = slice && drawingActionsPosition && (
     <div
-      className="kavla-scatter__actions kavla-chart__slice-choice"
+      ref={sliceMenu}
+      className="kavla-chart__drawing-actions kavla-chart__slice-choice"
+      data-label-side={drawingActionsPosition.x > (width - 28) / 2 ? "left" : "right"}
+      style={{ left: drawingActionsPosition.x, top: drawingActionsPosition.y }}
+      onPointerDown={(event) => event.stopPropagation()}
+      onClick={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
       role="group"
       aria-label="Choose what the stroke selects"
       onKeyDown={(event) => {
@@ -1163,15 +1181,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
           </button>
         );
       })}
-      <button
-        type="button"
-        className="kavla-scatter__button kavla-scatter__button--icon"
-        aria-label="Keep drawing"
-        title="Keep as a canvas drawing"
-        onClick={() => dismissSlice()}
-      >
-        <X size={14} />
-      </button>
     </div>
   );
   return (
@@ -1335,29 +1344,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 )}
               </div>
             )}
-            {!drag.draft && groupDrawing?.strokeBand && (
-              <StrokeWidthControls
-                drawingId={groupDrawing.drawingId}
-                width={groupDrawing.strokeBand.width}
-                changeWidth={(width) => {
-                  if (!groupDrawing.strokeBand || !geometry || !currentPlot) return;
-                  const band = strokeBandRegion({ ...groupDrawing.strokeBand, width });
-                  updateDrawing({
-                    ...groupDrawing,
-                    ...band,
-                    ...selectionRegion(
-                      currentPlot,
-                      geometry,
-                      band.polygon,
-                      shape.props.color,
-                      groupDrawing.inverted,
-                      band.holes
-                    ),
-                  });
-                }}
-                dismiss={() => setFocusedId(null)}
-              />
-            )}
+            {slicePrompt}
             {sourceError && !currentPlot?.valid ? (
               <BrokenChart editor={editor} sourceId={shape.props.sourceShapeId} reason={sourceError} />
             ) : source &&
@@ -1404,9 +1391,9 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               )
             )}
           </div>
-          {(!compact || slice || ((firstRegion || exploredId) && canSelect)) && (
+          {(!compact || ((firstRegion || exploredId) && canSelect)) && (
             <div
-              className={`kavla-scatter__footer${slice ? " kavla-chart__choice-footer" : ""}${compact ? " kavla-chart__compact-footer" : ""}`}
+              className={`kavla-scatter__footer${compact ? " kavla-chart__compact-footer" : ""}`}
               style={{ height: compact ? undefined : controlsHeight }}
               onPointerDown={stopControlPointerDown}
             >
@@ -1459,7 +1446,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               {!compact && shape.props.color && (
                 <ChartColorLegend column={shape.props.color} groups={currentPlot?.groups ?? []} />
               )}
-              {slicePrompt}
             </div>
           )}
         </div>
@@ -1837,55 +1823,5 @@ function DrawingLabel({
         </form>
       )}
     </>
-  );
-}
-
-function StrokeWidthControls({
-  drawingId,
-  width,
-  changeWidth,
-  dismiss,
-}: {
-  drawingId: string;
-  width: number;
-  changeWidth: (width: number) => void;
-  dismiss: () => void;
-}) {
-  return (
-    <div
-      className="kavla-chart__stroke-width"
-      data-chart-drawing={drawingId}
-      role="group"
-      aria-label="Stroke selection width"
-      onPointerDown={(event) => event.stopPropagation()}
-      onClick={(event) => event.stopPropagation()}
-      onDoubleClick={(event) => event.stopPropagation()}
-      onKeyDown={(event) => {
-        event.stopPropagation();
-        if (event.key === "Escape") dismiss();
-      }}
-    >
-      <span className="kavla-control-label">Width</span>
-      <button
-        type="button"
-        className="kavla-scatter__button kavla-scatter__button--icon"
-        aria-label="Narrow selection"
-        title="Narrow selection"
-        disabled={width <= 2}
-        onClick={() => changeWidth(Math.max(2, Math.round(width / 1.5)))}
-      >
-        <Minus size={14} aria-hidden />
-      </button>
-      <button
-        type="button"
-        className="kavla-scatter__button kavla-scatter__button--icon"
-        aria-label="Widen selection"
-        title="Widen selection"
-        disabled={width >= 512}
-        onClick={() => changeWidth(Math.min(512, Math.round(width * 1.5)))}
-      >
-        <Plus size={14} aria-hidden />
-      </button>
-    </div>
   );
 }
