@@ -7,7 +7,7 @@ The right-hand action bar contains the chart types, Options, and Query. With one
 ## Data and semantics
 
 - Mosaic Core uses the document's existing CLI DuckDB session through `/api/session/compute`. There is no browser database. Charts read the prepared result view for the upstream SQL shape, preserving its native/federated query route. The view name follows the CLI's `_kavla_result_` plus first 16 SHA-256 bytes convention; changes to that backend convention must update `source.ts`.
-- Missing views use the existing result restoration helper. Its restrictions on automatic BigQuery restoration remain in effect. Dirty or running upstream queries must finish before plotting.
+- Missing plot views use the existing result restoration helper. Its restrictions on automatic BigQuery restoration remain in effect. Dirty or running upstream queries must finish before plotting. Live selection counts run against the current local source SQL with the chart’s row limit, so a saved drawing can be counted after its result view expires.
 - Explicit saved `limit` values limit the input. Each plot reads the result view once. Its counts, axis bounds, category positions, and marks all describe the same rows, including when the source uses sampling or other volatile SQL.
 - Scatter switches from observations to full-input bins above 10,000 eligible rows. A bin contains counts, not a representative sampled row. With color grouping, strip widths show group shares and logarithmic opacity shows total count. Without grouping, a logarithmic blue color scale shows count.
 - Large line charts keep first/last/min/max per horizontal pixel and null-separated run, retaining source order. Use `ORDER BY` in the source query to define line order.
