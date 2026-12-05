@@ -387,7 +387,6 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
           limit: null,
           w: 600,
           h: 400,
-          name: "chart",
         },
       });
       connectShapes(this.editor, shape.id, newShapeId);

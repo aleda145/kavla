@@ -3,7 +3,7 @@ import type { Editor, TLShapeId } from "tldraw";
 import { getSelectedAreaReferences } from "./selected-area";
 import { navigateToSelectedArea } from "./selected-area-navigation";
 
-export function createSelectedAreaEditorExtensions(editor: Editor, shapeId: TLShapeId) {
+export function createSelectedAreaEditorExtensions(editor: Editor, shapeId: TLShapeId, areaNames: string[]) {
   return [
     ViewPlugin.fromClass(
       class {
@@ -16,7 +16,7 @@ export function createSelectedAreaEditorExtensions(editor: Editor, shapeId: TLSh
         }
         build(view: EditorView) {
           return Decoration.set(
-            getSelectedAreaReferences(view.state.doc.toString()).map(({ from, to }) =>
+            getSelectedAreaReferences(view.state.doc.toString(), areaNames).map(({ from, to }) =>
               Decoration.mark({
                 class: "cm-selected-area",
                 attributes: { title: "Ctrl/Cmd+click to go to the source chart" },
