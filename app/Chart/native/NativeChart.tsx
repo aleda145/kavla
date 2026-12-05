@@ -303,7 +303,9 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     settingsRef.current?.querySelector<HTMLButtonElement>("button")?.focus();
     const closeOutside = (event: PointerEvent) => {
       const target = event.target as Node;
-      if (!settingsRef.current?.contains(target) && !settingsButton.current?.contains(target)) setSettingsOpen(false);
+      if (settingsRef.current?.contains(target)) return;
+      if (event.button === 0 && settingsButton.current?.contains(target)) return;
+      setSettingsOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
@@ -312,10 +314,11 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
         settingsButton.current?.focus();
       }
     };
-    document.addEventListener("pointerdown", closeOutside);
+    // Right-click panning consumes pointerdown during document capture.
+    window.addEventListener("pointerdown", closeOutside, true);
     document.addEventListener("keydown", escape, true);
     return () => {
-      document.removeEventListener("pointerdown", closeOutside);
+      window.removeEventListener("pointerdown", closeOutside, true);
       document.removeEventListener("keydown", escape, true);
     };
   }, [settingsOpen]);
