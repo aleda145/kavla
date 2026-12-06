@@ -106,7 +106,7 @@ import {
   queriesForSelectedArea,
   type ChartRowsRelation,
 } from "../../SQLTextArea/selected-area";
-import { scatterSource } from "./source";
+import { chartSelectionInput, hasChartQueryDrafts, scatterSource } from "./source";
 import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
 import { ScatterMarks } from "./ScatterMarks";
 import { ScatterAxes } from "./ScatterAxes";
@@ -204,7 +204,11 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     kind
   );
   const stacked = Boolean(shape.props.color && shape.props.isStacked && kind === "bar");
-  const selectionInputSQL = source?.selectionInputSQL;
+  const selectionSource = useMemo(
+    () => source && chartSelectionInput(editor, source, shape.props.limit),
+    [editor, source, shape.props.limit]
+  );
+  const selectionInputSQL = selectionSource?.sql;
   const canSelect = Boolean(selectionInputSQL) && (kind === "line" || kind === "bar" || kind === "scatter");
   const areaValue = useValue("placed chart area", () => chartAreaValue(editor, shape), [editor, shape]);
   const saved = useMemo(() => {
@@ -462,7 +466,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       current = false;
       coordinator.cancel(requests);
     };
-  }, [coordinator, requestKey, querySize.width, querySize.height, sourceState, visible]);
+  }, [coordinator, requestKey, querySize.width, querySize.height, visible]);
 
   const currentPlot = loaded?.revision === requestKey ? loaded : null;
   const autoIncludesZero =
@@ -551,7 +555,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     regions.every(
       (area) =>
         matchesPlot(area) &&
-        area.sourceRevision === source?.revision &&
+        (area.sourceRevision === source?.revision || area.sourceRevision === selectionSource?.revision) &&
         area.x.type === currentPlot?.x.type &&
         area.y.type === currentPlot?.y.type
     )
@@ -864,16 +868,17 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
 
   useEffect(() => {
     setCount(null);
-    if (!selectionCurrent || !selectionInputSQL || !visible) return;
+    if (!source || !selectionCurrent || !selectionInputSQL || !visible) return;
     const controller = new AbortController();
     let current = true;
     // Authoritative counts are always live and never use the result cache.
-    const request = coordinator.query(`SELECT count(*) AS count FROM (${selectionSQL(selectionInputSQL, regions)})`, {
-      cache: false,
-      priority: Priority.High,
-      signal: controller.signal,
-    });
-    void request.then(
+    const load = () =>
+      coordinator.query(`SELECT count(*) AS count FROM (${selectionSQL(selectionInputSQL, regions)})`, {
+        cache: false,
+        priority: Priority.High,
+        signal: controller.signal,
+      });
+    void withResultView(load, source.id, editor, runRemoteQuery, () => !controller.signal.aborted).then(
       (table) => {
         if (current) {
           setCount(Number(table.toArray()[0].count));
@@ -887,9 +892,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     return () => {
       current = false;
       controller.abort();
-      coordinator.cancel([request]);
     };
-  }, [coordinator, regions, selectionInputSQL, selectionCurrent, visible]);
+  }, [coordinator, editor, runRemoteQuery, source, regions, selectionInputSQL, selectionCurrent, visible]);
 
   const branchController = useRef<AbortController | null>(null);
   useEffect(() => () => branchController.current?.abort(), []);
@@ -923,12 +927,19 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   }
 
   const failure = sourceInfo.error ?? (source && error ? chartFailure(error) : null);
-  const canQuerySelection = selectionCurrent && !drag.draft;
+  const hasQueryDrafts = useValue(
+    "chart source drafts",
+    () => Boolean(source?.id && hasChartQueryDrafts(editor, source.id)),
+    [editor, source?.id]
+  );
+  const canQuerySelection = selectionCurrent && !drag.draft && !hasQueryDrafts;
   const queryHint = canQuerySelection
     ? "Create a query from selected rows"
-    : drag.draft
-      ? "Finish adjusting the selection to query it"
-      : "Draw a selection on the chart to query its rows";
+    : hasQueryDrafts && selectionCurrent
+      ? "Run the upstream query edits before querying the selection"
+      : drag.draft
+        ? "Finish adjusting the selection to query it"
+        : "Draw a selection on the chart to query its rows";
   const queryOptions: ActionButtonOption[] = [];
   if (canQuerySelection && source) {
     queryOptions.push({

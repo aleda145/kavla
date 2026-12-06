@@ -2,6 +2,7 @@ import type { Editor, TLShapeId } from "tldraw";
 import type { ChartShape } from "../chart-shape-types";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { buildRemoteSQLFromDag, walkSQLDag } from "../../SQLTextArea/walkSQLDag";
+import { supportsChartSelections } from "../../SQLTextArea/restoreRemoteQueryView";
 import { UpstreamChartError } from "./chart-error";
 import { identifier } from "./selection";
 import { getRemoteSourceMetadata } from "../../DataSource/remote-source-metadata";
@@ -14,54 +15,94 @@ export function scatterSource(editor: Editor, chart: ChartShape) {
   if (source.type !== "sql-text-area")
     throw new Error(`The saved source is a “${source.type}” shape. Connect a SQL query.`);
   const query = source as SQLTextAreaShape;
-  const reference = `SELECT * FROM ${identifier(query.props.name)}`;
-  const result = walkSQLDag(editor, reference);
-  if (!result.ok) throw new UpstreamChartError(result.error.message);
-  const { orderedDependencies } = result.plan;
-  // Native remote dialects cannot safely be wrapped in a DuckDB polygon query.
-  // Avoid automatically re-running potentially chargeable BigQuery queries.
-  const canSelect = !orderedDependencies.some(
-    (d) =>
-      d.type === "data-source" &&
-      !["duckdb", "csv", "parquet", "directory"].includes(getRemoteSourceMetadata(d)?.sourceType ?? "")
-  );
-  for (const dependency of orderedDependencies) {
-    if (dependency.type !== "sql-text-area") continue;
-    if (dependency.props.isRunning) return null;
-    const { error, isDirty, lastRunStats, name } = dependency.props;
-    if (!isDirty && lastRunStats) continue;
-    if (error) throw new UpstreamChartError(error, dependency.id);
-    if (!lastRunStats)
-      throw new UpstreamChartError(`No successful run is recorded for “${name}”. Run the query.`, dependency.id);
-    throw new UpstreamChartError(`The result for “${name}” is out of date. Run the query again.`, dependency.id);
-  }
-  const expanded = buildRemoteSQLFromDag(reference, orderedDependencies, editor);
+  const { error, isRunning, lastRunStats, name } = query.props;
+  if (isRunning) return null;
+  if (error) throw new UpstreamChartError(error, query.id);
+  if (!lastRunStats)
+    throw new UpstreamChartError(`No successful run is recorded for “${name}”. Run the query.`, query.id);
   // Match the CLI's existing result-view naming contract. Querying this view
   // preserves the prepared native/federated execution route and document session.
   const resultId = query.id.replaceAll("'", "''");
   const resultSQL = `SELECT * FROM query_table('_kavla_result_' || substr(sha256('${resultId}'), 1, 32))`;
   const limit = chart.props.limit;
   const rowLimit = limit === null ? "" : ` LIMIT ${Math.max(1, Math.floor(limit))}`;
-  const selectable = canSelect && !/\b(?:bigquery_query|postgres_query)\s*\(/i.test(expanded);
   return {
     id: query.id,
-    name: query.props.name,
+    name,
     sql: resultSQL + rowLimit,
-    // Live selection counts can run the same local SQL as a downstream selection query,
-    // even when a cached plot outlives the session's prepared result view.
-    selectionInputSQL: selectable ? expanded + rowLimit : null,
+    revision: JSON.stringify([query.id, lastRunStats, query.meta.nativeQueryRevision, limit]),
+    schema: query.props.outputSchema ?? [],
+  };
+}
+
+export function chartSelectionInput(
+  editor: Editor,
+  source: NonNullable<ReturnType<typeof scatterSource>>,
+  limit: number | null
+) {
+  const saved = editor.getShape<SQLTextAreaShape>(source.id)?.meta.lastQueryResult;
+  const fallback =
+    saved && typeof saved === "object" && "selectable" in saved && saved.selectable
+      ? { sql: source.sql, revision: null }
+      : null;
+  if (saved && !fallback) return null;
+  try {
+    return legacySelectionInput(editor, source, limit) ?? fallback;
+  } catch {
+    // A saved plot can still be displayed if the old selection revision cannot be recovered.
+    return fallback;
+  }
+}
+
+function legacySelectionInput(
+  editor: Editor,
+  source: NonNullable<ReturnType<typeof scatterSource>>,
+  limit: number | null
+) {
+  const reference = `SELECT * FROM ${identifier(source.name)}`;
+  const result = walkSQLDag(editor, reference);
+  if (!result.ok) return null;
+  const { orderedDependencies } = result.plan;
+  if (orderedDependencies.some((d) => d.type === "sql-text-area" && d.props.isDirty)) return null;
+  const expanded = buildRemoteSQLFromDag(reference, orderedDependencies, editor);
+  if (!supportsChartSelections(expanded, orderedDependencies)) return null;
+  return {
+    sql: source.sql,
+    // Older drawings store a revision derived from the expanded SQL.
     revision: JSON.stringify([
       expanded,
       orderedDependencies.map((d) => (d.type === "sql-text-area" ? d.props.lastRunStats : getRemoteSourceMetadata(d))),
       ...(limit === null ? [] : [limit]),
-      // Runtime and row count can be identical on two runs with different data.
-      // Preserve legacy revision strings until a query receives its first token.
       ...orderedDependencies.flatMap((d) =>
         d.type === "sql-text-area" && typeof d.meta.nativeQueryRevision === "string"
           ? [[d.id, d.meta.nativeQueryRevision]]
           : []
       ),
     ]),
-    schema: query.props.outputSchema ?? [],
   };
+}
+
+export function hasChartQueryDrafts(editor: Editor, queryId: TLShapeId) {
+  const query = editor.getShape<SQLTextAreaShape>(queryId);
+  if (!query || query.props.isDirty) return true;
+  try {
+    const result = walkSQLDag(editor, query.props.text, query.id);
+    if (
+      !result.ok ||
+      result.plan.orderedDependencies.some(
+        (d) => d.type === "sql-text-area" && (d.props.isDirty || d.props.isRunning || d.props.error)
+      )
+    )
+      return true;
+    const saved = query.meta.lastQueryResult;
+    const execution = saved && typeof saved === "object" && "execution" in saved ? saved.execution : null;
+    return Boolean(
+      execution &&
+      typeof execution === "object" &&
+      "sql" in execution &&
+      execution.sql !== buildRemoteSQLFromDag(query.props.text, result.plan.orderedDependencies, editor, query.id)
+    );
+  } catch {
+    return true;
+  }
 }

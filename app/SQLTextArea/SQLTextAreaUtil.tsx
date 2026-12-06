@@ -39,7 +39,7 @@ import {
 import { SQLTextAreaBody } from "./SQLTextAreaBody";
 import { SQLTextAreaFooter } from "./SQLTextAreaFooter";
 import { SQLTextAreaHeader } from "./SQLTextAreaHeader";
-import { clearRestoredRemoteQueryMetadata } from "./restoreRemoteQueryView";
+import { clearRestoredRemoteQueryMetadata, prepareQueryResult } from "./restoreRemoteQueryView";
 import { buildRemoteSQLFromDag, describeQueryExecution, getMissingSourceMessage, walkSQLDag } from "./walkSQLDag";
 import { getAutoExpandedSQLShapeSize } from "./sqlShapeSize";
 import { getKnobNames, getSQLKnobs, resolveKnobSQL } from "../Knob/knobSQL";
@@ -245,7 +245,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
         });
         return { success: false, error: dagWalk.error.message };
       }
-      const { executionState: currentQueryExecutionState, nextUpstreamShapeIds, orderedDependencies } = dagWalk.plan;
+      const { nextUpstreamShapeIds } = dagWalk.plan;
       if (nextUpstreamShapeIds.includes(shape.id)) {
         const error = "A query cannot read from its own output.";
         update({ error, isDirty: true });
@@ -269,6 +269,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
       }
 
       try {
+        const lastQueryResult = prepareQueryResult(this.editor, shape.id, sqlText, dagWalk.plan);
         let rowCount: number;
         let scan: QueryScan | undefined;
         let schema: { name: string; type: string }[];
@@ -276,16 +277,10 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
         setIsRemoteRunning(true);
 
         {
-          const { sourceName, sourceType, sourceNativePreview } = currentQueryExecutionState;
-          const finalSQL = buildRemoteSQLFromDag(sqlText, orderedDependencies, this.editor, shape.id);
-
           const result = await runRemoteQuery({
-            sql: finalSQL,
-            sourceName: sourceName,
-            sourceType,
+            ...lastQueryResult.execution,
             shapeId: shape.id,
             queryName: shape.props.name,
-            sourceNative: sourceNativePreview,
             onFirstPage: () => {
               if (this.editor.getShape<SQLTextAreaShape>(shape.id)?.props.showTable) ensureResultTable();
             },
@@ -302,22 +297,17 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
           this.editor.updateShape({
             id: shape.id,
             type: "sql-text-area",
-            meta: { ...completedShape.meta, nativeQueryRevision: uniqueId() },
+            meta: { ...completedShape.meta, nativeQueryRevision: uniqueId(), lastQueryResult },
+            props: {
+              isRunning: false,
+              queryStartTime: null,
+              runnerName: null,
+              outputSchema: schema,
+              stale: false,
+              columnStats: null,
+              lastRunStats: { ...(scan ? { scan } : {}), executionTime, rowCount, runnerName },
+            },
           });
-        update({
-          isRunning: false,
-          queryStartTime: null,
-          runnerName: null,
-          outputSchema: schema,
-          stale: false,
-          columnStats: null,
-          lastRunStats: {
-            ...(scan ? { scan } : {}),
-            executionTime,
-            rowCount,
-            runnerName,
-          },
-        });
         const latestShape = this.editor.getShape<SQLTextAreaShape>(shape.id);
         if (latestShape?.props.showTable) {
           await ensureResultTable();
