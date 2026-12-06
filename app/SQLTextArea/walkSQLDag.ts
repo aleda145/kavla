@@ -1,3 +1,6 @@
+import { dbtRelation } from "../Dbt/dbtCanvas";
+import { getCompiledDbtModels, getCompiledDbtQuery } from "../Dbt/dbtCompilation";
+import { resolveDbtReferences } from "../Dbt/dbtSQL";
 import type { Editor, TLShapeId } from "tldraw";
 import type { DataSourceShape } from "../DataSource/data-source-types";
 import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
@@ -44,8 +47,10 @@ export function getMissingSourceMessage(orderedDependencies: SQLDependencyShape[
   const missing = orderedDependencies.find(
     (dependency) => dependency.type === "data-source" && !getRemoteSourceMetadata(dependency)
   );
-  if (missing) return `Source "${missing.props.name}" is missing its uploaded table. Upload the file again.`;
-  return null;
+  if (!missing) return null;
+  if (dbtRelation(missing)?.source)
+    return `Source "${missing.props.name}" has no warehouse connection. Choose a connection in dbt settings.`;
+  return `Source "${missing.props.name}" is missing its uploaded table. Upload the file again.`;
 }
 
 export function describeQueryExecution(orderedDependencies: SQLDependencyShape[]): QueryExecutionState {
@@ -175,6 +180,7 @@ export function walkSQLDag(
   let dependencies: ReturnType<typeof getOrderedDependenciesForSQL>;
   try {
     dependencies = getOrderedDependenciesForSQL(editor, sqlText, shapeId);
+    if (dependencies.cycle) return { ok: false, error: { title: "Circular dependency", message: dependencies.cycle } };
     if (dependencies.orderedDependencies.some((shape) => shape.id === shapeId))
       throw new Error("A query cannot read its own output, including through a chart selection.");
     resolveSelectedAreaSQL(editor, sqlText, shapeId);
@@ -233,17 +239,18 @@ export function buildRemoteSQLFromDag(
   sqlText: string,
   orderedDependencies: SQLDependencyShape[],
   editor: Editor,
-  shapeId?: TLShapeId
+  shapeId?: TLShapeId,
+  compiled: Record<string, string> = getCompiledDbtModels(editor)
 ): string {
   const { sourceNativePreview } = describeQueryExecution(orderedDependencies);
   // Comments stay in the editor, but are removed before wrapping or sending SQL to the backend.
   const prepareQuery = (text: string, ownerId?: TLShapeId) => {
-    const sql = stripTrailingSemicolons(stripSQLComments(resolveKnobSQL(editor, text)));
+    const sql = stripTrailingSemicolons(stripSQLComments(resolveKnobSQL(editor, resolveDbtReferences(editor, text, true))));
     return resolveSelectedAreaSQL(editor, sql, ownerId);
   };
   const ctes = orderedDependencies.map((dependency) => {
     if (dependency.type === "sql-text-area")
-      return `${quoteIdentifier(dependency.props.name)} AS (${prepareQuery(dependency.props.text, dependency.id)}\n)`;
+      return `${quoteIdentifier(dependency.props.name)} AS (${prepareQuery(compiled[dependency.id] ?? dependency.props.text, dependency.id)}\n)`;
     const source = getRemoteSourceMetadata(dependency);
     if (!source) throw new Error(`Source "${dependency.props.name}" is unavailable.`);
     const percent = dependency.props.samplePercent ?? 100;
@@ -282,6 +289,6 @@ export function buildRemoteSQLFromDag(
     }
     return `${quoteIdentifier(dependency.props.name)} AS (${sourceSQL})`;
   });
-  const query = prepareQuery(sqlText, shapeId);
+  const query = prepareQuery(getCompiledDbtQuery(editor, sqlText) ?? sqlText, shapeId);
   return ctes.length ? `WITH ${ctes.join(",\n")} SELECT * FROM (${query}\n) AS kavla_query` : query;
 }

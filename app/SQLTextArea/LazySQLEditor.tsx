@@ -17,6 +17,7 @@ interface LazySQLEditorProps {
   onFormat?: (val?: string) => void;
   validator?: (sql: string) => Promise<import("./editor-validation").EditorValidationIssue | null>;
   onScrollAreaChange?: (element: HTMLElement | null) => void;
+  readOnly?: boolean;
 }
 
 const activeCodeEditor = atom<symbol | null>("Active canvas code editor", null);
@@ -30,6 +31,7 @@ export const LazySQLEditor = ({
   onFormat,
   validator,
   onScrollAreaChange,
+  readOnly = false,
 }: LazySQLEditorProps) => {
   const editor = useEditor();
   const registry = useSchemaRegistry();
@@ -138,6 +140,7 @@ export const LazySQLEditor = ({
       {isActive ? (
         <LiveCodeMirror
           shapeId={shapeId}
+          readOnly={readOnly}
           value={text}
           onChange={onChange}
           language={language}

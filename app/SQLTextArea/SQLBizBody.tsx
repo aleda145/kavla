@@ -27,6 +27,7 @@ import {
   Layers,
   ListFilter,
   Sigma,
+  SquareFunction,
   X,
   type LucideIcon,
 } from "lucide-react";
@@ -34,14 +35,18 @@ import {
   getSQLBizCardWidth,
   getSQLBizFilterPreviews,
   getSQLBizColumns,
-  getSQLBizSummary,
   getSQLBizStep,
   getSQLBizGroupLayout,
   SQL_BIZ_CARD_GAP,
   SQL_BIZ_PREVIEW_LIMIT,
   type BizOperation,
   type BizStep,
+  type BizSummary,
 } from "./sqlBizSummary";
+import type { DbtMacroShape } from "../Dbt/dbtTypes";
+import { dbtColors } from "../Dbt/dbtColors";
+import { getDbtQueryBizSummary, traceDbtBizMacros } from "../Dbt/dbtBizSummary";
+import { navigateToDbtShape } from "../Dbt/dbtMacros";
 
 import { useSchemaRegistry } from "../hooks/useSchemaRegistry";
 import { buildSqlSchemaIndex } from "./schema-index";
@@ -58,6 +63,9 @@ import { SQLBizBucketCount, SQLBizOperationStats } from "./SQLBizOperationStatsV
 import { SQLBizAnalysisControls } from "./SQLBizAnalysisControls";
 import { useTldrawScrollArea } from "../DataSource/useTldrawScrollArea";
 import { TldrawScrollAreaIndicator } from "../DataSource/TldrawScrollAreaIndicator";
+import { useSQLBizQuery } from "./useSQLBizQuery";
+import { hasBigQueryDependency } from "./sqlDependencies";
+import { walkSQLDag } from "./walkSQLDag";
 
 const sqlTextStyle: CSSProperties = {
   fontFamily: "monospace",
@@ -69,6 +77,7 @@ const sqlTextStyle: CSSProperties = {
 };
 
 const operations: Record<BizOperation, { Icon: LucideIcon; color: string }> = {
+  MACRO: { Icon: SquareFunction, color: dbtColors.surface },
   CTE: { Icon: Layers, color: "#bfdbfe" },
   READ: { Icon: Database, color: "#bfdbfe" },
   JOIN: { Icon: GitMerge, color: "#fed7aa" },
@@ -91,49 +100,148 @@ const operations: Record<BizOperation, { Icon: LucideIcon; color: string }> = {
 
 function OperationBadge({
   operation,
-  shape,
-  stats,
+  onClick,
+  title,
 }: {
   operation: BizOperation;
-  shape?: SQLTextAreaShape;
-  stats?: BizStep["stats"];
+  onClick?: () => void;
+  title?: string;
 }) {
   const { Icon, color } = operations[operation];
-  const label = operation === "CONDITIONAL" ? "CLASSIFY" : operation;
+  const label = operation === "MACRO" ? "Macro" : operation === "CONDITIONAL" ? "CLASSIFY" : operation;
+  const Tag = onClick ? "button" : "span";
   return (
-    <span style={{ display: "inline-flex", alignItems: "center", gap: 8, alignSelf: "flex-start", marginBottom: 8 }}>
-      <span
-        style={{
-          display: "inline-flex",
-          alignItems: "center",
-          gap: 4,
-          fontSize: 10,
-          lineHeight: "14px",
-          fontWeight: 800,
-          padding: "3px 6px",
-          borderRadius: 999,
-          border: "1px solid #000",
-          background: color,
-          whiteSpace: "nowrap",
-        }}
-      >
-        <Icon size={13} strokeWidth={2} aria-hidden style={{ flexShrink: 0 }} />
-        {label}
-      </span>
-      {shape && stats && "kind" in stats && stats.kind === "buckets" && (
-        <SQLBizBucketCount shape={shape} plan={stats} />
-      )}
-    </span>
+    <Tag
+      type={onClick ? "button" : undefined}
+      title={title}
+      aria-label={onClick ? title : undefined}
+      onPointerDown={onClick ? (event) => event.stopPropagation() : undefined}
+      onKeyDown={onClick ? (event) => event.stopPropagation() : undefined}
+      onClick={
+        onClick
+          ? (event) => {
+              event.stopPropagation();
+              onClick();
+            }
+          : undefined
+      }
+      className={
+        onClick
+          ? "cursor-pointer hover:brightness-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+          : undefined
+      }
+      style={{
+        display: "inline-flex",
+        alignItems: "center",
+        gap: 4,
+        fontSize: 10,
+        lineHeight: "14px",
+        fontWeight: 800,
+        marginBottom: 8,
+        alignSelf: "flex-start",
+        padding: "3px 6px",
+        borderRadius: 999,
+        border: "1px solid #000",
+        background: color,
+        color: "#000",
+        fontFamily: "inherit",
+        whiteSpace: "nowrap",
+      }}
+    >
+      <Icon size={13} strokeWidth={2} aria-hidden style={{ flexShrink: 0 }} />
+      <span className={onClick && operation !== "MACRO" ? "kavla-control-label" : undefined}>{label}</span>
+    </Tag>
   );
 }
 
-export function SQLBizBody({
+function OperationBadges({ step, analysisShape, onNavigate }: {
+  step: BizStep;
+  analysisShape?: SQLTextAreaShape;
+  onNavigate: () => void;
+}) {
+  const editor = useEditor();
+  const macros = [...new Map(step.macros?.map((macro) => [macro.shapeId, macro])).values()];
+  return (
+    <div style={{ display: "flex", alignItems: "flex-start", gap: 6, flexWrap: "wrap" }}>
+      {macros.map((macro) => (
+        <OperationBadge
+          key={macro.shapeId}
+          operation="MACRO"
+          title={`Open macro ${macro.name} · ${macro.path}`}
+          onClick={() => {
+            onNavigate();
+            navigateToDbtShape(editor, macro.shapeId);
+          }}
+        />
+      ))}
+      {(step.label !== "MACRO" || !macros.length) && <OperationBadge operation={step.label} />}
+      {analysisShape && step.stats && "kind" in step.stats && step.stats.kind === "buckets" && (
+        <SQLBizBucketCount shape={analysisShape} plan={step.stats} />
+      )}
+    </div>
+  );
+}
+
+type SQLBizProps = { text: string; shape: SQLTextAreaShape; allowAnalysis: boolean };
+
+export function SQLBizBody({ text, shape, allowAnalysis }: SQLBizProps) {
+  const editor = useEditor();
+  const traced = useValue("Biz macro calls", () => traceDbtBizMacros(editor, text), [editor, text]);
+  const query = useSQLBizQuery(traced.text, shape.id);
+  const allowCompiledAnalysis = useValue(
+    "Biz analysis for compiled SQL",
+    () => {
+      if (!allowAnalysis || query.sql === undefined) return false;
+      if (query.sql === text) return true;
+      const dag = walkSQLDag(editor, query.sql, shape.id, { skipBigQueryKnobValues: true });
+      return dag.ok && !hasBigQueryDependency(dag.plan.orderedDependencies);
+    },
+    [editor, shape.id, allowAnalysis, query.sql, text]
+  );
+  if (query.sql === undefined) {
+    return (
+      <div style={{ padding: 12, fontSize: 12, overflow: "auto", minHeight: 0 }}>
+        {query.error ? (
+          <>
+            <pre role="alert" className="text-red-700 whitespace-pre-wrap">
+              {query.error}
+            </pre>
+            <button
+              className="mt-2 px-2 py-1 border-2 border-black rounded bg-white text-black font-bold cursor-pointer"
+              onPointerDown={(event) => event.stopPropagation()}
+              onClick={(event) => {
+                event.stopPropagation();
+                query.retry();
+              }}
+            >
+              Retry
+            </button>
+          </>
+        ) : (
+          "Compiling dbt SQL…"
+        )}
+      </div>
+    );
+  }
+  return (
+    <SQLBizPipeline
+      text={query.sql}
+      shape={shape}
+      allowAnalysis={allowCompiledAnalysis}
+      summary={getDbtQueryBizSummary(query.sql, traced.traces)}
+    />
+  );
+}
+
+export function SQLBizPipeline({
   text,
   shape,
+  summary,
   allowAnalysis,
 }: {
   text: string;
-  shape: SQLTextAreaShape;
+  shape: SQLTextAreaShape | DbtMacroShape;
+  summary: BizSummary;
   allowAnalysis: boolean;
 }) {
   const registry = useSchemaRegistry();
@@ -177,7 +285,6 @@ export function SQLBizBody({
       renderIdentifier={renderIdentifier}
     />
   );
-  const summary = getSQLBizSummary(text);
   const container = useRef<HTMLDivElement | null>(null);
   const scrollArea = useTldrawScrollArea();
   const setScrollRef = useCallback(
@@ -395,8 +502,16 @@ export function SQLBizBody({
             </>
           ) : (
             <>
-              <OperationBadge operation={step.label} shape={shape} stats={allowAnalysis ? step.stats : undefined} />
-              {step.filter ? (
+              <OperationBadges
+                step={step}
+                analysisShape={shape.type === "sql-text-area" && allowAnalysis ? shape : undefined}
+                onNavigate={() => {
+                  cancelHoverTimer();
+                  setDetail(null);
+                  setPinned(null);
+                }}
+              />
+              {step.filter && !step.macros?.length && shape.type === "sql-text-area" ? (
                 <FilterCounts
                   shape={shape}
                   plan={step.filter}
@@ -405,7 +520,7 @@ export function SQLBizBody({
                   highlight={highlight}
                   allowAnalysis={allowAnalysis}
                 />
-              ) : step.filterCards?.length ? (
+              ) : step.filterCards?.length && !step.macros?.length ? (
                 <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
                   {getSQLBizFilterPreviews(step).map(({ card, index }) => (
                     <div key={index} style={{ display: "flex", flexDirection: "column" }}>
@@ -419,7 +534,7 @@ export function SQLBizBody({
               ) : (
                 <>
                   <BizCardText step={step} highlight={highlight} />
-                  {allowAnalysis && step.stats && (
+                  {allowAnalysis && shape.type === "sql-text-area" && step.stats && (
                     <SQLBizOperationStats shape={shape} plan={step.stats} highlight={highlight} />
                   )}
                 </>
@@ -535,7 +650,6 @@ export function SQLBizBody({
           step={pinnedStep}
           pinned
           shape={shape}
-          text={text}
           allowAnalysis={allowAnalysis}
           highlight={highlight}
           onClose={() => setPinned(null)}
@@ -549,7 +663,6 @@ export function SQLBizBody({
           step={activeStep}
           pinned={false}
           shape={shape}
-          text={text}
           allowAnalysis={allowAnalysis}
           highlight={highlight}
           onClose={() => setDetail(null)}
@@ -681,7 +794,6 @@ function OperationPopup({
   step,
   pinned,
   shape,
-  text,
   allowAnalysis,
   highlight,
   onClose,
@@ -691,8 +803,7 @@ function OperationPopup({
   detail: OperationDetail;
   step: BizStep;
   pinned: boolean;
-  shape: SQLTextAreaShape;
-  text: string;
+  shape: SQLTextAreaShape | DbtMacroShape;
   allowAnalysis: boolean;
   highlight: (sql: string) => ReactNode;
   onClose: () => void;
@@ -717,6 +828,7 @@ function OperationPopup({
   );
   const formattedDetail = useMemo(() => {
     if (!step) return { sql: "", error: null };
+    if (shape.type === "dbt-macro" && /\{[{%#]/.test(step.detail)) return { sql: step.detail, error: null };
     try {
       return {
         sql: format(step.detail, {
@@ -737,7 +849,7 @@ function OperationPopup({
     } catch (error) {
       return { sql: step.detail, error: error instanceof Error ? error.message : String(error) };
     }
-  }, [step]);
+  }, [step, shape.type]);
 
   return createPortal(
     <SQLPopupHoverContext.Provider value={{ onPointerEnter, onPointerLeave }}>
@@ -781,61 +893,73 @@ function OperationPopup({
         }}
       >
         <div style={{ display: "flex", alignItems: "flex-start", justifyContent: "space-between", gap: 12 }}>
-          <OperationBadge operation={step.label} shape={shape} stats={allowAnalysis ? step.stats : undefined} />
+          <OperationBadges
+            step={step}
+            analysisShape={shape.type === "sql-text-area" && allowAnalysis ? shape : undefined}
+            onNavigate={onClose}
+          />
           <span style={{ display: "flex", gap: 8 }}>
-            <span
-              title={
-                extraction.enabled
-                  ? extraction.direction === "upstream"
-                    ? "Extracts Upstream"
-                    : "Extract Downstream"
-                  : extraction.reason
-              }
-            >
-              <button
-                type="button"
-                disabled={!extraction.enabled || extracting}
-                aria-busy={extracting}
-                aria-label={extraction.enabled ? `Extract ${extraction.direction}` : "Extract"}
-                aria-describedby={extraction.enabled ? undefined : `${tooltipId}-extraction`}
-                className="h-7 px-2 rounded border-2 border-black bg-white text-xs font-bold cursor-pointer hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed"
-                onClick={async (event) => {
-                  event.stopPropagation();
-                  if (!extraction?.enabled || extracting) return;
-                  try {
-                    const extracted = await extractSQLBizOperation(editor, shape.id, detail.path, text, data);
-                    addToast({
-                      title: `Extracted to ${extracted.name}`,
-                      severity: "success",
-                      actions: [
-                        {
-                          label: "Go to query",
-                          type: "primary",
-                          onClick: () => {
-                            const bounds = editor.getShapePageBounds(extracted.id);
-                            if (!bounds) return;
-                            editor.select(extracted.id);
-                            editor.zoomToBounds(bounds, {
-                              targetZoom: editor.getZoomLevel(),
-                              animation: { duration: 250 },
-                            });
-                          },
-                        },
-                      ],
-                    });
-                    onClose();
-                  } catch (error) {
-                    addToast({
-                      title: "Could not extract operation",
-                      description: error instanceof Error ? error.message : String(error),
-                      severity: "error",
-                    });
-                  }
-                }}
+            {shape.type === "sql-text-area" && (
+              <span
+                title={
+                  extraction.enabled
+                    ? extraction.direction === "upstream"
+                      ? "Extracts Upstream"
+                      : "Extract Downstream"
+                    : extraction.reason
+                }
               >
-                {extracting ? "Extracting…" : "Extract"}
-              </button>
-            </span>
+                <button
+                  type="button"
+                  disabled={!extraction.enabled || extracting}
+                  aria-busy={extracting}
+                  aria-label={extraction.enabled ? `Extract ${extraction.direction}` : "Extract"}
+                  aria-describedby={extraction.enabled ? undefined : `${tooltipId}-extraction`}
+                  className="h-7 px-2 rounded border-2 border-black bg-white text-xs font-bold cursor-pointer hover:bg-gray-100 disabled:opacity-40 disabled:cursor-not-allowed"
+                  onClick={async (event) => {
+                    event.stopPropagation();
+                    if (!extraction?.enabled || extracting) return;
+                    try {
+                      const extracted = await extractSQLBizOperation(
+                        editor,
+                        shape.id,
+                        detail.path,
+                        shape.props.text,
+                        data
+                      );
+                      addToast({
+                        title: `Extracted to ${extracted.name}`,
+                        severity: "success",
+                        actions: [
+                          {
+                            label: "Go to query",
+                            type: "primary",
+                            onClick: () => {
+                              const bounds = editor.getShapePageBounds(extracted.id);
+                              if (!bounds) return;
+                              editor.select(extracted.id);
+                              editor.zoomToBounds(bounds, {
+                                targetZoom: editor.getZoomLevel(),
+                                animation: { duration: 250 },
+                              });
+                            },
+                          },
+                        ],
+                      });
+                      onClose();
+                    } catch (error) {
+                      addToast({
+                        title: "Could not extract operation",
+                        description: error instanceof Error ? error.message : String(error),
+                        severity: "error",
+                      });
+                    }
+                  }}
+                >
+                  {extracting ? "Extracting…" : "Extract"}
+                </button>
+              </span>
+            )}
             {pinned && (
               <button
                 type="button"
@@ -848,13 +972,14 @@ function OperationPopup({
             )}
           </span>
         </div>
-        {!extraction.enabled && (
+        {shape.type === "sql-text-area" && !extraction.enabled && (
           <span id={`${tooltipId}-extraction`} className="sr-only">
             {extraction.reason}
           </span>
         )}
         {step.scope && <div style={{ marginTop: 4, color: "#000" }}>{step.scope}</div>}
-        {!filterPlan && (
+        {step.macros && <div style={{ fontSize: 10, fontWeight: 800, margin: "8px 0" }}>COMPILED SQL</div>}
+        {(!filterPlan || step.macros?.length) && (
           <pre
             style={{
               ...sqlTextStyle,
@@ -870,7 +995,7 @@ function OperationPopup({
             {formattedDetail.error}
           </pre>
         )}
-        {step.filter && (
+        {shape.type === "sql-text-area" && step.filter && (
           <FilterCounts
             shape={shape}
             plan={step.filter}
@@ -880,7 +1005,7 @@ function OperationPopup({
             allowAnalysis={allowAnalysis}
           />
         )}
-        {allowAnalysis && step.stats && (
+        {allowAnalysis && shape.type === "sql-text-area" && step.stats && (
           <SQLBizOperationStats shape={shape} plan={step.stats} popup highlight={highlight} />
         )}
       </div>

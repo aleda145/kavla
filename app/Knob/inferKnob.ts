@@ -1,7 +1,7 @@
 import type { Editor, TLShapeId } from "tldraw";
 import type { LocalServerContextType } from "../client/localServer/types";
 import { getColumnAnalysisType } from "../src/duckdb/column-stats-sql";
-import { buildRemoteSQLFromDag, walkSQLDag } from "../SQLTextArea/walkSQLDag";
+import { prepareCanvasSQL } from "../SQLTextArea/prepareCanvasSQL";
 import { randomUUID } from "../util/randomUUID";
 import { mapKnobParameters } from "./knobSQL";
 import type { KnobShape } from "./knob-types";
@@ -111,10 +111,7 @@ export async function inferKnob(
   signal: AbortSignal,
   queryId?: TLShapeId
 ): Promise<Partial<KnobShape["props"]>> {
-  const plan = walkSQLDag(editor, columnQuery, queryId);
-  if (!plan.ok) throw new Error(plan.error.message);
-  const { orderedDependencies, executionState } = plan.plan;
-  const input = buildRemoteSQLFromDag(columnQuery, orderedDependencies, editor, queryId);
+  const { executionState, sql: input } = await prepareCanvasSQL(editor, columnQuery, signal, queryId);
   const requestId = `knob-options:${randomUUID()}`;
   const cancel = () => data.cancelRemoteQuery(requestId);
   signal.addEventListener("abort", cancel, { once: true });
