@@ -245,7 +245,12 @@ export async function extractSQLBizOperation(
       props: { ...checked.original.props, name: checked.upstreamName, text: checked.upstreamSQL },
     };
     // Execute the proposed pipeline before creating shapes or reconnecting arrows.
-    const rewrittenSQL = buildRemoteSQLFromDag(checked.outputSQL, [...outputRun.orderedDependencies, upstream], editor, shapeId);
+    const rewrittenSQL = buildRemoteSQLFromDag(
+      checked.outputSQL,
+      [...outputRun.orderedDependencies, upstream],
+      editor,
+      shapeId
+    );
     const outputResult = await run(rewrittenSQL, outputRun.executionState);
     assertUnchanged();
     const plan = getSQLBizExtractionPlan(editor, shapeId, stepPath, {
