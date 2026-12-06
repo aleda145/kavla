@@ -309,6 +309,7 @@ func (s *Server) handleDeleteUpload(w http.ResponseWriter, r *http.Request) {
 func (s *Server) handleCompute(w http.ResponseWriter, r *http.Request) {
 	var request struct {
 		SQL       string                `json:"sql"`
+		Chart     bool                  `json:"chart"`
 		TableName string                `json:"tableName"`
 		Columns   []engine.WidgetColumn `json:"columns"`
 		Rows      [][]interface{}       `json:"rows"`
@@ -355,6 +356,10 @@ func (s *Server) handleCompute(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer reader.Release()
+	if request.Chart {
+		s.writeChartArrow(w, ctx, reader, started)
+		return
+	}
 	s.writeQueryArrow(w, ctx, reader, "Query", started)
 }
 

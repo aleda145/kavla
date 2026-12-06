@@ -77,6 +77,7 @@ import { useSelectionDrag } from "./useSelectionDrag";
 import {
   ChartConfigurationError,
   RepeatedBarKeysError,
+  TooManyBarsError,
   loadChartData,
   chartYLabel,
   isNumericColumn,
@@ -1338,6 +1339,32 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
             {slicePrompt}
             {sourceError && !currentPlot?.valid ? (
               <BrokenChart editor={editor} sourceId={shape.props.sourceShapeId} reason={sourceError} />
+            ) : source && kind === "bar" && error instanceof TooManyBarsError ? (
+              <div className="kavla-scatter__message kavla-chart__group-bars" onPointerDown={stopControlPointerDown}>
+                <strong>{error.message}</strong>
+                {error.canClearColor ? (
+                  <>
+                    <span>
+                      {barAggregation === "none"
+                        ? "Clear Color, then group repeated X values in SQL."
+                        : "Clear Color to show fewer bars."}
+                    </span>
+                    <div>
+                      <button
+                        type="button"
+                        className="kavla-scatter__button"
+                        disabled={editor.getIsReadonly() || editor.isShapeOrAncestorLocked(shape.id)}
+                        onKeyDown={(event) => event.stopPropagation()}
+                        onClick={() => updateProps({ color: null })}
+                      >
+                        Clear color
+                      </button>
+                    </div>
+                  </>
+                ) : (
+                  <span>Choose another X column or group the data in SQL.</span>
+                )}
+              </div>
             ) : source &&
               barAggregation === "none" &&
               (error instanceof RepeatedBarKeysError || (shape.props.x && !shape.props.y)) ? (

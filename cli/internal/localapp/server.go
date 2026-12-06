@@ -1645,6 +1645,42 @@ func writeArrowResult(w http.ResponseWriter, reader array.RecordReader) (rows, s
 	return encodeArrowResult(resultWriter{w: w}, reader)
 }
 
+const maxChartBytes = 20 << 20
+
+var errChartTooLarge = errors.New("Chart data exceeds 20 MiB. Choose different columns or narrow the source query.")
+
+type chartArrowBuffer struct {
+	bytes.Buffer
+}
+
+func (b *chartArrowBuffer) Write(p []byte) (int, error) {
+	if len(p) > maxChartBytes-b.Len() {
+		return 0, errChartTooLarge
+	}
+	return b.Buffer.Write(p)
+}
+
+func (s *Server) writeChartArrow(w http.ResponseWriter, ctx context.Context, reader array.RecordReader, started time.Time) {
+	// Commit the response only after the complete Arrow stream fits. A partial
+	// stream could otherwise be decoded as a chart with silently missing rows.
+	var payload chartArrowBuffer
+	rows, size, err := encodeArrowResult(&payload, reader)
+	if errors.Is(err, errChartTooLarge) {
+		writeAPIError(w, http.StatusUnprocessableEntity, errChartTooLarge)
+		return
+	}
+	if err != nil {
+		writeAPIError(w, http.StatusInternalServerError, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/vnd.apache.arrow.stream")
+	w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+	if _, err := (resultWriter{w: w}).Write(payload.Bytes()); err != nil {
+		panic(http.ErrAbortHandler)
+	}
+	s.logCLIOutput("%sChart query finished in %s (%d rows, %d result bytes sent)", compute.QueryLogPrefix(ctx), time.Since(started).Round(time.Millisecond), rows, size)
+}
+
 func encodeArrowResult(w io.Writer, reader array.RecordReader) (rows, size int64, err error) {
 	payload := &responsePayload{Writer: w}
 	writer := ipc.NewWriter(payload, ipc.WithSchema(reader.Schema()))
