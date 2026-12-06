@@ -1,8 +1,8 @@
-import { clearRestoredRemoteQueryMetadata } from "./restoreRemoteQueryView";
+import { clearRestoredRemoteQueryMetadata, prepareQueryResult } from "./restoreRemoteQueryView";
 import { createShapeId, uniqueId, type Editor, type TLShapeId, type TLShapePartial } from "tldraw";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import type { LocalServerContextType } from "../client/localServer/types";
-import { walkSQLDag, buildRemoteSQLFromDag } from "./walkSQLDag";
+import { walkSQLDag } from "./walkSQLDag";
 import { connectShapes, setShapeUpstreamConnections } from "../util/shapeConnections";
 import { dispatchSQLShapeRunStarted, dispatchSQLShapeRunFinished, type SQLShapeRunResult } from "./sqlShapeRun";
 import { ensureQueryKnobs } from "../Knob/createKnobs";
@@ -28,7 +28,7 @@ export async function executeSQLShape(
   const started = Date.now();
   const plan = walkSQLDag(editor, sql, id);
   if (!plan.ok) throw new Error(plan.error.message);
-  const { executionState, orderedDependencies, nextUpstreamShapeIds } = plan.plan;
+  const { nextUpstreamShapeIds } = plan.plan;
   if (nextUpstreamShapeIds.includes(id))
     throw new Error("A query cannot read from its own output. Reference an upstream source or query instead.");
   const runnerName = "CLI";
@@ -61,11 +61,9 @@ export async function executeSQLShape(
   let result: SQLShapeRunResult;
   try {
     signal.throwIfAborted();
+    const lastQueryResult = prepareQueryResult(editor, id, sql, plan.plan);
     const output = await data.runRemoteQuery({
-      sql: buildRemoteSQLFromDag(sql, orderedDependencies, editor, id),
-      sourceName: executionState.sourceName,
-      sourceType: executionState.sourceType,
-      sourceNative: executionState.sourceNativePreview,
+      ...lastQueryResult.execution,
       shapeId: id,
       queryName: shape.props.name,
       includeSampleRows: options.includeSampleRows,
@@ -77,7 +75,7 @@ export async function executeSQLShape(
     if (current.props.text !== sql)
       throw new Error("The query was edited while it was running; run the edited query again.");
     update({
-      meta: { ...current.meta, nativeQueryRevision: uniqueId() },
+      meta: { ...current.meta, nativeQueryRevision: uniqueId(), lastQueryResult },
       props: {
         outputSchema: output.schema,
         columnStats: null,

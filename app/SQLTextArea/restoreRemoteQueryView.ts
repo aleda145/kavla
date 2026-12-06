@@ -3,8 +3,9 @@ import type { Editor } from "tldraw";
 import type { LocalServerContextType } from "../client/localServer/types";
 import { MissingQueryResultError } from "../client/localServer/types";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
-import { buildRemoteSQLFromDag, walkSQLDag } from "./walkSQLDag";
-import { hasBigQueryDependency } from "./sqlDependencies";
+import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
+import { buildRemoteSQLFromDag, walkSQLDag, type SQLDagExecutionPlan } from "./walkSQLDag";
+import { hasBigQueryDependency, type SQLDependencyShape } from "./sqlDependencies";
 
 export interface RestoredRemoteQueryMetadata {
   rowCount: number;
@@ -14,6 +15,72 @@ export interface RestoredRemoteQueryMetadata {
 
 const pendingRestorations = new Map<string, Promise<RestoredRemoteQueryMetadata>>();
 const restoredMetadata = new Map<string, RestoredRemoteQueryMetadata>();
+const bigQueryRestoreMessage =
+  "This BigQuery result is not loaded. Kavla does not rerun BigQuery queries automatically because they may incur costs. Run the query manually to load it.";
+
+export function supportsChartSelections(sql: string, dependencies: SQLDependencyShape[]) {
+  // Generated selection queries wrap the source in DuckDB SQL.
+  return (
+    !/\b(?:bigquery_query|postgres_query)\s*\(/i.test(sql) &&
+    !dependencies.some(
+      (d) =>
+        d.type === "data-source" &&
+        !["duckdb", "csv", "parquet", "directory"].includes(getRemoteSourceMetadata(d)?.sourceType ?? "")
+    )
+  );
+}
+
+export function prepareQueryResult(
+  editor: Editor,
+  queryId: SQLTextAreaShape["id"],
+  text: string,
+  plan: SQLDagExecutionPlan
+) {
+  const { executionState, orderedDependencies } = plan;
+  const sql = buildRemoteSQLFromDag(text, orderedDependencies, editor, queryId);
+  return {
+    execution: {
+      sql,
+      ...(executionState.sourceName ? { sourceName: executionState.sourceName } : {}),
+      sourceType: executionState.sourceType,
+      sourceNative: executionState.sourceNativePreview,
+    },
+    hasBigQuery: hasBigQueryDependency(orderedDependencies) || /\bbigquery_query\s*\(/i.test(sql),
+    selectable: supportsChartSelections(sql, orderedDependencies),
+  };
+}
+
+function savedQueryResult(editor: Editor, query: SQLTextAreaShape) {
+  const saved = query.meta.lastQueryResult;
+  if (saved && typeof saved === "object" && "execution" in saved) {
+    const execution = saved.execution;
+    if (!execution || typeof execution !== "object" || !("sql" in execution) || typeof execution.sql !== "string")
+      throw new MissingQueryResultError();
+    return {
+      execution: {
+        sql: execution.sql,
+        sourceName: typeof execution.sourceName === "string" ? execution.sourceName : undefined,
+        sourceType: typeof execution.sourceType === "string" ? execution.sourceType : null,
+        sourceNative: execution.sourceNative === true,
+      },
+      hasBigQuery: saved.hasBigQuery === true || /\bbigquery_query\s*\(/i.test(execution.sql),
+    };
+  }
+  if (query.props.isDirty) {
+    throw new MissingQueryResultError(
+      "The saved result is unavailable and this query has edits. Run the query to load a result."
+    );
+  }
+  const dag = walkSQLDag(editor, query.props.text, query.id, { skipBigQueryKnobValues: true });
+  if (!dag.ok) throw new Error(dag.error.message);
+  if (hasBigQueryDependency(dag.plan.orderedDependencies)) throw new MissingQueryResultError(bigQueryRestoreMessage);
+  if (dag.plan.orderedDependencies.some((d) => d.type === "sql-text-area" && d.props.isDirty)) {
+    throw new MissingQueryResultError(
+      "The saved result is unavailable and its upstream SQL has edits. Run the query to load a result."
+    );
+  }
+  return prepareQueryResult(editor, query.id, query.props.text, dag.plan);
+}
 
 export function getRestoredRemoteQueryMetadata(shapeId: string): RestoredRemoteQueryMetadata | null {
   return restoredMetadata.get(shapeId) ?? null;
@@ -37,30 +104,14 @@ export function restoreRemoteQueryView(
     if (!currentShape) {
       throw new Error("The query for this result no longer exists.");
     }
-    if (currentShape.props.isDirty || !currentShape.props.lastRunStats) {
-      throw new MissingQueryResultError(
-        "This result is not loaded, and its query has changed since the last run. Run the query manually to load it."
-      );
-    }
-
-    const dagWalk = walkSQLDag(editor, currentShape.props.text, currentShape.id, { skipBigQueryKnobValues: true });
-    if (!dagWalk.ok) {
-      throw new Error(dagWalk.error.message);
-    }
-
-    const { executionState, orderedDependencies } = dagWalk.plan;
-    if (hasBigQueryDependency(orderedDependencies)) {
-      throw new MissingQueryResultError(
-        "This BigQuery result is not loaded. Kavla does not rerun BigQuery queries automatically because they may incur costs. Run the query manually to load it."
-      );
-    }
+    if (!currentShape.props.lastRunStats || currentShape.props.isRunning || currentShape.props.error)
+      throw new MissingQueryResultError();
+    const { hasBigQuery, execution } = savedQueryResult(editor, currentShape);
+    if (hasBigQuery) throw new MissingQueryResultError(bigQueryRestoreMessage);
     const result = await runRemoteQuery({
-      sql: buildRemoteSQLFromDag(currentShape.props.text, orderedDependencies, editor, currentShape.id),
-      sourceName: executionState.sourceName,
-      sourceType: executionState.sourceType,
+      ...execution,
       shapeId: currentShape.id,
       queryName: currentShape.props.name,
-      sourceNative: executionState.sourceNativePreview,
       restore: true,
     });
     if (backendRevision.get() !== revision)
