@@ -22,6 +22,8 @@ import { useEffect, useState } from "react";
 import { validateBackendQuery } from "../client/backendCompute";
 import { ShapeEngineTabs } from "../util/ShapeEngineTabs";
 import { InheritedSourceSample } from "../DataSource/InheritedSourceSample";
+import { ShapeStatusTabs } from "../util/ShapeStatusTabs";
+import { markDownstreamQueriesStale } from "../util/shapeQueryStatus";
 import {
   type EditorValidationIssue,
   issueFromMessage,
@@ -252,11 +254,6 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
         return { success: false, error };
       }
       const runnerName = "CLI";
-      setShapeUpstreamConnections(
-        this.editor,
-        shape.id,
-        nextUpstreamShapeIds.map((shapeId) => shapeId as TLShapeId)
-      );
 
       if (markRunning) {
         update({
@@ -297,13 +294,17 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
         }
 
         const executionTime = Date.now() - startTime;
-        const completedShape = this.editor.getShape<SQLTextAreaShape>(shape.id);
-        if (completedShape)
-          this.editor.updateShape({
-            id: shape.id,
-            type: "sql-text-area",
-            meta: { ...completedShape.meta, nativeQueryRevision: uniqueId() },
-          });
+        const currentShape = this.editor.getShape<SQLTextAreaShape>(shape.id);
+        if (!currentShape) throw new Error("The query shape was removed.");
+        if (currentShape.props.text !== sqlText)
+          throw new Error("The query was edited while it was running; run the edited query again.");
+        setShapeUpstreamConnections(this.editor, shape.id, nextUpstreamShapeIds as TLShapeId[]);
+        markDownstreamQueriesStale(this.editor, shape.id);
+        this.editor.updateShape({
+          id: shape.id,
+          type: "sql-text-area",
+          meta: { nativeQueryRevision: uniqueId() },
+        });
         update({
           isRunning: false,
           queryStartTime: null,
@@ -470,6 +471,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
         <ShapeEngineTabs tabs={queryExecutionState.tabs} style={{ position: "absolute", top: -46, left: 0, right: 0 }}>
           <InheritedSourceSample editor={this.editor} shapeId={shape.id} />
         </ShapeEngineTabs>
+        <ShapeStatusTabs editor={this.editor} shapeId={shape.id} />
         <div
           style={{
             display: "flex",
