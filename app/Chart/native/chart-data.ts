@@ -70,7 +70,7 @@ export async function loadChartData(
   if (!props.x || !yField) throw new ChartConfigurationError("Choose X and Y columns below.");
   for (const field of [props.x, yField, props.color].filter((v): v is string => v !== null)) {
     if (!source.schema.some((column) => column.name === field))
-      throw new ChartConfigurationError(`Column “${field}” is no longer available. Choose a new column below.`);
+      throw new ChartConfigurationError(`Column “${field}” is no longer available. Choose a new column.`);
   }
   const xKind = xKindFor(props.x, source.schema.find((c) => c.name === props.x)!.type, kind as ChartKind);
   const stacked = Boolean(props.color && props.isStacked && kind === "bar");

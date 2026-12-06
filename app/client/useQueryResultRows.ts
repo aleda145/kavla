@@ -11,6 +11,7 @@ export interface QueryResultRows {
   columnTypes: Record<string, string>;
   data: Record<string, unknown>[];
   error: string | null;
+  errorCause?: unknown;
   isLoading: boolean;
   isTruncated: boolean;
 }
@@ -107,6 +108,7 @@ export function useQueryResultRows({
         if (!cancelled) {
           setResult({
             ...EMPTY_RESULT,
+            errorCause: error,
             error: error instanceof Error ? error.message : String(error),
           });
         }

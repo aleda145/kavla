@@ -6,16 +6,19 @@ import { restoreRemoteQueryView } from "../../SQLTextArea/restoreRemoteQueryView
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { guessChartOptions, type HeuristicResult } from "../chart-heuristics";
 import { normalizeChartRow } from "../chartOptions";
+import { chartFailure, UpstreamChartError } from "./chart-error";
 import { BrokenChart } from "./BrokenChart";
 import type { scatterSource } from "./source";
 
 export function AutoChartSuggestion({
   editor,
+  errorFooter,
   source,
   limit,
   onApply,
 }: {
   editor: Editor;
+  errorFooter: HTMLDivElement | null;
   source: NonNullable<ReturnType<typeof scatterSource>>;
   limit: number | null;
   onApply: (options: HeuristicResult) => void;
@@ -24,9 +27,13 @@ export function AutoChartSuggestion({
   const restore = useCallback(async () => {
     const query = editor.getShape<SQLTextAreaShape>(source.id);
     if (!query) throw new Error("The query for this chart no longer exists.");
-    await restoreRemoteQueryView(editor, query, runRemoteQuery);
+    try {
+      await restoreRemoteQueryView(editor, query, runRemoteQuery);
+    } catch (error) {
+      throw new UpstreamChartError(error instanceof Error ? error.message : String(error));
+    }
   }, [editor, source.id, runRemoteQuery]);
-  const { data, columns, error, isLoading } = useQueryResultRows({
+  const { data, columns, error, errorCause, isLoading } = useQueryResultRows({
     sourceShapeId: source.id,
     sourceTableName: source.name,
     schema: source.schema,
@@ -37,7 +44,7 @@ export function AutoChartSuggestion({
   });
   const suggestion = useMemo(() => guessChartOptions(data, columns), [data, columns]);
 
-  if (error) return <BrokenChart editor={editor} sourceId={source.id} reason={error} />;
+  if (error) return <BrokenChart editor={editor} failure={chartFailure(errorCause ?? error)} footer={errorFooter} />;
   if (isLoading)
     return (
       <div role="status" className="kavla-scatter__message">

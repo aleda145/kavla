@@ -41,6 +41,7 @@ import { useTldrawScrollArea } from "../../DataSource/useTldrawScrollArea";
 import { TldrawScrollAreaIndicator } from "../../DataSource/TldrawScrollAreaIndicator";
 import { createBarQuery } from "./create-bar-query";
 import type { GroupBarsBy } from "./bar-query";
+import { chartFailure, type ChartFailure, UpstreamChartError } from "./chart-error";
 import { BrokenChart } from "./BrokenChart";
 import { AutoChartSuggestion } from "./AutoChartSuggestion";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
@@ -75,7 +76,6 @@ import {
 } from "./geometry";
 import { useSelectionDrag } from "./useSelectionDrag";
 import {
-  ChartConfigurationError,
   RepeatedBarKeysError,
   TooManyBarsError,
   loadChartData,
@@ -143,8 +143,6 @@ type PendingSlice = {
   choices: { label: StrokeChoice; selection: ChartSelection }[];
 };
 
-class ChartSourceError extends Error {}
-
 function stopControlPointerDown(event: React.PointerEvent<HTMLDivElement>) {
   if (event.target instanceof Element && event.target.closest("button, [role='menu']")) {
     event.stopPropagation();
@@ -163,11 +161,11 @@ async function withResultView<T>(
   } catch (error) {
     if (!isCurrent() || !/_kavla_result_[a-f0-9]+.*does not exist/is.test(message(error))) throw error;
     const sourceShape = editor.getShape<SQLTextAreaShape>(sourceId);
-    if (!sourceShape) throw new ChartSourceError("The source query no longer exists.");
+    if (!sourceShape) throw new Error("The source query no longer exists.");
     try {
       await restoreRemoteQueryView(editor, sourceShape, runRemoteQuery);
     } catch (restoreError) {
-      throw new ChartSourceError(message(restoreError));
+      throw new UpstreamChartError(message(restoreError));
     }
     if (!isCurrent()) throw error;
     return await load();
@@ -186,13 +184,13 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       try {
         return JSON.stringify({ source: scatterSource(editor, shape) });
       } catch (error) {
-        return JSON.stringify({ error: message(error) });
+        return JSON.stringify({ error: chartFailure(error) });
       }
     },
     [editor, shape.props.sourceShapeId, shape.props.limit]
   );
   const sourceInfo = useMemo(
-    () => JSON.parse(sourceState) as { source?: ReturnType<typeof scatterSource>; error?: string },
+    () => JSON.parse(sourceState) as { source?: ReturnType<typeof scatterSource>; error?: ChartFailure },
     [sourceState]
   );
   const source = sourceInfo.source;
@@ -266,6 +264,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   const controlsHeight = compact ? 0 : 28 + (shape.props.color ? 24 : 0);
   const [exporting, setExporting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [errorFooter, setErrorFooter] = useState<HTMLDivElement | null>(null);
   const settingsId = useId();
   const settingsRef = useRef<HTMLDivElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
@@ -923,7 +922,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     }
   }
 
-  const sourceError = sourceInfo.error || (source && error instanceof ChartSourceError ? error.message : null);
+  const failure = sourceInfo.error ?? (source && error ? chartFailure(error) : null);
   const canQuerySelection = selectionCurrent && !drag.draft;
   const queryHint = canQuerySelection
     ? "Create a query from selected rows"
@@ -968,13 +967,12 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     () => currentPlot && chartHighlights(currentPlot, highlightRegions, previewKey),
     [currentPlot, highlightRegions, previewKey]
   );
-  const errorText = sourceError || (source && error?.message);
   let plotMessage: string | null = null;
-  if (source && error && !sourceError) plotMessage = error.message;
-  else if (currentPlot?.total === 0) plotMessage = "No rows returned.";
+  if (currentPlot?.total === 0) plotMessage = "No rows returned.";
   else if (currentPlot && !currentPlot.valid) plotMessage = "No rows can be plotted with these axes and scales.";
   else if (source && hasAxes && !currentPlot) plotMessage = "Plotting…";
-  const chartNotice = selectionError || saved.error || columnStatsError || (currentPlot?.valid ? errorText : null);
+  const chartNotice =
+    selectionError || saved.error || columnStatsError || (currentPlot?.valid ? failure?.message : null);
   const autoRenderer = useMemo(() => {
     let shapes = 0;
     for (const mark of currentPlot?.marks ?? []) {
@@ -1204,7 +1202,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
         width: shape.props.w,
         height: shape.props.h,
         border: "4px solid black",
-        borderRadius: 12,
         background: "white",
         boxSizing: "border-box",
         pointerEvents: "all",
@@ -1337,9 +1334,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               </div>
             )}
             {slicePrompt}
-            {sourceError && !currentPlot?.valid ? (
-              <BrokenChart editor={editor} sourceId={shape.props.sourceShapeId} reason={sourceError} />
-            ) : source && kind === "bar" && error instanceof TooManyBarsError ? (
+            {source && kind === "bar" && error instanceof TooManyBarsError ? (
               <div className="kavla-scatter__message kavla-chart__group-bars" onPointerDown={stopControlPointerDown}>
                 <strong>{error.message}</strong>
                 {error.canClearColor ? (
@@ -1367,7 +1362,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               </div>
             ) : source &&
               barAggregation === "none" &&
-              (error instanceof RepeatedBarKeysError || (shape.props.x && !shape.props.y)) ? (
+              (error instanceof RepeatedBarKeysError || (!error && shape.props.x && !shape.props.y)) ? (
               <div className="kavla-scatter__message kavla-chart__group-bars" onPointerDown={stopControlPointerDown}>
                 <strong>{shape.props.y ? "Multiple rows per bar" : "Choose Y or count rows"}</strong>
                 <span>
@@ -1392,8 +1387,11 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                     ))}
                 </div>
               </div>
+            ) : failure && !currentPlot?.valid ? (
+              <BrokenChart editor={editor} failure={failure} footer={errorFooter} />
             ) : visible && source && !shape.props.x && !shape.props.y ? (
               <AutoChartSuggestion
+                errorFooter={errorFooter}
                 key={JSON.stringify([source.id, source.revision])}
                 editor={editor}
                 source={source}
@@ -1403,7 +1401,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
             ) : (
               plotMessage && (
                 <div role="status" className="kavla-scatter__message">
-                  {error instanceof ChartConfigurationError && <strong>Check chart settings</strong>}
                   {plotMessage}
                 </div>
               )
@@ -1575,6 +1572,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
           </button>
         )}
       </div>
+      <div ref={setErrorFooter} />
       {settingsOpen &&
         createPortal(
           <div
