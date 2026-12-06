@@ -20,7 +20,7 @@ export function VisualizationProvider({ children, documentId }: { children: Reac
           const response = await backendRequest("/api/session/compute", {
             method: "POST",
             headers: { "Content-Type": "application/json", Accept: "application/vnd.apache.arrow.stream" },
-            body: JSON.stringify({ sql }),
+            body: JSON.stringify({ sql, chart: true }),
             signal,
           });
           if (!response.headers.get("Content-Type")?.includes("application/vnd.apache.arrow"))

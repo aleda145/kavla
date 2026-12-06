@@ -5,6 +5,12 @@ import type { Mark } from "./ScatterMarks";
 import { Query, bin2d, column, count, m4, verbatim } from "@uwdata/mosaic-sql";
 
 export class RepeatedBarKeysError extends Error {}
+const maxBars = 10_000;
+export class TooManyBarsError extends Error {
+  constructor(readonly canClearColor: boolean) {
+    super(`More than ${maxBars.toLocaleString()} bars`);
+  }
+}
 export class ChartConfigurationError extends Error {}
 
 export type ChartKind = "scatter" | "line" | "bar";
@@ -128,8 +134,18 @@ export async function loadChartData(
       : "count(*) FILTER (WHERE NOT coalesce(eligible, false))";
   const repeatedKeys =
     barAggregation === "none" ? "EXISTS (SELECT 1 FROM positioned GROUP BY vx, g HAVING count(*) > 1)" : "false";
+  // With aggregation, each eligible observation is already one bar or stack segment.
+  // Raw rows may share a key and still fit once the user chooses an aggregation.
+  let barOverflow = "false";
+  if (kind === "bar") {
+    barOverflow =
+      barAggregation === "none"
+        ? `(SELECT count(*) > ${maxBars} FROM (SELECT vx, g FROM runs WHERE eligible GROUP BY vx, g LIMIT ${maxBars + 1}))`
+        : `valid > ${maxBars}`;
+  }
   const statsSQL = `SELECT
     ${repeatedKeys} AS repeated_bar_keys, ${totalSQL} AS total, count(*) FILTER (WHERE eligible) AS valid,
+    ${barOverflow} AS bar_overflow,
     min(vx) FILTER (WHERE eligible) AS xmin, max(vx) FILTER (WHERE eligible) AS xmax,
     min(least(yt, ${stacked ? "y0" : "yt"})) FILTER (WHERE eligible) AS ymin,
     max(greatest(yt, ${stacked ? "y0" : "yt"})) FILTER (WHERE eligible) AS ymax,
@@ -148,7 +164,7 @@ export async function loadChartData(
   let common = `${base},
     stats AS (${statsSQL}),
     visible AS (SELECT v.*, ${coordinate("vx", xlo, xhi, xLog)} AS nx, ${coordinate("yt", ylo, yhi, yLog)} AS ny,
-      valid > ${pointBudget} AS large FROM runs v CROSS JOIN stats WHERE eligible AND NOT repeated_bar_keys)`;
+      valid > ${pointBudget} AS large FROM runs v CROSS JOIN stats WHERE eligible AND NOT repeated_bar_keys AND NOT bar_overflow)`;
 
   const coloredScatter = kind === "scatter" && Boolean(props.color);
   if (props.color) {
@@ -215,7 +231,8 @@ export async function loadChartData(
   // Scatter and line selections use every key. Bar axes need only the labeled ticks.
   const categoryFilter =
     kind === "bar"
-      ? `CROSS JOIN stats WHERE cid % greatest(1, ceil(category_count / ${Math.max(2, Math.floor(options.width / 90))})::BIGINT) = 0`
+      ? `CROSS JOIN stats WHERE NOT bar_overflow AND NOT repeated_bar_keys
+          AND cid % greatest(1, ceil(category_count / ${Math.max(2, Math.floor(options.width / 90))})::BIGINT) = 0`
       : "";
   const plotSQL = `${common}, marks AS (${marksSQL}),
     chart_rows AS (
@@ -231,6 +248,11 @@ export async function loadChartData(
     .orderby("part", "ord");
   const records = (await query(plotQuery)).toArray();
   const stats = records[0];
+  if (stats.bar_overflow) {
+    throw new TooManyBarsError(
+      Boolean(props.color && props.color !== props.x && Number(stats.category_count) <= maxBars)
+    );
+  }
   if (stats.repeated_bar_keys) throw new RepeatedBarKeysError("Multiple source rows per bar.");
   const total = Number(stats.total);
   const valid = Number(stats.valid);
