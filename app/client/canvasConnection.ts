@@ -23,11 +23,6 @@ export function canvasApiURL(path: string): string {
   if (path.startsWith("/api/")) return `${canvasPath}${path}`;
   return path;
 }
-// Per-page storage also keeps a disconnected editor's unsent changes separate
-// from a replacement editor in another tab. The archive is the load authority.
-export function canvasPersistenceKey(): string {
-  return `kavla-canvas:${canvasPath}:${clientId}`;
-}
 export function editorToken(): string | null {
   return token;
 }
@@ -108,7 +103,7 @@ export function connectCanvas(transfer = false): void {
     token = null;
     snapshots.delete("editor:save-request");
     if (stopped) return;
-    publish("disconnected", "Connection lost. Your local changes are kept while Kavla reconnects.");
+    publish("disconnected", "Connection lost. Unsent changes stay in this tab while Kavla reconnects.");
     // Retry a lost connection normally; a save-and-open action is never replayed.
     retryTimer = setTimeout(() => connectCanvas(), 1500);
   };
