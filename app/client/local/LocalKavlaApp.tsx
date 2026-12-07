@@ -3,9 +3,9 @@ import { registerAutoPlacement } from "../canvas/autoPlacement";
 import { parseRecoverableCanvas } from "./parseRecoverableCanvas";
 import { getAgentRuns, isAgentRunActive, cancelAgentRun } from "../localServer/agentRuns";
 import {
-  canvasPersistenceKey,
   connectCanvas,
   disconnectCanvas,
+  editorToken,
   saveAndOpenCanvas,
   getCanvasConnection,
   subscribeRuntimeEvents,
@@ -589,13 +589,14 @@ function SessionLifecycle({ session }: { session: KavlaLocalSession | null }) {
 
   useEffect(() => {
     const beforeUnload = (event: BeforeUnloadEvent) => {
-      if ((!isDocumentDirty && !hasPendingBackendOperations()) || navigationCommittedRef.current) return;
+      if (!editorToken() || navigationCommittedRef.current) return;
+      if (!documentDirtyRef.current && !hasPendingBackendOperations()) return;
       event.preventDefault();
       event.returnValue = "";
     };
     window.addEventListener("beforeunload", beforeUnload);
     return () => window.removeEventListener("beforeunload", beforeUnload);
-  }, [isDocumentDirty]);
+  }, []);
 
   useEffect(() => {
     const handleSave = async (event: KeyboardEvent) => {
@@ -610,6 +611,10 @@ function SessionLifecycle({ session }: { session: KavlaLocalSession | null }) {
   useEffect(() => {
     const handlePageHide = () => {
       if (loadingDocumentRef.current || !loadedRef.current) return;
+      if (!editorToken()) {
+        disconnectCanvas();
+        return;
+      }
       void stageCurrentCanvas()
         .catch((error) => console.error("Could not stage Kavla canvas before closing", error))
         .then(() => closeLocalSession())
@@ -855,7 +860,6 @@ function LocalCanvasMount({
     <AgentChatLayout>
       <VisualizationProvider documentId={session?.documentId ?? null}>
         <Tldraw
-          persistenceKey={canvasPersistenceKey()}
           onMount={(editor) => void onMount(editor)}
           shapeUtils={localShapeUtils}
           bindingUtils={bindingUtils}
@@ -885,7 +889,7 @@ function CanvasUnavailable({
   const [mode, setMode] = useState<"load" | "new" | null>(null);
   return (
     <div className="fixed inset-0 z-[1000] flex items-center justify-center bg-[#f8f7f4]/95 p-8">
-      <div className="max-w-xl rounded-xl border-4 border-black bg-yellow-100 p-6 shadow-[6px_6px_0_0_#000]">
+      <div className="max-h-full max-w-xl overflow-y-auto rounded-xl border-4 border-black bg-yellow-100 p-6 shadow-[6px_6px_0_0_#000]">
         <h1 className="mb-2 text-xl font-black">Canvas unavailable</h1>
         <p className="font-mono text-sm">{message}</p>
         <div className="mt-4 flex flex-wrap gap-3">
