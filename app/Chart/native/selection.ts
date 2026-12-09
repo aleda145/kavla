@@ -61,7 +61,7 @@ export function coordinateSQL(axis: Axis, qualifier = "observation"): string {
   return normalizedSQL(axis, `CAST(${identifier(qualifier)}.${identifier(axis.field)} AS DOUBLE)`);
 }
 
-function normalizedSQL(axis: Axis, value: string): string {
+export function normalizedSQL(axis: Axis, value: string): string {
   const transform = (n: number) => (axis.type === "log" ? Math.log(n) : n);
   const lo = transform(axis.domain[0]);
   const span = transform(axis.domain[1]) - lo;

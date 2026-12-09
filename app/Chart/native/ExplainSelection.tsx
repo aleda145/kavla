@@ -20,7 +20,7 @@ import {
   type SelectionSearch,
 } from "./explain-selection";
 import type { SearchStage } from "./selection-search-session";
-import type { Point } from "./selection";
+import { selectionFilterPreview } from "./SelectionFilterPreview";
 import "./native-scatter.css";
 
 type Props = {
@@ -29,7 +29,6 @@ type Props = {
   relation: ChartRowsRelation;
   queryId?: TLShapeId;
   plot?: RefObject<HTMLDivElement | null>;
-  project?: (point: Point) => Point;
   onApply: (sourceId: TLShapeId, sql: string) => void;
 };
 
@@ -77,7 +76,7 @@ type Snapshot = ReturnType<typeof selectionSnapshot>;
 type Choice = { rule: Explanation; predicate: string };
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 
-export function ExplainSelection({ editor, chartId, relation, queryId, plot, project, onApply }: Props) {
+export function ExplainSelection({ editor, chartId, relation, queryId, plot, onApply }: Props) {
   const { coordinator, selectionSearch } = useVisualizationSession();
   const justIcons = useJustIcons();
   const dialogId = useId();
@@ -86,8 +85,10 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, pro
   const [choices, setChoices] = useState<Choice[]>([]);
   const [stage, setStage] = useState<SearchStage | null>(null);
   const [error, setError] = useState("");
-  const [hover, setHover] = useState<Explanation | null>(null);
-  const [points, setPoints] = useState<Awaited<ReturnType<typeof previewRule>>>([]);
+  const [previewedRule, setPreviewedRule] = useState<Explanation | null>(null);
+  const activeRule = open && !error ? (previewedRule ?? choices[0]?.rule) : null;
+  const previewCache = useMemo(() => new Map<Explanation, Awaited<ReturnType<typeof previewRule>>>(), [snapshot]);
+  const [previewLoading, setPreviewLoading] = useState(false);
   const [previewError, setPreviewError] = useState("");
   const panel = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -95,7 +96,7 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, pro
   useEffect(() => {
     setOpen(false);
     setSnapshot(null);
-    setHover(null);
+    setPreviewedRule(null);
     return () => request.current?.abort();
   }, [selectionSearch]);
 
@@ -103,7 +104,7 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, pro
     request.current?.abort();
     setOpen(false);
     setSnapshot(null);
-    setHover(null);
+    setPreviewedRule(null);
     if (focus) trigger.current?.focus({ preventScroll: true });
   }
   useEscapeKey(close, open);
@@ -114,7 +115,7 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, pro
     const controller = new AbortController();
     request.current = controller;
     setOpen(true);
-    setHover(null);
+    setPreviewedRule(null);
     setChoices([]);
     setError("");
     setStage("Sampling rows…");
@@ -149,7 +150,7 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, pro
       request.current?.abort();
       setSnapshot(null);
       setChoices([]);
-      setHover(null);
+      setPreviewedRule(null);
       setStage(null);
       setError("The selection or source changed. Search again to check the current rows.");
     });
@@ -177,27 +178,43 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, pro
   }
 
   useEffect(() => {
-    setPoints([]);
     setPreviewError("");
-    if (!open || !plot || !snapshot || !hover || exactSelectionFilter(hover)) return;
+    setPreviewLoading(false);
+    if (!activeRule || !snapshot) return;
+    const state = selectionFilterPreview(editor);
+    const cached = previewCache.get(activeRule);
+    let current = { chartId, bounds: activeRule.bounds, marks: cached ?? [] };
+    state.set(current);
     const controller = new AbortController();
-    const timer = setTimeout(() => {
-      const query = async (sql: string) =>
-        (await coordinator.query(sql, { signal: controller.signal, cache: false })).toArray();
-      void previewRule(query, snapshot.search.input, snapshot.search.regions[0], hover.qualified).then(
-        (result) => {
-          if (!controller.signal.aborted) setPoints(result);
-        },
-        (err) => {
-          if (!controller.signal.aborted) setPreviewError(message(err));
-        }
-      );
-    }, 100);
+    const needsMarks = !cached && !(activeRule.bounds && exactSelectionFilter(activeRule));
+    setPreviewLoading(needsMarks);
+    const timer = needsMarks
+      ? setTimeout(async () => {
+          try {
+            const marks = await previewRule(
+              async (sql) => (await coordinator.query(sql, { signal: controller.signal, cache: false })).toArray(),
+              snapshot.search,
+              activeRule
+            );
+            if (controller.signal.aborted) return;
+            previewCache.set(activeRule, marks);
+            if (state.get() === current) {
+              current = { ...current, marks };
+              state.set(current);
+            }
+          } catch (err) {
+            if (!controller.signal.aborted) setPreviewError(message(err));
+          } finally {
+            if (!controller.signal.aborted) setPreviewLoading(false);
+          }
+        }, 100)
+      : undefined;
     return () => {
       clearTimeout(timer);
       controller.abort();
+      if (state.get() === current) state.set(null);
     };
-  }, [open, hover, plot, snapshot, coordinator]);
+  }, [activeRule, snapshot, editor, chartId, previewCache, coordinator]);
 
   useLayoutEffect(() => {
     if (!open || !panel.current || !trigger.current) return;
@@ -305,10 +322,9 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, pro
                 <div
                   className="kavla-chart__rule"
                   key={choice.predicate}
-                  onPointerEnter={() => setHover(choice.rule)}
-                  onPointerLeave={() => setHover(null)}
-                  onFocus={() => setHover(choice.rule)}
-                  onBlur={() => setHover(null)}
+                  data-previewing={activeRule === choice.rule}
+                  onPointerEnter={() => setPreviewedRule(choice.rule)}
+                  onFocus={() => setPreviewedRule(choice.rule)}
                 >
                   {exactSelectionFilter(choice.rule) ? (
                     <strong>Exact match</strong>
@@ -326,32 +342,11 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, pro
                   </button>
                 </div>
               ))}
-            {plot && hover && !exactSelectionFilter(hover) && (
-              <span>
-                ○ Missed · + Extra
-                {Math.max(hover.selected - hover.matched, hover.extra) > 250 ? " · Up to 250 of each shown" : ""}
-              </span>
-            )}
+            {activeRule && !exactSelectionFilter(activeRule) && <span>○ Missed · + Extra</span>}
+            {previewLoading && <span role="status">Drawing preview…</span>}
             {previewError && <span role="status">{previewError}</span>}
           </div>,
           document.body
-        )}
-      {open &&
-        points.length > 0 &&
-        plot?.current &&
-        project &&
-        createPortal(
-          <svg className="kavla-chart__rule-preview" aria-hidden>
-            {points.map((point, index) => {
-              const { x, y } = project(point);
-              return point.missed ? (
-                <circle key={index} cx={x} cy={y} r={5} fill="none" stroke="#dc2626" strokeWidth={2} />
-              ) : (
-                <path key={index} d={`M${x - 5} ${y}h10 M${x} ${y - 5}v10`} stroke="#0369a1" strokeWidth={2.5} />
-              );
-            })}
-          </svg>,
-          plot.current
         )}
     </>
   );

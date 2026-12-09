@@ -43,6 +43,7 @@ import { createBarQuery } from "./create-bar-query";
 import type { GroupBarsBy } from "./bar-query";
 import { BrokenChart } from "./BrokenChart";
 import { ExplainSelection } from "./ExplainSelection";
+import { SelectionFilterPreview } from "./SelectionFilterPreview";
 import { AutoChartSuggestion } from "./AutoChartSuggestion";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { useData } from "../../client/useLocalServer";
@@ -1295,6 +1296,9 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 ) : (
                   axes
                 )}
+                {kind === "scatter" && selectionCurrent && (
+                  <SelectionFilterPreview editor={editor} chartId={shape.id} geometry={geometry} />
+                )}
               </>
             )}
             {focused && drawingActionsPosition && (
@@ -1344,7 +1348,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                       chartId={shape.id}
                       relation={{ name: chartRows.selected.name, kind: "selection", drawingId: focused.drawingId }}
                       plot={plotElement}
-                      project={geometry.fromAnalytical}
                       onApply={(sourceId, text) => {
                         createLinkedQuery(editor, sourceId, {
                           name: getUniqueName(editor, `${toValidSqlName(shape.props.name)}_filter`),

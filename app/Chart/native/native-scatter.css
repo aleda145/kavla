@@ -612,8 +612,7 @@
   display: grid;
   gap: 4px;
 }
-.kavla-chart__rule:hover,
-.kavla-chart__rule:focus-within {
+.kavla-chart__rule[data-previewing="true"] {
   background: #e2e8f0;
 }
 .kavla-chart__rule-preview {

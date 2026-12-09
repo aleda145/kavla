@@ -1,8 +1,16 @@
 import { quoteSqlString } from "../../src/duckdb/quoting.ts";
-import { identifier, observationCoordinates, selectionPredicate, type ChartSelection } from "./selection.ts";
+import {
+  chartValueSQL,
+  identifier,
+  normalizedSQL,
+  observationCoordinates,
+  selectionPredicate,
+  type ChartSelection,
+} from "./selection.ts";
 import { ordered, clauseCost, type Column, type Candidate } from "./selection-ranking.ts";
 
 export type Query = (sql: string) => Promise<Record<string, unknown>[]>;
+export type FilterBounds = { left: number; right: number; bottom: number; top: number };
 export type Explanation = {
   sql: string;
   qualified: string;
@@ -10,6 +18,7 @@ export type Explanation = {
   selected: number;
   matched: number;
   extra: number;
+  bounds: FilterBounds | null;
 };
 const sampleSize = 768;
 
@@ -48,8 +57,43 @@ export type SelectionSearch = {
 };
 type RankSample = (sql: string, columns: Column[], axes: string[]) => Promise<Candidate[]>;
 
+function membershipSQL({ regions, clusterLabel }: SelectionSearch, x: string, y: string) {
+  const area = regions[0];
+  const membership = regions.map((region) =>
+    area.series ? selectionPredicate(region, x, y) : selectionPredicate(region)
+  );
+  // Clustered rows take the first matching named outline in drawing order.
+  return clusterLabel === undefined
+    ? membership.join(" OR ")
+    : `CASE ${regions.map((region, i) => `WHEN ${membership[i]} THEN ${region.groupName === clusterLabel}`).join(" ")} ELSE false END`;
+}
+
+// Project literal cuts with the same DuckDB casts and scales used to plot observations.
+function boundsSQL(rule: Candidate, area: ChartSelection) {
+  if (!rule.ranges) return null;
+  const bounds = ["0", "1", "0", "1"];
+  for (const [i, axis] of [area.x, area.y].entries()) {
+    const range = rule.ranges.find((part) => part.field === axis.field);
+    if (!range) continue;
+    const kind = i === 0 && area.series && area.series.kind !== "bar" ? area.series.xKind : "number";
+    if ("category" in range) {
+      if (i !== 0 || !area.series || area.series.kind === "bar" || area.series.xKind !== "category") return null;
+      const index = area.series.categories.indexOf(range.category);
+      if (index < 0) return null;
+      const left = axis.domain[0] + index;
+      bounds[0] = normalizedSQL(axis, String(left));
+      bounds[1] = normalizedSQL(axis, String(left + 1));
+      continue;
+    }
+    if (kind === "category" || (kind === "time") !== /^(DATE|TIMESTAMP)/i.test(range.type)) return null;
+    if (range.low !== null) bounds[2 * i] = normalizedSQL(axis, chartValueSQL(range.low, kind));
+    if (range.high !== null) bounds[2 * i + 1] = normalizedSQL(axis, chartValueSQL(range.high, kind));
+  }
+  return bounds;
+}
+
 export async function explainSelection(query: Query, search: SelectionSearch, rankSample: RankSample) {
-  const { input, regions, schema, clusterLabel } = search;
+  const { input, regions, schema } = search;
   const area = regions[0];
   if (!area) return [];
   const axes = [area.x.field, area.y.field];
@@ -58,14 +102,7 @@ export async function explainSelection(query: Query, search: SelectionSearch, ra
   );
   if (!columns.length) return [];
   const { x, y, from, visible } = plotRows(input, area);
-  const membership = regions.map((region) =>
-    area.series ? selectionPredicate(region, x, y) : selectionPredicate(region)
-  );
-  // Clustered rows take the first matching named outline in drawing order.
-  const hit =
-    clusterLabel === undefined
-      ? membership.join(" OR ")
-      : `CASE ${regions.map((region, i) => `WHEN ${membership[i]} THEN ${region.groupName === clusterLabel}`).join(" ")} ELSE false END`;
+  const hit = membershipSQL(search, x, y);
   const fields = columns.map(({ name }, i) => `observation.${identifier(name)} AS f${i}`);
   const projected = columns.map(({ type }, i) =>
     ordered.test(type)
@@ -91,7 +128,9 @@ export async function explainSelection(query: Query, search: SelectionSearch, ra
     count(*) FILTER (WHERE visible AND NOT hit AND p${i}) AS e${i},
     count(*) FILTER (WHERE visible IS NOT TRUE AND p${i}) = 0 AS plottable${i}`
   );
-  const [row] = await query(`SELECT count(*) FILTER (WHERE hit) AS selected, ${counts.join(", ")}
+  const bounds = rules.map((rule) => boundsSQL(rule, area));
+  const projections = bounds.flatMap((cuts, i) => cuts?.map((cut, j) => `${cut} AS bound${i}_${j}`) ?? []);
+  const [row] = await query(`SELECT count(*) FILTER (WHERE hit) AS selected, ${[...counts, ...projections].join(", ")}
     FROM (SELECT ${hit} AS hit, (${visible}) AS visible, ${flags.join(", ")} FROM ${from}) verified`);
   const selected = Number(row.selected);
   const verified = rules
@@ -99,7 +138,24 @@ export async function explainSelection(query: Query, search: SelectionSearch, ra
       const matched = Number(row[`m${i}`]);
       const extra = Number(row[`e${i}`]);
       const quality = matched / (selected + extra) - rule.length * clauseCost;
-      return { ...rule, selected, matched, extra, quality, allMatchesPlottable: Boolean(row[`plottable${i}`]) };
+      const cuts = bounds[i]?.map((_, j) => Number(row[`bound${i}_${j}`] ?? NaN));
+      const projected = cuts?.every(Number.isFinite)
+        ? {
+            left: Math.max(0, cuts[0]),
+            right: Math.min(1, cuts[1]),
+            bottom: Math.max(0, cuts[2]),
+            top: Math.min(1, cuts[3]),
+          }
+        : null;
+      return {
+        ...rule,
+        selected,
+        matched,
+        extra,
+        quality,
+        bounds: projected,
+        allMatchesPlottable: Boolean(row[`plottable${i}`]),
+      };
     })
     .filter((rule) => rule.matched > 0);
   verified.sort(
@@ -127,13 +183,30 @@ export function exactSelectionFilter(rule: Explanation) {
   return rule.selected > 0 && rule.matched === rule.selected && rule.extra === 0;
 }
 
-export async function previewRule(query: Query, input: string, area: ChartSelection, rule: string) {
-  const { x, y, from, visible } = plotRows(input, area);
+export async function previewRule(query: Query, search: SelectionSearch, rule: Explanation) {
+  const { x, y, from, visible } = plotRows(search.input, search.regions[0]);
+  // A geometric overlay already shows all predictions. Other filters need their actual marks.
+  if (rule.bounds && exactSelectionFilter(rule)) return [];
+  const exact = exactSelectionFilter(rule);
+  const hit = exact ? "TRUE" : membershipSQL(search, x, y);
+  const include = exact ? "prediction" : rule.bounds ? "hit <> prediction" : "hit OR prediction";
+  // Bound the overlay size without discarding isolated matches on large plots.
+  const markCount = rule.extra + rule.selected - (rule.bounds ? rule.matched : 0);
+  const group = markCount > 4096;
+  const coordinates = group
+    ? "min(x) AS x0, max(x) AS x1, min(y) AS y0, max(y) AS y1"
+    : "x AS x0, x AS x1, y AS y0, y AS y1";
   const rows = await query(`WITH compared AS (
-    SELECT ${x} AS x, ${y} AS y, ${selectionPredicate(area, x, y)} AS hit,
-      coalesce((${rule}), false) AS prediction
+    SELECT ${x} AS x, ${y} AS y, ${hit} AS hit, coalesce((${rule.qualified}), false) AS prediction
     FROM ${from} WHERE ${visible}
-  ) SELECT x, y, hit FROM compared WHERE hit <> prediction
-    QUALIFY row_number() OVER (PARTITION BY hit) <= 250`);
-  return rows.map((row) => ({ x: Number(row.x), y: Number(row.y), missed: Boolean(row.hit) }));
+  ) SELECT ${coordinates}, hit, prediction
+    FROM compared WHERE ${include}
+    ${group ? "GROUP BY least(63, floor(x * 64)), least(63, floor(y * 64)), hit, prediction" : ""}`);
+  return rows.map((row) => ({
+    x0: Number(row.x0),
+    x1: Number(row.x1),
+    y0: Number(row.y0),
+    y1: Number(row.y1),
+    kind: !row.prediction ? ("missed" as const) : row.hit ? ("match" as const) : ("extra" as const),
+  }));
 }

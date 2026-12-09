@@ -1,7 +1,9 @@
 import { quoteIdentifier as identifier, quoteSqlString } from "../../src/duckdb/quoting.ts";
 
 export type Column = { name: string; type: string };
-type Atom = { column: number; sql: string; axis: boolean; bits: Uint32Array };
+type AxisRange =
+  { field: string; type: string; low: string | null; high: string | null } | { field: string; category: string | null };
+type Atom = { column: number; sql: string; axis: boolean; bits: Uint32Array; range?: AxisRange };
 type Rule = { atoms: Atom[]; bits: Uint32Array; score: number };
 export const ordered =
   /^(U?(?:TINYINT|SMALLINT|INTEGER|INT\d*|BIGINT|HUGEINT)|FLOAT\d*|DOUBLE|REAL|DECIMAL|NUMERIC|DATE|TIMESTAMP\w*)\b/i;
@@ -50,14 +52,15 @@ export function rankRules(rows: Record<string, unknown>[], columns: Column[], ax
     const field = identifier(name);
     const values = rows.map((row) => row[`v${col}`] as string | null);
     const single: Rule[] = [];
-    function add(sql: string, matches: (index: number) => boolean) {
+    function add(sql: string, matches: (index: number) => boolean, range?: AxisRange) {
       const bits = new Uint32Array(words);
       for (let i = 0; i < rows.length; i++) if (matches(i)) bits[i >>> 5] |= 1 << (i % 32);
-      const atom = { column: col, sql, axis: axes.has(name), bits };
+      const atom = { column: col, sql, axis: axes.has(name), bits, range };
       const quality = score(bits);
       if (quality > 0) single.push({ atoms: [atom], bits, score: quality });
     }
-    if (values.some((v, i) => v === null && rows[i].hit)) add(`${field} IS NULL`, (i) => values[i] === null);
+    if (values.some((v, i) => v === null && rows[i].hit))
+      add(`${field} IS NULL`, (i) => values[i] === null, { field: name, category: null });
     if (ordered.test(type)) {
       // DuckDB ranks native values so adjacent BIGINTs and DECIMALs retain their ordering.
       const ranks = rows.map((row) => Number(row[`r${col}`]));
@@ -75,12 +78,19 @@ export function rankRules(rows: Record<string, unknown>[], columns: Column[], ax
         return /^[-+]?\d+(?:\.\d+)?(?:e[+-]?\d+)?$/i.test(value) ? value : quoteSqlString(value);
       };
       for (const lo of cuts) {
-        add(`${field} >= ${literal(lo)}`, (i) => values[i] !== null && ranks[i] >= lo);
-        add(`${field} <= ${literal(lo)}`, (i) => values[i] !== null && ranks[i] <= lo);
+        const low = literal(lo);
+        add(`${field} >= ${low}`, (i) => values[i] !== null && ranks[i] >= lo, { field: name, type, low, high: null });
+        add(`${field} <= ${low}`, (i) => values[i] !== null && ranks[i] <= lo, {
+          field: name,
+          type,
+          low: null,
+          high: low,
+        });
         for (const hi of cuts) {
           if (hi < lo) continue;
-          const condition = hi === lo ? `= ${literal(lo)}` : `BETWEEN ${literal(lo)} AND ${literal(hi)}`;
-          add(`${field} ${condition}`, (i) => ranks[i] >= lo && ranks[i] <= hi);
+          const high = literal(hi);
+          const condition = hi === lo ? `= ${low}` : `BETWEEN ${low} AND ${high}`;
+          add(`${field} ${condition}`, (i) => ranks[i] >= lo && ranks[i] <= hi, { field: name, type, low, high });
         }
       }
     } else {
@@ -91,7 +101,7 @@ export function rankRules(rows: Record<string, unknown>[], columns: Column[], ax
       for (const [value] of Array.from(counts)
         .sort((a, b) => b[1] - a[1])
         .slice(0, 24))
-        add(`${field} = ${quoteSqlString(value)}`, (i) => values[i] === value);
+        add(`${field} = ${quoteSqlString(value)}`, (i) => values[i] === value, { field: name, category: value });
     }
     atoms.push(...best(single, 8).map((rule) => rule.atoms[0]));
   });
@@ -131,6 +141,7 @@ export function rankRules(rows: Record<string, unknown>[], columns: Column[], ax
     ).map(({ atoms }) => ({
       sql: atoms.map((atom) => atom.sql).join(" AND "),
       qualified: atoms.map((atom) => "observation." + atom.sql).join(" AND "),
+      ranges: atoms.every((atom) => atom.axis && atom.range) ? atoms.map((atom) => atom.range!) : null,
       kind,
       length: atoms.length,
     }))
