@@ -49,7 +49,7 @@ export const ScatterAxes = memo(function ScatterAxes({
   categories?: { value: number; label: string }[];
 }) {
   const clipId = useId();
-  const { plot, xScale, yScale } = geometry;
+  const { frame: plot, xScale, yScale } = geometry;
   const focusedIndex = selections.findIndex((selection) => selection.drawingId === focusedId);
   const focused = selections[focusedIndex];
   const bounds = focused && selectionBounds(focused.polygon);

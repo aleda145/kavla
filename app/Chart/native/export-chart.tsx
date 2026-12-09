@@ -15,7 +15,8 @@ export async function exportNativeChart(
   format: "svg" | "png"
 ) {
   const { renderToStaticMarkup } = await import("react-dom/server");
-  const geometry = chartGeometry(width, height, data.x, data.y);
+  const padMarks = data.kind === "line" || (data.kind === "scatter" && data.plan.mode === "points");
+  const geometry = chartGeometry(width, height, data.x, data.y, padMarks);
   const highlighted = chartHighlights(data, selections).marks;
   const columns = Math.max(1, Math.floor(width / 150));
   const legendHeight = Math.ceil(data.groups.length / columns) * 22;

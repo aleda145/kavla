@@ -505,10 +505,12 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       addToast({ title: "Could not order the source query", description: message(error), severity: "error" });
     }
   }
-  const geometry = useMemo(
-    () => (currentPlot ? chartGeometry(width, height, currentPlot.x, currentPlot.y) : null),
-    [width, height, currentPlot]
-  );
+  const geometry = useMemo(() => {
+    if (!currentPlot) return null;
+    const padMarks =
+      currentPlot.kind === "line" || (currentPlot.kind === "scatter" && currentPlot.plan.mode === "points");
+    return chartGeometry(width, height, currentPlot.x, currentPlot.y, padMarks);
+  }, [width, height, currentPlot]);
   // Rebind to the current categories and scales when the plot changes.
   const refreshArea = useEffectEvent(() => {
     if (

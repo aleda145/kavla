@@ -46,6 +46,7 @@ export const SeriesMarks = memo(function SeriesMarks({
   }, [data, geometry]);
   const symbols = data.marks.length <= 200;
   const lineOpacity = previewing && selected?.size !== data.marks.length ? 0.25 : 1;
+  const { frame } = geometry;
   useEffect(() => {
     if (renderer !== "canvas" || !canvas.current) return;
     const ratio = Math.min(4, (window.devicePixelRatio || 1) * Math.max(1, pixelRatio));
@@ -55,7 +56,7 @@ export const SeriesMarks = memo(function SeriesMarks({
     if (!ctx) throw new Error("Canvas 2D is unavailable.");
     ctx.scale(ratio, ratio);
     ctx.beginPath();
-    ctx.rect(geometry.plot.left, geometry.plot.top, geometry.plot.width, geometry.plot.height);
+    ctx.rect(frame.left, frame.top, frame.width, frame.height);
     ctx.clip();
     if (data.kind === "bar") {
       for (const bar of bars) {
@@ -86,19 +87,28 @@ export const SeriesMarks = memo(function SeriesMarks({
         ctx.stroke();
       }
     }
-  }, [renderer, width, height, pixelRatio, geometry, data, bars, runs, symbols, selected, previewing, lineOpacity]);
+  }, [
+    renderer,
+    width,
+    height,
+    pixelRatio,
+    geometry,
+    frame,
+    data,
+    bars,
+    runs,
+    symbols,
+    selected,
+    previewing,
+    lineOpacity,
+  ]);
   if (renderer === "canvas")
     return <canvas ref={canvas} style={{ position: "absolute", inset: 0, width, height, pointerEvents: "none" }} />;
   return (
     <svg width={width} height={height} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
       <defs>
         <clipPath id={id}>
-          <rect
-            x={geometry.plot.left}
-            y={geometry.plot.top}
-            width={geometry.plot.width}
-            height={geometry.plot.height}
-          />
+          <rect x={frame.left} y={frame.top} width={frame.width} height={frame.height} />
         </clipPath>
       </defs>
       <g clipPath={`url(#${id})`}>
