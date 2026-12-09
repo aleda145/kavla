@@ -1,0 +1,85 @@
+import { Query, verbatim } from "@uwdata/mosaic-sql";
+import type { XKind } from "./chart-data.ts";
+
+export type PlotInput = {
+  source: string;
+  rawX: string;
+  rawY: string;
+  valueX: string;
+  group: string;
+  color: boolean;
+  xKind: XKind;
+  xLog: boolean;
+  yLog: boolean;
+  includeZero: boolean;
+  eligible: string;
+  width: number;
+  columns: number;
+  rows: number;
+};
+
+export const colorLimit = 8;
+
+// Categories retain first-observation order, including categories with no eligible Y values.
+export const categoryIDs = `categories AS (SELECT label_x, min(ord) AS first_ord FROM raw GROUP BY label_x),
+  category_ids AS (SELECT label_x, row_number() OVER (ORDER BY first_ord)-1 AS cid FROM categories)`;
+export const categoryJoin = "JOIN category_ids ON raw.label_x IS NOT DISTINCT FROM category_ids.label_x";
+
+export function coordinates(p: PlotInput, y: string) {
+  function coordinate(field: string, lo: string, hi: string, log: boolean) {
+    const scale = (value: string) =>
+      log ? `ln(CASE WHEN ${value} > 0 THEN ${value} END)` : `CAST((${value}) AS DOUBLE)`;
+    // domain() expands a constant axis symmetrically in its scale space.
+    return `CASE WHEN ${lo} = ${hi} THEN 0.5 ELSE (${scale(field)} - ${scale(lo)}) / (${scale(hi)} - ${scale(lo)}) END`;
+  }
+  const category = p.xKind === "category";
+  const x = coordinate(
+    "vx",
+    category ? "-0.5" : "xmin",
+    category ? "greatest(0.5, category_count - 0.5)" : "xmax",
+    p.xLog
+  );
+  const ny = coordinate(
+    y,
+    p.includeZero ? "least(0, ymin)" : "ymin",
+    p.includeZero ? "greatest(0, ymax)" : "ymax",
+    p.yLog
+  );
+  return `${x} AS nx, ${ny} AS ny`;
+}
+
+export function paletteCTEs(frequency = "count(*)") {
+  return `, top_colors AS (
+    SELECT g, ${frequency} AS frequency FROM visible GROUP BY g ORDER BY frequency DESC, g NULLS FIRST LIMIT ${colorLimit}),
+    palette AS (SELECT g, row_number() OVER (ORDER BY frequency DESC, g NULLS FIRST) AS color_id FROM top_colors)`;
+}
+
+// Header, category and palette records share the Arrow response with the plotted marks.
+export function plotQuery(
+  ctes: string,
+  p: PlotInput,
+  marks: string,
+  options: {
+    stats?: string;
+    categoryFilter?: string;
+    separateStats?: boolean;
+  }
+) {
+  const parts = [`SELECT 2 AS part, * FROM marks`];
+  if (!options.separateStats) parts.push(`SELECT 0 AS part, *${options.stats ?? ""} FROM stats`);
+  if (p.color) parts.push("SELECT 3 AS part, color_id AS ord, g FROM palette");
+  if (p.xKind === "category")
+    parts.push(`SELECT 1 AS part, cid AS ord, label_x FROM category_ids ${options.categoryFilter ?? ""}`);
+  const sql = `${ctes}, marks AS (${marks}) ${parts.join(" UNION ALL BY NAME ")}`;
+  return Query.from(verbatim(`(${sql}) AS chart_snapshot`))
+    .select("*")
+    .orderby("part", "ord");
+}
+
+export function observationStats(from: string, categorical: boolean) {
+  return `SELECT count(*) AS total, count(*) FILTER (WHERE eligible) AS valid,
+    min(vx) FILTER (WHERE eligible) AS xmin, max(vx) FILTER (WHERE eligible) AS xmax,
+    min(vy) FILTER (WHERE eligible) AS ymin, max(vy) FILTER (WHERE eligible) AS ymax,
+    ${categorical ? "(SELECT count(*) FROM category_ids)" : "0"} AS category_count,
+    total - valid AS excluded FROM ${from}`;
+}

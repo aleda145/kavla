@@ -106,7 +106,7 @@ import {
   queriesForSelectedArea,
   type ChartRowsRelation,
 } from "../../SQLTextArea/selected-area";
-import { chartSelectionInput, hasChartQueryDrafts, scatterSource } from "./source";
+import { chartSelectionInput, hasChartQueryDrafts, savedScatterTable, scatterSource } from "./source";
 import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
 import { ScatterMarks } from "./ScatterMarks";
 import { ScatterAxes } from "./ScatterAxes";
@@ -434,8 +434,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     }
     let current = true;
     const requests: ReturnType<typeof coordinator.query>[] = [];
-    // The revision is part of SQL because Mosaic 0.33 keys its cache by SQL.
-    const stamp = `/* kavla-view ${encodeURIComponent(source.revision)} */\n`;
     const query: ChartQuery = (sql) => {
       if (!current) throw new DOMException("Chart query was cancelled.", "AbortError");
       const request = coordinator.query(sql);
@@ -444,8 +442,9 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     };
     setLoadingPlot(true);
     void (async () => {
+      const scatterTable = kind === "scatter" && shape.props.limit === null ? savedScatterTable(editor, source.id) : undefined;
       const load = () =>
-        loadChartData(query, { ...source, sql: stamp + source.sql }, shape.props, {
+        loadChartData(query, { ...source, scatterTable }, shape.props, {
           xLog,
           yLog,
           ...querySize,

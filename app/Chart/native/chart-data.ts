@@ -2,10 +2,13 @@ import { barAggregationLabels, type BarAggregation, type ChartShape } from "../c
 import { domain, pointBudget, type ScatterPlan } from "./planner.ts";
 import { chartValueSQL, identifier, normalize, type Axis } from "./selection.ts";
 import type { Mark } from "./ScatterMarks";
-import { Query, bin2d, column, count, m4, verbatim } from "@uwdata/mosaic-sql";
+import type { Query } from "@uwdata/mosaic-sql";
+import { barPlot, maxBars } from "./bar-plot.ts";
+import { linePlot } from "./line-plot.ts";
+import { scatterPlot } from "./scatter-plot.ts";
+import type { PlotInput } from "./plot-query.ts";
 
 export class RepeatedBarKeysError extends Error {}
-const maxBars = 10_000;
 export class TooManyBarsError extends Error {
   constructor(readonly canClearColor: boolean) {
     super(`More than ${maxBars.toLocaleString()} bars`);
@@ -17,7 +20,6 @@ export type ChartKind = "scatter" | "line" | "bar";
 export type XKind = "number" | "time" | "category";
 // Undefined is the shared Other color. SQL NULL remains a distinct color value.
 export type ColorGroup = string | null | undefined;
-const colorLimit = 8;
 export type ChartData = {
   x: Axis;
   y: Axis;
@@ -57,7 +59,7 @@ export function xKindFor(field: string, type: string, kind: ChartKind): XKind {
 
 export async function loadChartData(
   query: ChartQuery,
-  source: { sql: string; schema: { name: string; type: string }[] },
+  source: { sql: string; revision?: string; scatterTable?: string; schema: { name: string; type: string }[] },
   props: ChartShape["props"],
   options: { xLog: boolean; yLog: boolean; width: number; height: number }
 ): Promise<ChartData> {
@@ -84,169 +86,46 @@ export async function loadChartData(
   const valueX = chartValueSQL(rawX, xKind === "time" ? "time" : "number");
   const group = props.color ? `CAST(s.${identifier(props.color)} AS VARCHAR)` : "NULL::VARCHAR";
   const eligible = `isfinite(vx) AND isfinite(vy)${xLog ? " AND vx > 0" : ""}${yLog ? " AND vy > 0" : ""}`;
-  // Sum numeric columns in their source type so integer and decimal totals keep their precision.
-  const aggregateValues = barAggregation === "sum" || barAggregation === "average";
-  const yType = source.schema.find((c) => c.name === yField)!.type;
-  const nativeMeasure = isNumericColumn(yType) && !yType.includes("[") && !/^INTERVAL/i.test(yType);
-  const measure = nativeMeasure ? rawY : `TRY_CAST(${rawY} AS DOUBLE)`;
-  const rank = "row_number() OVER (PARTITION BY vx, g ORDER BY ord)";
-  let observations = "SELECT * FROM positioned";
-  if (barAggregation === "first") {
-    observations = `SELECT * FROM positioned QUALIFY ${rank} = 1`;
-  } else if (barAggregation && barAggregation !== "none") {
-    const finite = "FILTER (WHERE isfinite(vy))";
-    const contributors = countRows ? "count(*)" : `count(*) ${finite}`;
-    const aggregate = countRows ? "count(*)" : `${barAggregation === "sum" ? "sum" : "avg"}(measure) ${finite}`;
-    observations = `SELECT *, CAST(bar_value AS DOUBLE) AS vy, CAST(bar_value AS VARCHAR) AS label_y FROM (
-      SELECT vx, label_x, g, min(ord) AS ord, ${aggregate} AS bar_value,
-        ${contributors} AS contributors
-      FROM positioned GROUP BY vx, label_x, g) AS bars`;
-  }
-  const base = `WITH input AS (SELECT * FROM (${source.sql})${limit}),
-    raw AS MATERIALIZED (SELECT row_number() OVER () AS ord, CAST(${rawX} AS VARCHAR) AS label_x,
-      CAST(${rawY} AS VARCHAR) AS label_y, ${valueX} AS value_x, TRY_CAST(${rawY} AS DOUBLE) AS vy,
-      ${aggregateValues ? `${measure} AS measure,` : ""} ${group} AS g FROM input s),
-    categories AS (SELECT label_x, min(ord) AS first_ord FROM raw GROUP BY label_x),
-    category_ids AS (SELECT *, row_number() OVER (ORDER BY first_ord)-1 AS cid FROM categories),
-    positioned AS (SELECT raw.*, ${xKind === "category" ? "cid" : "value_x"} AS vx FROM raw
-      ${xKind === "category" ? "JOIN category_ids ON raw.label_x IS NOT DISTINCT FROM category_ids.label_x" : ""}),
-    observations AS (${observations}),
-    baselines AS (SELECT *, ${
-      stacked
-        ? `coalesce(sum(vy) FILTER (WHERE isfinite(vy)) OVER (
-      PARTITION BY vx, (vy >= 0) ORDER BY g NULLS FIRST ROWS BETWEEN UNBOUNDED PRECEDING AND 1 PRECEDING), 0)`
-        : "0::DOUBLE"
-    } AS y0 FROM observations),
-    plotted_values AS (SELECT *, vy + ${stacked ? "y0" : "0"} AS yt,
-      ${eligible} AS eligible FROM baselines),
-    runs AS (SELECT *, ${kind === "line" ? "sum(CASE WHEN eligible THEN 0 ELSE 1 END) OVER (PARTITION BY g ORDER BY ord)" : "0"} AS run FROM plotted_values)`;
   const columns = Math.max(1, Math.min(256, Math.floor(options.width / 4)));
   const rows = Math.max(1, Math.min(256, Math.floor(options.height / 4)));
   const includeZero = !yLog && yBaseline(props) === "zero";
-  const categorical = xKind === "category";
-  // The result view can contain SAMPLE, LIMIT or volatile expressions. Bounds, category positions,
-  // and both rendering plans must read the very same observations, even if a rerun replaces the view.
-  // A plotted bar can represent many source rows. Count its input separately.
-  const totalSQL = kind === "bar" ? "(SELECT count(*) FROM raw)" : "count(*)";
-  const excludedSQL =
-    kind === "bar"
-      ? `(SELECT count(*) FROM positioned WHERE NOT coalesce(${eligible}, false))`
-      : "count(*) FILTER (WHERE NOT coalesce(eligible, false))";
-  const repeatedKeys =
-    barAggregation === "none" ? "EXISTS (SELECT 1 FROM positioned GROUP BY vx, g HAVING count(*) > 1)" : "false";
-  // With aggregation, each eligible observation is already one bar or stack segment.
-  // Raw rows may share a key and still fit once the user chooses an aggregation.
-  let barOverflow = "false";
-  if (kind === "bar") {
-    barOverflow =
-      barAggregation === "none"
-        ? `(SELECT count(*) > ${maxBars} FROM (SELECT vx, g FROM runs WHERE eligible GROUP BY vx, g LIMIT ${maxBars + 1}))`
-        : `valid > ${maxBars}`;
-  }
-  const statsSQL = `SELECT
-    ${repeatedKeys} AS repeated_bar_keys, ${totalSQL} AS total, count(*) FILTER (WHERE eligible) AS valid,
-    ${barOverflow} AS bar_overflow,
-    min(vx) FILTER (WHERE eligible) AS xmin, max(vx) FILTER (WHERE eligible) AS xmax,
-    min(least(yt, ${stacked ? "y0" : "yt"})) FILTER (WHERE eligible) AS ymin,
-    max(greatest(yt, ${stacked ? "y0" : "yt"})) FILTER (WHERE eligible) AS ymax,
-    ${categorical ? "(SELECT count(*) FROM category_ids)" : "0"} AS category_count,
-    ${excludedSQL} AS excluded FROM runs`;
-  const xlo = categorical ? "-0.5" : "xmin";
-  const xhi = categorical ? "greatest(0.5, category_count - 0.5)" : "xmax";
-  const ylo = includeZero ? "least(0, ymin)" : "ymin";
-  const yhi = includeZero ? "greatest(0, ymax)" : "ymax";
-  const coordinate = (field: string, lo: string, hi: string, log: boolean) => {
-    const scale = (value: string) =>
-      log ? `ln(CASE WHEN ${value} > 0 THEN ${value} END)` : `CAST((${value}) AS DOUBLE)`;
-    // domain() expands a constant axis symmetrically in its scale space.
-    return `CASE WHEN ${lo} = ${hi} THEN 0.5 ELSE (${scale(field)} - ${scale(lo)}) / (${scale(hi)} - ${scale(lo)}) END`;
+  // Mosaic caches by SQL. The bounds query is independent of plot dimensions and color.
+  const stamp = source.revision === undefined ? "" : `/* kavla-view ${encodeURIComponent(source.revision)} */\n`;
+  const input: PlotInput = {
+    source: `${stamp}SELECT * FROM (${source.sql})${limit}`,
+    rawX,
+    rawY,
+    valueX,
+    group,
+    color: Boolean(props.color),
+    xKind,
+    xLog,
+    yLog,
+    includeZero,
+    eligible,
+    width: options.width,
+    columns,
+    rows,
   };
-  let common = `${base},
-    stats AS (${statsSQL}),
-    visible AS (SELECT v.*, ${coordinate("vx", xlo, xhi, xLog)} AS nx, ${coordinate("yt", ylo, yhi, yLog)} AS ny,
-      valid > ${pointBudget} AS large FROM runs v CROSS JOIN stats WHERE eligible AND NOT repeated_bar_keys AND NOT bar_overflow)`;
-
-  const coloredScatter = kind === "scatter" && Boolean(props.color);
-  if (props.color) {
-    const frequency = aggregateValues || countRows ? "sum(contributors)" : "count(*)";
-    common += `, top_colors AS (
-      SELECT g, ${frequency} AS frequency FROM visible GROUP BY g ORDER BY frequency DESC, g NULLS FIRST LIMIT ${colorLimit}),
-      palette AS (
-        SELECT g, row_number() OVER (ORDER BY frequency DESC, g NULLS FIRST) AS color_id FROM top_colors)`;
-    if (coloredScatter) {
-      common += `, density_input AS (
-        SELECT nx, ny, large, color_id FROM visible LEFT JOIN palette
-        ON visible.g IS NOT DISTINCT FROM palette.g)`;
-    }
-  }
-  const markFields = ["ord", "nx", "ny", "label_x", "label_y", "g", "run", "y0"];
-  if (aggregateValues || countRows) markFields.push("contributors");
-  let marksSQL = String(Query.from("visible").select(...markFields));
-  if (kind !== "bar") {
-    const points = Query.from("visible")
-      .select(...markFields)
-      .where("NOT large");
-    let reduced: Query;
-    if (kind === "scatter") {
-      const colorCounts: Record<string, ReturnType<typeof verbatim>> = {};
-      if (coloredScatter) {
-        for (let id = 1; id <= colorLimit; id++)
-          colorCounts[`color_${id}`] = verbatim(`count(*) FILTER (WHERE color_id = ${id})`);
-      }
-      const cells = bin2d(
-        Query.from(coloredScatter ? "density_input" : "visible").where("large"),
-        verbatim(`least(${columns - 1}, greatest(0, nx*${columns}))`),
-        verbatim(`least(${rows - 1}, greatest(0, ny*${rows}))`),
-        { count: count(), ...colorCounts },
-        columns,
-        []
-      );
-      reduced = Query.from({ cells }).select("count", ...Object.keys(colorCounts), {
-        nx: verbatim(`((index % ${columns})+0.5)/${columns}`),
-        ny: verbatim(`(floor(index / ${columns})+0.5)/${rows}`),
-      });
+  let plotQuery: Query;
+  let records: Record<string, unknown>[];
+  if (kind === "scatter") {
+    ({ records, plotQuery } = await scatterPlot(
+      query,
+      input,
+      props.limit === null ? source.scatterTable : undefined,
+      stamp
+    ));
+  } else {
+    if (kind === "bar") {
+      const yType = source.schema.find((c) => c.name === yField)!.type;
+      const nativeMeasure = isNumericColumn(yType) && !yType.includes("[") && !/^INTERVAL/i.test(yType);
+      plotQuery = barPlot(input, barAggregation!, stacked, nativeMeasure);
     } else {
-      // M4 bins by display X and preserves source order within each color and null-separated run.
-      const bin = verbatim(`nx*${Math.max(1, Math.floor(options.width))}`);
-      const keys = [column("g"), column("run")];
-      const extrema = Query.from({ extrema: m4("large_line", bin, "ord", "yt", keys) }).select("ord");
-      reduced = Query.with({ large_line: Query.from("visible").select("*").where("large") })
-        .from("large_line")
-        .select(...markFields)
-        .where(verbatim(`ord IN (${extrema})`));
+      plotQuery = linePlot(input);
     }
-    marksSQL = `(${points}) UNION ALL BY NAME (${reduced})`;
+    records = (await query(plotQuery)).toArray();
   }
-
-  // Separate header and category records keep statistics out of every mark and preserve empty plots.
-  // Check each connected path before M4 reduction can hide a change in direction.
-  const lineOrderSQL =
-    kind === "line"
-      ? `, EXISTS (
-        SELECT 1 FROM (
-          SELECT g, run, vx, lag(vx) OVER (PARTITION BY g, run ORDER BY ord) AS previous_x FROM visible
-        ) steps GROUP BY g, run HAVING bool_or(vx > previous_x) AND bool_or(vx < previous_x)
-      ) AS line_backtracks`
-      : "";
-  // Scatter and line selections use every key. Bar axes need only the labeled ticks.
-  const categoryFilter =
-    kind === "bar"
-      ? `CROSS JOIN stats WHERE NOT bar_overflow AND NOT repeated_bar_keys
-          AND cid % greatest(1, ceil(category_count / ${Math.max(2, Math.floor(options.width / 90))})::BIGINT) = 0`
-      : "";
-  const plotSQL = `${common}, marks AS (${marksSQL}),
-    chart_rows AS (
-      SELECT 0 AS part, *${lineOrderSQL} FROM stats
-      ${props.color ? "UNION ALL BY NAME SELECT 3 AS part, color_id AS ord, g FROM palette" : ""}
-      ${
-        categorical ? `UNION ALL BY NAME SELECT 1 AS part, cid AS ord, label_x FROM category_ids ${categoryFilter}` : ""
-      }
-      UNION ALL BY NAME SELECT 2 AS part, * FROM marks)
-    SELECT * FROM chart_rows`;
-  const plotQuery = Query.from(verbatim(`(${plotSQL}) AS chart_snapshot`))
-    .select("*")
-    .orderby("part", "ord");
-  const records = (await query(plotQuery)).toArray();
   const stats = records[0];
   if (stats.bar_overflow) {
     throw new TooManyBarsError(
@@ -304,7 +183,7 @@ export async function loadChartData(
         y: Number(r.ny),
         count: Number(r.count),
       };
-      if (coloredScatter) {
+      if (props.color) {
         mark.groups = [];
         let other = mark.count;
         for (const [index, key] of palette.entries()) {

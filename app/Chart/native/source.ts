@@ -5,7 +5,50 @@ import { buildRemoteSQLFromDag, walkSQLDag } from "../../SQLTextArea/walkSQLDag"
 import { supportsChartSelections } from "../../SQLTextArea/restoreRemoteQueryView";
 import { UpstreamChartError } from "./chart-error";
 import { identifier } from "./selection";
+import type { SQLDependencyShape } from "../../SQLTextArea/sqlDependencies";
 import { getRemoteSourceMetadata } from "../../DataSource/remote-source-metadata";
+
+// A chain of plain SELECT * shapes preserves the underlying table exactly. Other SQL
+// (including samples, limits, table functions and expressions) uses one chart snapshot.
+function passThroughTable(dependencies: SQLDependencyShape[], resultId: string) {
+  const [first, ...rest] = dependencies;
+  if (first?.type !== "data-source" || (first.props.samplePercent ?? 100) !== 100) return;
+  const remote = getRemoteSourceMetadata(first);
+  if (remote?.sourceType !== "duckdb" || dependencies[dependencies.length - 1].id !== resultId) return;
+  const parts = remote.remoteTableRef.split(".");
+  if ((parts.length !== 2 && parts.length !== 3) || parts[0] !== remote.sourceName || parts.some((part) => !part))
+    return;
+
+  let name = first.props.name;
+  for (const shape of rest) {
+    if (shape.type !== "sql-text-area") return;
+    const match = /^\s*SELECT\s+\*\s+FROM\s+("(?:[^"]|"")*"|[a-z_][a-z_0-9]*)\s*;?\s*$/i.exec(shape.props.text);
+    if (!match) return;
+    const reference = match[1].startsWith('"') ? match[1].slice(1, -1).replaceAll('""', '"') : match[1];
+    if (reference.toLowerCase() !== name.toLowerCase()) return;
+    name = shape.props.name;
+  }
+  return remote.remoteTableRef;
+}
+
+// A chart still shows its last successful result while the SQL shapes have drafts.
+export function savedScatterTable(editor: Editor, queryId: TLShapeId) {
+  const query = editor.getShape<SQLTextAreaShape>(queryId);
+  if (!query || query.props.isDirty) return;
+  const dag = walkSQLDag(editor, query.props.text, query.id, { skipBigQueryKnobValues: true });
+  if (!dag.ok) return;
+  const { orderedDependencies } = dag.plan;
+  if (orderedDependencies.some((d) => d.type === "sql-text-area" && (d.props.isDirty || d.props.isRunning || d.props.error))) return;
+  const table = passThroughTable([...orderedDependencies, query], query.id);
+  if (!table) return;
+  const saved = query.meta.lastQueryResult;
+  if (saved) {
+    const execution = typeof saved === "object" && "execution" in saved ? saved.execution : null;
+    if (!execution || typeof execution !== "object" || !("sql" in execution)) return;
+    if (execution.sql !== buildRemoteSQLFromDag(query.props.text, orderedDependencies, editor, query.id)) return;
+  }
+  return table;
+}
 
 export function scatterSource(editor: Editor, chart: ChartShape) {
   const { sourceShapeId } = chart.props;
