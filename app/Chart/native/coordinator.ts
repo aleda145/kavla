@@ -6,6 +6,7 @@ import {
   type Connector,
   type ArrowIPCBytes,
 } from "@uwdata/mosaic-core";
+import { createSelectionSearchSession } from "./selection-search-session.ts";
 import { isSelectQuery } from "@uwdata/mosaic-sql";
 
 export type ExecuteArrow = (sql: string, signal: AbortSignal) => Promise<ArrowIPCBytes>;
@@ -90,9 +91,15 @@ export function createVisualizationSession(execute: ExecuteArrow) {
     // currently use full-source queries and exact polygon snapshots instead.
     preagg: { enabled: false },
   });
+  const selectionSearch = createSelectionSearchSession(
+    async (sql, signal) => (await coordinator.query(sql, { signal, cache: false })).toArray(),
+    execute
+  );
   return {
     coordinator,
+    selectionSearch,
     dispose() {
+      selectionSearch.dispose();
       connector.dispose();
       coordinator.clear();
     },

@@ -1,4 +1,4 @@
-import { quoteSqlString } from "../../src/duckdb/sql.ts";
+import { quoteSqlString } from "../../src/duckdb/quoting.ts";
 import { barAggregations, type BarAggregation } from "../chart-shape-types.ts";
 
 // Analytical coordinates, shared by SQL and every renderer. Never use rendered
@@ -165,7 +165,7 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
     // Put the label first so DuckDB disambiguates an existing input column called cluster.
     return `SELECT ${cluster} AS cluster, ${columns} FROM ${from}`;
   }
-  let from = `${input} AS observation`;
+  const from = `${input} AS observation`;
   if (!regions.length) return project("observation.*", from, []);
   // Every outline is bound to the same plot.
   const { series, x, y } = regions[0];
@@ -215,20 +215,32 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
     return project("original_row.*", ranked, predicates) + " ORDER BY numbered.ord";
   }
 
+  const coordinates = observationCoordinates(regions[0], from);
+  const predicates = regions.map((r) => selectionPredicate(r, coordinates.x, coordinates.y));
+  return project("observation.*", coordinates.from, predicates);
+}
+
+// Keep selections, rule discovery, and discrepancy previews on the same plot coordinates.
+export function observationCoordinates(region: SQLRegion, from: string) {
+  const { x, y, series } = region;
+  if (series?.kind === "bar") throw new Error("Expected an observation chart.");
+  const field = `observation.${identifier(x.field)}`;
   let xValue: string;
-  if (series.xKind === "category") {
-    if (!series.categories.length) return project("observation.*", from, []);
+  if (series?.xKind === "category") {
     const offset = x.domain[0] + 0.5;
     const values = series.categories.map((key, i) => `(${sqlKey(key)}, ${literal(offset + i)})`).join(", ");
-    from += ` ${grouped ? "LEFT JOIN" : "JOIN"} (VALUES ${values}) AS visible_category(label, position)
-      ON visible_category.label IS NOT DISTINCT FROM CAST(observation.${field} AS VARCHAR)`;
-    xValue = "visible_category.position";
+    if (values)
+      from += ` LEFT JOIN (VALUES ${values}) AS visible_category(label, position)
+      ON visible_category.label IS NOT DISTINCT FROM CAST(${field} AS VARCHAR)`;
+    xValue = values ? "visible_category.position" : "NULL::DOUBLE";
   } else {
-    xValue = chartValueSQL(`observation.${field}`, series.xKind);
+    xValue = chartValueSQL(field, series?.xKind ?? "number");
   }
-  const yValue = chartValueSQL(`observation.${identifier(y.field)}`, "number");
-  const predicates = regions.map((r) => selectionPredicate(r, normalizedSQL(x, xValue), normalizedSQL(y, yValue)));
-  return project("observation.*", from, predicates);
+  return {
+    from,
+    x: normalizedSQL(x, xValue),
+    y: normalizedSQL(y, chartValueSQL(`observation.${identifier(y.field)}`, "number")),
+  };
 }
 
 // Custom Mosaic clients can reuse this predicate with an "observation" alias.

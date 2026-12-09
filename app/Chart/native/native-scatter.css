@@ -598,3 +598,60 @@
     sans-serif;
   user-select: text;
 }
+
+.kavla-chart__explanation {
+  box-shadow: none;
+  gap: 6px;
+}
+.kavla-chart__rule {
+  text-align: left;
+  color: inherit;
+  background: white;
+  border: 0;
+  padding: 8px 4px;
+  display: grid;
+  gap: 4px;
+}
+.kavla-chart__rule:hover,
+.kavla-chart__rule:focus-within {
+  background: #e2e8f0;
+}
+.kavla-chart__rule-preview {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 1;
+}
+
+.kavla-selection-explain-tab {
+  position: relative;
+  z-index: 3;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 40px;
+  padding: 0 8px;
+  border: 2px solid black;
+  border-radius: 10px 10px 0 0;
+  background: #ffdac1;
+  color: #000;
+  font:
+    700 12px Inter,
+    sans-serif;
+  cursor: pointer;
+}
+.kavla-selection-explain-tab:is(:hover, :focus-visible, [aria-expanded="true"]) {
+  background: #e2e8f0;
+}
+.kavla-chart__rule pre {
+  margin: 0;
+  padding: 6px;
+  max-height: 12em;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  background: white;
+  user-select: text;
+}

@@ -28,7 +28,8 @@ import {
   issueFromUnknownError,
   validateDuckDBSyntax,
 } from "./editor-validation";
-import { format } from "sql-formatter";
+import { formatSQL } from "./formatSQL";
+import { ExplainSelection } from "../Chart/native/ExplainSelection";
 import { getOrderedDependenciesForSQL, hasBigQueryDependency } from "./sqlDependencies";
 import {
   RUN_SQL_SHAPE_REQUEST_EVENT,
@@ -36,6 +37,7 @@ import {
   dispatchSQLShapeRunStarted,
   type RunSQLShapeRequestDetail,
 } from "./sqlShapeRun";
+import { SelectionFilterHint } from "./SelectionFilterHint";
 import { SQLTextAreaBody } from "./SQLTextAreaBody";
 import { SQLTextAreaFooter } from "./SQLTextAreaFooter";
 import { SQLTextAreaHeader } from "./SQLTextAreaHeader";
@@ -46,7 +48,7 @@ import { getKnobNames, getSQLKnobs, resolveKnobSQL } from "../Knob/knobSQL";
 import { ensureQueryKnobs } from "../Knob/createKnobs";
 import { useBizMode } from "../client/canvas/bizMode";
 import { SQLQueryEstimate } from "./SQLQueryEstimate";
-import { getSelectedAreaSource } from "./selected-area";
+import { getSelectedAreaSource, isPlainSelectionQuery } from "./selected-area";
 import type { ChartShape } from "../Chart/chart-shape-types";
 import type { QueryScan } from "../client/localServer/types";
 
@@ -399,12 +401,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
           formattedSql = overrideText;
         } else {
           const messySql = shape.props.text;
-          formattedSql = format(messySql, {
-            language: "duckdb", // Always specify a dialect for best results
-            paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*\\}" }] },
-            keywordCase: "upper", // Forces "SELECT", "FROM"
-            tabWidth: 2, // Indentation size
-          });
+          formattedSql = formatSQL(messySql);
         }
         update({ text: formattedSql });
         return formattedSql;
@@ -469,6 +466,45 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
       >
         <ShapeEngineTabs tabs={queryExecutionState.tabs} style={{ position: "absolute", top: -46, left: 0, right: 0 }}>
           <InheritedSourceSample editor={this.editor} shapeId={shape.id} />
+          {area?.chart &&
+            (area.chart.props.chartType ?? "scatter") === "scatter" &&
+            area.bindings.length === 1 &&
+            isPlainSelectionQuery(text, area.bindings[0]) && (
+              <ExplainSelection
+                key={JSON.stringify([area.chart.id, area.bindings[0], text])}
+                editor={this.editor}
+                chartId={area.chart.id}
+                relation={area.bindings[0]}
+                queryId={shape.id}
+                onApply={(sourceId, sql) => {
+                  const current = this.editor.getShape<SQLTextAreaShape>(shape.id);
+                  if (
+                    !current ||
+                    current.props.text !== text ||
+                    current.props.isRunning ||
+                    this.editor.getIsReadonly() ||
+                    this.editor.isShapeOrAncestorLocked(shape.id)
+                  )
+                    throw new Error("The query changed. Open the explanation again.");
+                  this.editor.markHistoryStoppingPoint("apply selection filter");
+                  this.editor.run(() => {
+                    this.editor.updateShape<SQLTextAreaShape>({
+                      id: shape.id,
+                      type: shape.type,
+                      props: { text: sql, isDirty: true },
+                      meta: {
+                        selectedAreaChartId: null,
+                        chartRows: null,
+                        nativeSelection: null,
+                        selectedAreaLimit: null,
+                        selectionFilterHint: null,
+                      },
+                    });
+                    setShapeUpstreamConnections(this.editor, shape.id, [sourceId]);
+                  });
+                }}
+              />
+            )}
         </ShapeEngineTabs>
         <div
           style={{
@@ -497,6 +533,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
             }
           />
 
+          <SelectionFilterHint hint={shape.meta.selectionFilterHint} />
           {area && !area.chart && (
             <label
               className="flex items-center gap-2 bg-pink-100 px-2 py-1 text-xs font-bold"

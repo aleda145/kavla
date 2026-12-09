@@ -42,6 +42,7 @@ import { TldrawScrollAreaIndicator } from "../../DataSource/TldrawScrollAreaIndi
 import { createBarQuery } from "./create-bar-query";
 import type { GroupBarsBy } from "./bar-query";
 import { BrokenChart } from "./BrokenChart";
+import { ExplainSelection } from "./ExplainSelection";
 import { AutoChartSuggestion } from "./AutoChartSuggestion";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { useData } from "../../client/useLocalServer";
@@ -234,6 +235,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     },
     [editor, shape.id]
   );
+  const plotElement = useRef<HTMLDivElement>(null);
   const sliceMenu = useRef<HTMLDivElement>(null);
   const [pendingSlice, setPendingSlice] = useState<PendingSlice | null>(null);
   const dismissSlice = () => {
@@ -639,6 +641,11 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       const target = event.target;
       if (
         target instanceof Element &&
+        target.closest("[data-explain-chart]")?.getAttribute("data-explain-chart") === shape.id
+      )
+        return;
+      if (
+        target instanceof Element &&
         target.closest(".kavla-scatter")?.id === shape.id &&
         target.closest("[data-chart-drawing]")
       )
@@ -905,6 +912,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     );
     return { id, text };
   }
+
   async function openGroupedRows() {
     if (groupedId && editor.getShape(groupedId)) {
       editor.select(groupedId);
@@ -1109,7 +1117,10 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     const left = geometry.fromAnalytical({ x: bounds.left, y: bounds.top }).x;
     drawingActionsPosition = {
       x: corner.x + 44 <= width ? corner.x + 12 : Math.max(2, left - 40),
-      y: Math.max(14, Math.min(corner.y, height - (slice || groupDrawing ? 80 : 48))),
+      y: Math.max(
+        14,
+        Math.min(corner.y, height - (groupDrawing && kind === "scatter" ? 114 : slice || groupDrawing ? 80 : 48))
+      ),
     };
   }
   const axes = geometry && currentPlot && (
@@ -1236,7 +1247,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       </div>
       <div className="kavla-chart__body" style={{ height: height + controlsHeight }}>
         <div className="kavla-chart__content" style={{ width }}>
-          <div style={{ position: "relative", width, height, overflow: "hidden" }} aria-busy={busy}>
+          <div ref={plotElement} style={{ position: "relative", width, height, overflow: "hidden" }} aria-busy={busy}>
             {geometry && currentPlot && currentPlot.valid > 0 && (
               <>
                 {kind === "scatter" ? (
@@ -1320,6 +1331,28 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 >
                   <Contrast size={14} aria-hidden />
                 </button>
+                {visible &&
+                  kind === "scatter" &&
+                  canQuerySelection &&
+                  geometry &&
+                  source &&
+                  currentPlot &&
+                  selectionInputSQL && (
+                    <ExplainSelection
+                      key={JSON.stringify(focused)}
+                      editor={editor}
+                      chartId={shape.id}
+                      relation={{ name: chartRows.selected.name, kind: "selection", drawingId: focused.drawingId }}
+                      plot={plotElement}
+                      project={geometry.fromAnalytical}
+                      onApply={(sourceId, text) => {
+                        createLinkedQuery(editor, sourceId, {
+                          name: getUniqueName(editor, `${toValidSqlName(shape.props.name)}_filter`),
+                          text,
+                        });
+                      }}
+                    />
+                  )}
                 {groupDrawing && (
                   <DrawingLabel
                     key={groupDrawing.drawingId}
@@ -1524,7 +1557,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
               className={`${queryActionButtonClass} disabled:pointer-events-none`}
               aria-label="Query"
               title={queryOptions.length > 1 ? "Choose rows to query" : queryHint}
-              disabled={!canQuerySelection}
+              disabled={!canQuerySelection || editor.getIsReadonly() || editor.isShapeOrAncestorLocked(shape.id)}
             >
               <Search size={16} aria-hidden="true" />
               <span className="kavla-control-label">Query</span>

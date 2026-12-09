@@ -18,6 +18,15 @@ export type ChartRowsRelation =
   | { name: string; kind: "clustered" }
   | { name: string; kind: "cluster"; label: string };
 
+// Replacing a generated selection query must preserve any joins, expressions, or filters the user added.
+export function isPlainSelectionQuery(sql: string, relation: ChartRowsRelation) {
+  if (relation.kind === "clustered") return false;
+  const match = /^\s*SELECT\s+\*\s+FROM\s+("(?:[^"]|"")*"|[a-z_][a-z0-9_]*)\s*;?\s*$/i.exec(sql);
+  if (!match) return false;
+  const table = match[1].startsWith('"') ? match[1].slice(1, -1).replaceAll('""', '"') : match[1];
+  return table.toLowerCase() === relation.name.toLowerCase();
+}
+
 export function chartRowsRelations(chartName: string, regions: ChartSelection[]) {
   const selected: ChartRowsRelation = { name: `${chartName}_selected`, kind: "selection" };
   const allSelected: ChartRowsRelation = { name: `${chartName}_all_selected`, kind: "selection" };

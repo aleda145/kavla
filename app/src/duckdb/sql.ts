@@ -1,12 +1,7 @@
 import { Dialect, tokenize } from "@polyglot-sql/sdk";
 
-export function quoteSqlString(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
-
-export function quoteIdentifier(value: string): string {
-  return `"${value.replace(/"/g, '""')}"`;
-}
+import { quoteIdentifier } from "./quoting.ts";
+export { quoteIdentifier, quoteSqlString } from "./quoting.ts";
 
 export function quoteDottedIdentifier(value: string): string {
   return value.split(".").map(quoteIdentifier).join(".");
