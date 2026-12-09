@@ -103,14 +103,23 @@ export function firstPlotEntry(
   return closed && containsPoint({ x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 }, points) ? points.length : null;
 }
 
-export function chartGeometry(width: number, height: number, x: Axis, y: Axis) {
+export function chartGeometry(width: number, height: number, x: Axis, y: Axis, padMarks = false) {
   const plot = { left: 66, top: 18, width: Math.max(1, width - 90), height: Math.max(1, height - 64) };
+  // Give marks room inside the axes while keeping their data coordinates fixed.
+  const padding = padMarks ? 8 : 0;
+  const frame = {
+    left: plot.left - padding,
+    top: plot.top - padding,
+    width: plot.width + padding * 2,
+    height: plot.height + padding * 2,
+  };
   const scale = (axis: Axis, range: [number, number]) =>
     (axis.type === "log" ? scaleLog() : scaleLinear()).domain(axis.domain).range(range);
   const xScale = scale(x, [plot.left, plot.left + plot.width]);
   const yScale = scale(y, [plot.top + plot.height, plot.top]);
   return {
     plot,
+    frame,
     xScale,
     yScale,
     project: (p: Point) => ({ x: xScale(p.x), y: yScale(p.y) }),

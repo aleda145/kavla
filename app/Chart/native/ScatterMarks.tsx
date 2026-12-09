@@ -44,6 +44,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   const color = useMemo(() => densityScale(maximum), [maximum]);
   const selectedColor = useMemo(() => densityScale(maximum, true), [maximum]);
   const point = pointStyle(marks.length);
+  const clipPadding = point.radius + (plan.mode === "points" ? point.stroke / 2 : 0);
   useEffect(() => {
     if (renderer !== "canvas" || !canvas.current) return;
     const dpr = Math.min(4, (window.devicePixelRatio || 1) * Math.max(1, pixelRatio));
@@ -57,10 +58,10 @@ export const ScatterMarks = memo(function ScatterMarks({
     const { plot } = geometry;
     ctx.beginPath();
     ctx.rect(
-      plot.left - point.radius,
-      plot.top - point.radius,
-      plot.width + point.radius * 2,
-      plot.height + point.radius * 2
+      plot.left - clipPadding,
+      plot.top - clipPadding,
+      plot.width + clipPadding * 2,
+      plot.height + clipPadding * 2
     );
     ctx.clip();
     for (const mark of marks) {
@@ -110,6 +111,7 @@ export const ScatterMarks = memo(function ScatterMarks({
     maximum,
     color,
     selectedColor,
+    clipPadding,
     point.radius,
     point.stroke,
   ]);
@@ -120,10 +122,10 @@ export const ScatterMarks = memo(function ScatterMarks({
       <defs>
         <clipPath id={clipId}>
           <rect
-            x={geometry.plot.left - point.radius}
-            y={geometry.plot.top - point.radius}
-            width={geometry.plot.width + point.radius * 2}
-            height={geometry.plot.height + point.radius * 2}
+            x={geometry.plot.left - clipPadding}
+            y={geometry.plot.top - clipPadding}
+            width={geometry.plot.width + clipPadding * 2}
+            height={geometry.plot.height + clipPadding * 2}
           />
         </clipPath>
       </defs>
