@@ -1,6 +1,7 @@
 import { quoteSqlString } from "../../src/duckdb/quoting.ts";
 import {
   chartValueSQL,
+  hasSelectableArea,
   identifier,
   normalizedSQL,
   observationCoordinates,
@@ -11,6 +12,21 @@ import { ordered, clauseCost, type Column, type Candidate } from "./selection-ra
 
 export type Query = (sql: string) => Promise<Record<string, unknown>[]>;
 export type FilterBounds = { left: number; right: number; bottom: number; top: number };
+
+export function drawingFromFilter(regions: ChartSelection[], bounds: FilterBounds | null): ChartSelection | null {
+  if (regions.length !== 1 || !bounds) return null;
+  const { left, right, bottom, top } = bounds;
+  if (!(left < right && bottom < top)) return null;
+  const polygon = [
+    { x: left, y: bottom },
+    { x: right, y: bottom },
+    { x: right, y: top },
+    { x: left, y: top },
+  ];
+  if (!hasSelectableArea(polygon)) return null;
+  return { ...regions[0], polygon, holes: undefined, inverted: undefined, strokeBand: undefined };
+}
+
 export type Explanation = {
   sql: string;
   qualified: string;

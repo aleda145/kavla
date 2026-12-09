@@ -1,4 +1,4 @@
-import { useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { CircleQuestionMark, X } from "lucide-react";
 import { react, type Editor, type TLShapeId } from "tldraw";
@@ -13,6 +13,7 @@ import { chartAreaValue, readChartSelections } from "./chart-selection";
 import { scatterSource } from "./source";
 import { useVisualizationSession } from "./VisualizationProvider";
 import {
+  drawingFromFilter,
   exactSelectionFilter,
   explanationQuery,
   previewRule,
@@ -65,6 +66,7 @@ function selectionSnapshot(editor: Editor, chartId: TLShapeId, relation: ChartRo
   };
   return {
     search,
+    relation,
     sourceId: source.id,
     name: source.name,
     limit: chart.props.limit,
@@ -100,13 +102,13 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, onA
     return () => request.current?.abort();
   }, [selectionSearch]);
 
-  function close(focus = true) {
+  const close = useCallback((focus = true) => {
     request.current?.abort();
     setOpen(false);
     setSnapshot(null);
     setPreviewedRule(null);
     if (focus) trigger.current?.focus({ preventScroll: true });
-  }
+  }, []);
   useEscapeKey(close, open);
 
   // Only a click on the question mark starts a search. Editing an open selection invalidates it.
@@ -183,7 +185,28 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, onA
     if (!activeRule || !snapshot) return;
     const state = selectionFilterPreview(editor);
     const cached = previewCache.get(activeRule);
-    let current = { chartId, bounds: activeRule.bounds, marks: cached ?? [] };
+    const drawing = drawingFromFilter(snapshot.search.regions, activeRule.bounds);
+    const drawingAction = drawing && {
+      drawingId: drawing.drawingId,
+      dialogId,
+      takeDrawing() {
+        try {
+          if (
+            state.get() !== current ||
+            selectionSnapshot(editor, chartId, snapshot.relation, queryId).key !== snapshot.key
+          )
+            throw new Error("The selection changed. Search again before using this drawing.");
+          if (editor.getIsReadonly() || editor.isShapeOrAncestorLocked(chartId))
+            throw new Error("Unlock the chart to edit its drawing.");
+          close(false);
+          return drawing;
+        } catch (err) {
+          setError(message(err));
+          return null;
+        }
+      },
+    };
+    let current = { chartId, bounds: activeRule.bounds, marks: cached ?? [], drawingAction };
     state.set(current);
     const controller = new AbortController();
     const needsMarks = !cached && !(activeRule.bounds && exactSelectionFilter(activeRule));
@@ -214,7 +237,7 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, onA
       controller.abort();
       if (state.get() === current) state.set(null);
     };
-  }, [activeRule, snapshot, editor, chartId, previewCache, coordinator]);
+  }, [activeRule, snapshot, editor, chartId, queryId, dialogId, close, previewCache, coordinator]);
 
   useLayoutEffect(() => {
     if (!open || !panel.current || !trigger.current) return;
@@ -233,6 +256,11 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, onA
       card.style.top = `${Math.max(8, Math.min(button.getBoundingClientRect().top, window.innerHeight - 8 - card.offsetHeight))}px`;
     };
     const outside = (e: PointerEvent) => {
+      if (
+        e.target instanceof Element &&
+        e.target.closest("[data-adopt-filter]")?.getAttribute("data-adopt-filter") === dialogId
+      )
+        return;
       if (e.target instanceof Node && !card.contains(e.target) && !button.contains(e.target)) close(false);
     };
     place();
@@ -249,7 +277,7 @@ export function ExplainSelection({ editor, chartId, relation, queryId, plot, onA
       window.removeEventListener("resize", place);
       document.removeEventListener("pointerdown", outside, true);
     };
-  }, [open, plot, editor, chartId, queryId]);
+  }, [open, plot, editor, chartId, queryId, dialogId, close]);
 
   const highlight = useMemo(
     () =>

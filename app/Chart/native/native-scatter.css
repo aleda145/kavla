@@ -156,6 +156,16 @@
   width: 28px;
   padding: 0;
 }
+.kavla-chart__adopt-drawing {
+  position: relative;
+  width: 28px;
+  height: 28px;
+}
+.kavla-chart__adopt-drawing button {
+  position: absolute;
+  width: max-content;
+  background: #ffdac1;
+}
 .kavla-scatter__button[aria-expanded="true"],
 .kavla-scatter__button[aria-pressed="true"] {
   background: #ccfbf1;

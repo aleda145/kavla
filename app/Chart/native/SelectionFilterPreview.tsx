@@ -1,11 +1,13 @@
 import { atom, useValue, type Atom, type Editor, type TLShapeId } from "tldraw";
 import type { FilterBounds, previewRule } from "./explain-selection";
 import type { chartGeometry } from "./geometry";
+import type { ChartSelection } from "./selection";
 
 type Preview = {
   chartId: TLShapeId;
   bounds: FilterBounds | null;
   marks: Awaited<ReturnType<typeof previewRule>>;
+  drawingAction: { drawingId: string; dialogId: string; takeDrawing: () => ChartSelection | null } | null;
 };
 
 // Both the chart toolbar and a linked query can preview on the same canvas.

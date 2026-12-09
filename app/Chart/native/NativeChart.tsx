@@ -25,6 +25,7 @@ import {
   Tag,
   Lasso,
   ScatterChart,
+  SquareDashed,
   Settings2,
   Search,
   X,
@@ -43,7 +44,7 @@ import { createBarQuery } from "./create-bar-query";
 import type { GroupBarsBy } from "./bar-query";
 import { BrokenChart } from "./BrokenChart";
 import { ExplainSelection } from "./ExplainSelection";
-import { SelectionFilterPreview } from "./SelectionFilterPreview";
+import { SelectionFilterPreview, selectionFilterPreview } from "./SelectionFilterPreview";
 import { AutoChartSuggestion } from "./AutoChartSuggestion";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { useData } from "../../client/useLocalServer";
@@ -628,8 +629,22 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     if (draft) return placed.map((r) => (r.drawingId === draft.drawingId ? draft : r));
     return placed;
   }, [placed, hoveredSelection, drag.draft]);
+  const drawingAction = useValue(
+    "adopt chart filter drawing",
+    () => {
+      const preview = selectionFilterPreview(editor).get();
+      if (preview?.chartId !== shape.id || editor.getIsReadonly() || editor.isShapeOrAncestorLocked(shape.id))
+        return null;
+      return preview.drawingAction;
+    },
+    [editor, shape.id]
+  );
   const focused =
     (canMove || capturing) && !slice && !settingsOpen ? displayed.find((r) => r.drawingId === focusedId) : undefined;
+  const previewDrawing =
+    drawingAction && !slice && !settingsOpen && !drag.draft
+      ? placed.find((r) => r.drawingId === drawingAction.drawingId)
+      : undefined;
   const canRename =
     canSelect &&
     !slice &&
@@ -1110,7 +1125,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     editor.markHistoryStoppingPoint("chart drawing deleted");
   }
   // Anchor the choices to the same band that becomes the selected drawing on commit.
-  const toolbarDrawing = focused ?? slice?.choices[0].selection;
+  const toolbarDrawing = previewDrawing ?? focused ?? slice?.choices[0].selection;
   const bounds = toolbarDrawing && selectionBounds(toolbarDrawing.polygon);
   let drawingActionsPosition;
   if (bounds && geometry) {
@@ -1120,7 +1135,12 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       x: corner.x + 44 <= width ? corner.x + 12 : Math.max(2, left - 40),
       y: Math.max(
         14,
-        Math.min(corner.y, height - (groupDrawing && kind === "scatter" ? 114 : slice || groupDrawing ? 80 : 48))
+        Math.min(
+          corner.y,
+          height -
+            (groupDrawing && kind === "scatter" ? 114 : slice || groupDrawing ? 80 : 48) -
+            (previewDrawing && focused ? 31 : 0)
+        )
       ),
     };
   }
@@ -1203,7 +1223,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
         if (
           !selectedDrawingId ||
           !(target instanceof Element) ||
-          !target.closest("[data-chart-drawing]") ||
+          target.closest("[data-chart-drawing]")?.getAttribute("data-chart-drawing") !== selectedDrawingId ||
           target.closest("input, textarea, select, [contenteditable]")
         )
           return;
@@ -1301,13 +1321,13 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 )}
               </>
             )}
-            {focused && drawingActionsPosition && (
+            {(previewDrawing || focused) && toolbarDrawing && drawingActionsPosition && (
               <div
                 role="group"
                 aria-label="Drawing actions"
                 className="kavla-chart__drawing-actions"
                 style={{ left: drawingActionsPosition.x, top: drawingActionsPosition.y, opacity: previewKey ? 0.2 : 1 }}
-                data-chart-drawing={focused.drawingId}
+                data-chart-drawing={toolbarDrawing.drawingId}
                 onDoubleClick={(event) => event.stopPropagation()}
                 onPointerDown={(event) => event.stopPropagation()}
                 onClick={(event) => event.stopPropagation()}
@@ -1316,59 +1336,89 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                   if (event.key === "Escape") setFocusedId(null);
                 }}
               >
-                <button
-                  type="button"
-                  className="kavla-scatter__button kavla-scatter__button--icon"
-                  aria-label="Delete selected drawing"
-                  title="Delete selected drawing"
-                  onClick={() => deleteDrawing(focused.drawingId)}
-                >
-                  <X size={14} aria-hidden />
-                </button>
-                <button
-                  type="button"
-                  className="kavla-scatter__button kavla-scatter__button--icon"
-                  aria-label="Invert selection"
-                  aria-pressed={Boolean(focused.inverted)}
-                  title="Invert selection"
-                  onClick={invertDrawing}
-                >
-                  <Contrast size={14} aria-hidden />
-                </button>
-                {visible &&
-                  kind === "scatter" &&
-                  canQuerySelection &&
-                  geometry &&
-                  source &&
-                  currentPlot &&
-                  selectionInputSQL && (
-                    <ExplainSelection
-                      key={JSON.stringify(focused)}
-                      editor={editor}
-                      chartId={shape.id}
-                      relation={{ name: chartRows.selected.name, kind: "selection", drawingId: focused.drawingId }}
-                      plot={plotElement}
-                      onApply={(sourceId, text) => {
-                        createLinkedQuery(editor, sourceId, {
-                          name: getUniqueName(editor, `${toValidSqlName(shape.props.name)}_filter`),
-                          text,
-                        });
+                {focused === toolbarDrawing && (
+                  <>
+                    <button
+                      type="button"
+                      className="kavla-scatter__button kavla-scatter__button--icon"
+                      aria-label="Delete selected drawing"
+                      title="Delete selected drawing"
+                      onClick={() => deleteDrawing(focused.drawingId)}
+                    >
+                      <X size={14} aria-hidden />
+                    </button>
+                    <button
+                      type="button"
+                      className="kavla-scatter__button kavla-scatter__button--icon"
+                      aria-label="Invert selection"
+                      aria-pressed={Boolean(focused.inverted)}
+                      title="Invert selection"
+                      onClick={invertDrawing}
+                    >
+                      <Contrast size={14} aria-hidden />
+                    </button>
+                    {visible &&
+                      kind === "scatter" &&
+                      canQuerySelection &&
+                      geometry &&
+                      source &&
+                      currentPlot &&
+                      selectionInputSQL && (
+                        <ExplainSelection
+                          key={JSON.stringify(focused)}
+                          editor={editor}
+                          chartId={shape.id}
+                          relation={{ name: chartRows.selected.name, kind: "selection", drawingId: focused.drawingId }}
+                          plot={plotElement}
+                          onApply={(sourceId, text) => {
+                            createLinkedQuery(editor, sourceId, {
+                              name: getUniqueName(editor, `${toValidSqlName(shape.props.name)}_filter`),
+                              text,
+                            });
+                          }}
+                        />
+                      )}
+                    {groupDrawing && (
+                      <DrawingLabel
+                        key={groupDrawing.drawingId}
+                        drawing={groupDrawing}
+                        regions={regions}
+                        toolbarX={drawingActionsPosition.x}
+                        plotWidth={width}
+                        initialValue={
+                          labelEditor?.drawingId === groupDrawing.drawingId ? labelEditor.initialValue : null
+                        }
+                        setEditing={(open) =>
+                          setLabelEditor(open ? { drawingId: groupDrawing.drawingId, initialValue: "" } : null)
+                        }
+                        save={nameDrawing}
+                      />
+                    )}
+                  </>
+                )}
+                {previewDrawing && drawingAction && (
+                  <div className="kavla-chart__adopt-drawing">
+                    <button
+                      type="button"
+                      className="kavla-scatter__button"
+                      style={drawingActionsPosition.x > (width - 28) / 2 ? { right: 0 } : { left: 0 }}
+                      title="Use as drawing"
+                      aria-label="Use as drawing"
+                      data-adopt-filter={drawingAction.dialogId}
+                      onClick={() => {
+                        const next = drawingAction.takeDrawing();
+                        if (!next) return;
+                        updateDrawing(next);
+                        setFocusedId(next.drawingId);
+                        plotElement.current
+                          ?.querySelector<SVGPathElement>(`path[data-chart-drawing="${CSS.escape(next.drawingId)}"]`)
+                          ?.focus({ preventScroll: true });
                       }}
-                    />
-                  )}
-                {groupDrawing && (
-                  <DrawingLabel
-                    key={groupDrawing.drawingId}
-                    drawing={groupDrawing}
-                    regions={regions}
-                    toolbarX={drawingActionsPosition.x}
-                    plotWidth={width}
-                    initialValue={labelEditor?.drawingId === groupDrawing.drawingId ? labelEditor.initialValue : null}
-                    setEditing={(open) =>
-                      setLabelEditor(open ? { drawingId: groupDrawing.drawingId, initialValue: "" } : null)
-                    }
-                    save={nameDrawing}
-                  />
+                    >
+                      <SquareDashed size={14} aria-hidden />
+                      <span className="kavla-control-label">Use as drawing</span>
+                    </button>
+                  </div>
                 )}
               </div>
             )}
