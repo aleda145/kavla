@@ -412,6 +412,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     shape.props.x,
     shape.props.y,
     shape.props.color,
+    shape.props.colorOrder,
     kind,
     barAggregation,
     shape.props.isStacked,
@@ -1261,6 +1262,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                     renderer={renderer}
                     pixelRatio={pixelRatio}
                     colorBy={Boolean(shape.props.color)}
+                    colorOrder={currentPlot.colorOrder}
                   />
                 ) : (
                   <SeriesMarks
@@ -1472,7 +1474,11 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                 )}
               </div>
               {!compact && shape.props.color && (
-                <ChartColorLegend column={shape.props.color} groups={currentPlot?.groups ?? []} />
+                <ChartColorLegend
+                  column={shape.props.color}
+                  groups={currentPlot?.groups ?? []}
+                  colorOrder={currentPlot?.colorOrder}
+                />
               )}
             </div>
           )}
@@ -1695,7 +1701,11 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   );
 }
 
-function ChartColorLegend({ column, groups }: { column: string; groups: ChartData["groups"] }) {
+function ChartColorLegend({ column, groups, colorOrder }: {
+  column: string;
+  groups: ChartData["groups"];
+  colorOrder?: string[];
+}) {
   const scrollArea = useTldrawScrollArea({ horizontalWheel: true });
   const scrollbarPointer = useRef<number | null>(null);
   return (
@@ -1725,7 +1735,7 @@ function ChartColorLegend({ column, groups }: { column: string; groups: ChartDat
       <div className="kavla-chart__legend-values">
         {groups.map((group) => (
           <span key={JSON.stringify(group) ?? "other"} title={groupLabel(group)}>
-            <i style={{ background: groupColor(group) }} />
+            <i style={{ background: groupColor(group, colorOrder) }} />
             {groupLabel(group)}
           </span>
         ))}

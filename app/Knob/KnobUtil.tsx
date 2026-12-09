@@ -297,7 +297,7 @@ function Knob({ shape, editor }: { shape: KnobShape; editor: Editor }) {
     updateSettings({
       options: nextOptions,
       optionsTruncated: false,
-      categoryType: "text",
+      categoryType: shape.props.categoryType === "identifier" ? "identifier" : "text",
       categoryValue:
         shape.props.categoryValue !== undefined && nextOptions.includes(shape.props.categoryValue)
           ? shape.props.categoryValue
@@ -492,7 +492,9 @@ function Knob({ shape, editor }: { shape: KnobShape; editor: Editor }) {
                 );
               }}
             >
-              <option value="all">All</option>
+              {shape.props.allowAll !== false && shape.props.categoryType !== "identifier" && (
+                <option value="all">All</option>
+              )}
               {shape.props.categoryValue !== undefined && !options.includes(shape.props.categoryValue) && (
                 <option value={`value:${shape.props.categoryValue}`}>
                   {shape.props.categoryValue === "All" ? '"All" (value)' : shape.props.categoryValue || "(empty)"}
@@ -766,10 +768,12 @@ export class KnobUtil extends ShapeUtil<KnobShape> {
     upstreamShapeIds: T.arrayOf(T.string).nullable(),
     kind: T.literalEnum("numeric", "category", "timestamp", "boolean", "text").optional(),
     temporalType: T.literalEnum("date", "timestamp", "timestamptz").optional(),
-    categoryType: T.literalEnum("text", "boolean").optional(),
+    categoryType: T.literalEnum("text", "boolean", "identifier").optional(),
     categoryValue: T.string.optional(),
     categoryAll: T.boolean.optional(),
+    allowAll: T.boolean.optional(),
     options: T.arrayOf(T.string).optional(),
+    numericColumns: T.arrayOf(T.string).optional(),
     optionsTruncated: T.boolean.optional(),
     inferFromColumn: T.boolean.optional(),
     inferenceQueryId: T.string.optional(),

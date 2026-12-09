@@ -1,13 +1,10 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { BriefcaseBusiness, Code2, LayoutDashboard, Loader2, Pin, Scan, Terminal } from "lucide-react";
+import { Pin, Terminal } from "lucide-react";
 import { siGithub } from "simple-icons";
-import { createShapeId, useActions, useEditor, useValue } from "tldraw";
+import { createShapeId, useEditor, useValue } from "tldraw";
 import { isBackendComputing } from "../backendCompute";
-import { getBizModeSelection, isSelectionBizMode } from "../canvas/bizMode";
-import { getLayoutActionAvailability, getLayoutInProgress } from "../canvas/layoutActions";
 import { getCliTerminalDisplay } from "../cliTerminalDisplay";
-import { useJustIcons } from "../justIcons";
 import { useCliOutput, useCliStatus } from "../localServer/runtimeStore";
 
 import { DuckDBStatsButton } from "../../DuckDBStats/DuckDBStatsButton";
@@ -34,56 +31,8 @@ const lightStyle = {
   padding: "2px 6px",
 } as const;
 
-function BizModeButton() {
-  const editor = useEditor();
-  const actions = useActions();
-  const bizMode = useValue("Selected biz mode", () => isSelectionBizMode(editor), [editor]);
-  const canBizMode = useValue("Can toggle biz mode", () => getBizModeSelection(editor).length > 0, [editor]);
-  const showBiz = bizMode || !canBizMode;
-
-  return (
-    <button
-      aria-label={showBiz ? "Biz mode for selected queries" : "SQL mode for selected queries"}
-      aria-keyshortcuts="Shift+B"
-      aria-pressed={bizMode}
-      disabled={!canBizMode}
-      onClick={() => actions["toggle-biz-mode"].onSelect("actions-menu")}
-      onPointerDown={(event) => event.stopPropagation()}
-      onKeyDown={(event) => event.stopPropagation()}
-      title={
-        !canBizMode
-          ? "Select a query to toggle Biz mode (Shift+B)"
-          : bizMode
-            ? "Biz mode · click to show SQL (Shift+B)"
-            : "SQL mode · click to show Biz flow (Shift+B)"
-      }
-      type="button"
-      className="kavla-icon-control bg-white hover:bg-gray-100 disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
-      style={{
-        ...lightStyle,
-        boxShadow: "none",
-        color: "#000",
-        cursor: canBizMode ? "pointer" : "default",
-        fontFamily: "Inter, sans-serif",
-        fontSize: 11,
-        fontWeight: 850,
-        gap: 5,
-      }}
-    >
-      {showBiz ? <BriefcaseBusiness size={14} aria-hidden /> : <Code2 size={14} aria-hidden />}
-      <span className="kavla-control-label">{showBiz ? "Biz" : "SQL"}</span>
-    </button>
-  );
-}
-
 export function LocalRoomInfoPanel() {
   const editor = useEditor();
-  const actions = useActions();
-  const justIcons = useJustIcons();
-  const layingOut = useValue("Layout in progress", () => getLayoutInProgress(editor).get(), [editor]);
-  const { canLayout, canFit } = useValue("Layout selection availability", () => getLayoutActionAvailability(editor), [
-    editor,
-  ]);
   const cliConnected = useCliStatus();
   const cliOutput = useCliOutput();
   const cliTerminalDisplay = getCliTerminalDisplay(cliConnected, cliOutput);
@@ -381,64 +330,6 @@ export function LocalRoomInfoPanel() {
           >
             <DiscordIcon />
           </a>
-        </div>
-        <div className={justIcons ? "flex items-center gap-2" : "flex flex-col items-end gap-2"}>
-          <BizModeButton />
-          <div className="flex items-center gap-2">
-            <button
-              aria-label="Auto layout selected nodes"
-              aria-keyshortcuts="Shift+A"
-              aria-busy={layingOut}
-              disabled={!canLayout}
-              onClick={() => void actions["layout-kavla-nodes"].onSelect("actions-menu")}
-              onPointerDown={(event) => event.stopPropagation()}
-              onKeyDown={(event) => event.stopPropagation()}
-              title="Auto layout selected nodes (Shift+A)"
-              type="button"
-              className="kavla-icon-control bg-white hover:bg-gray-100 disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
-              style={{
-                ...lightStyle,
-                boxShadow: "none",
-                color: "#000",
-                cursor: canLayout ? "pointer" : "default",
-                fontFamily: "Inter, sans-serif",
-                fontSize: 11,
-                fontWeight: 850,
-                gap: 5,
-              }}
-            >
-              {layingOut ? (
-                <Loader2 className="animate-spin" size={14} aria-hidden />
-              ) : (
-                <LayoutDashboard size={14} aria-hidden />
-              )}
-              <span className="kavla-control-label">Layout</span>
-            </button>
-            <button
-              aria-label="Fit selected query nodes to their content"
-              aria-keyshortcuts="Shift+F"
-              disabled={!canFit}
-              onClick={() => void actions["fit-query-nodes"].onSelect("actions-menu")}
-              onPointerDown={(event) => event.stopPropagation()}
-              onKeyDown={(event) => event.stopPropagation()}
-              title="Fit selected query nodes to their content (Shift+F)"
-              type="button"
-              className="kavla-icon-control bg-white hover:bg-gray-100 disabled:cursor-default disabled:opacity-40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-current"
-              style={{
-                ...lightStyle,
-                boxShadow: "none",
-                color: "#000",
-                cursor: canFit ? "pointer" : "default",
-                fontFamily: "Inter, sans-serif",
-                fontSize: 11,
-                fontWeight: 850,
-                gap: 5,
-              }}
-            >
-              <Scan size={14} aria-hidden />
-              <span className="kavla-control-label">Fit</span>
-            </button>
-          </div>
         </div>
       </div>
     </div>

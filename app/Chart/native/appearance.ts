@@ -24,8 +24,12 @@ export function groupLabel(group: ColorGroup) {
   return group ?? "(null)";
 }
 
-export function groupColor(group: ColorGroup) {
+export function groupColor(group: ColorGroup, colorOrder?: readonly string[]) {
   if (group === undefined) return "#94a3b8";
+  if (typeof group === "string" && colorOrder) {
+    const index = colorOrder.indexOf(group);
+    if (index >= 0) return chartPalette[index % chartPalette.length];
+  }
   let hash = 2166136261;
   for (const character of JSON.stringify(group ?? null)) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
   return chartPalette[(hash >>> 0) % chartPalette.length];

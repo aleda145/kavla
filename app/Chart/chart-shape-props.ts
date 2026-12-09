@@ -7,6 +7,7 @@ export const ChartShapeProps: RecordProps<ChartShape> = {
   x: T.string.nullable(),
   y: T.string.nullable(),
   color: T.string.nullable(),
+  colorOrder: T.arrayOf(T.string).optional(),
   yAxisScale: T.string,
   isStacked: T.boolean,
   barAggregation: T.literalEnum(...barAggregations),

@@ -86,6 +86,16 @@ export class ChartUtil extends ShapeUtil<ChartShape> {
     };
   }
 
+  override onBeforeUpdate(prev: ChartShape, next: ChartShape): ChartShape | void {
+    if (
+      prev.props.color !== next.props.color &&
+      prev.props.colorOrder?.length &&
+      next.props.colorOrder === prev.props.colorOrder
+    ) {
+      return { ...next, props: { ...next.props, colorOrder: [] } };
+    }
+  }
+
   getGeometry(shape: ChartShape) {
     return new Rectangle2d({
       width: shape.props.w,

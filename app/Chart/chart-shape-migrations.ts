@@ -9,6 +9,7 @@ const versions = createShapePropsMigrationIds("chart-shape", {
   RemoveGeneratedWidgetState: 6,
   AddBarAggregation: 7,
   ReplaceAreaWithLine: 8,
+  UseGroupedBars: 9,
 });
 
 export const ChartShapeMigrations = createShapePropsMigrationSequence({
@@ -85,6 +86,21 @@ export const ChartShapeMigrations = createShapePropsMigrationSequence({
       },
       // Earlier versions already support line charts.
       down() {},
+    },
+    {
+      id: versions.UseGroupedBars,
+      up(props) {
+        if (props.chartType === "bar-horizontal") {
+          props.chartType = "bar";
+          props.isStacked = false;
+          props.barAggregation = "first";
+        }
+        // Comparison-branch archives used version 7 before bar aggregation was introduced.
+        props.barAggregation ??= props.chartType === "bar" ? "first" : "sum";
+      },
+      down(props) {
+        delete props.colorOrder;
+      },
     },
   ],
 });

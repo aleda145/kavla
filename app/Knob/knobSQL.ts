@@ -1,6 +1,6 @@
 import type { Editor } from "tldraw";
 import type { KnobShape } from "./knob-types";
-import { quoteSqlString } from "../src/duckdb/sql";
+import { quoteIdentifier, quoteSqlString } from "../src/duckdb/sql";
 import { formatKnobTime } from "./knobTime";
 
 type KnobSQLToken = {
@@ -62,7 +62,7 @@ function tokenizeKnobSQL(sql: string): KnobSQLToken[] {
         const end = sql.indexOf(dollar, i + dollar.length);
         i = end < 0 ? sql.length : end + dollar.length;
       } else {
-        const parameter = sql.slice(i).match(/^\{([A-Za-z_][A-Za-z0-9_]*)?\}/);
+        const parameter = sql.slice(i).match(/^\{([A-Za-z_][A-Za-z0-9_]*)?(?::numeric)?\}/);
         if (parameter) {
           kind = "parameter";
           i += parameter[0].length;
@@ -80,13 +80,16 @@ function tokenizeKnobSQL(sql: string): KnobSQLToken[] {
 // Only substitute SQL code, never strings, quoted identifiers or comments.
 export function mapKnobParameters(
   sql: string,
-  replace: (name: string, offset: number) => string,
+  replace: (name: string, offset: number, modifier?: "numeric") => string,
   allowEmpty = false
 ): string {
   return tokenizeKnobSQL(sql)
     .map((token) => {
       if (token.kind !== "parameter" || (!allowEmpty && token.text === "{}")) return token.text;
-      return replace(token.text.slice(1, -1), token.from);
+      const [name, modifier] = token.text.slice(1, -1).split(":") as [string, "numeric" | undefined];
+      const result = replace(name, token.from, modifier);
+      // Preserve the modifier when callers rename or copy a parameter.
+      return modifier && /^\{[A-Za-z_][A-Za-z0-9_]*\}$/.test(result) ? result.slice(0, -1) + `:${modifier}}` : result;
     })
     .join("");
 }
@@ -112,7 +115,11 @@ export function getSQLKnobs(editor: Editor, sql: string): KnobShape[] {
 function resolveAllCategories(sql: string, knobs: KnobShape[]): string {
   if (
     !knobs.some(
-      (knob) => knob.props.kind === "category" && knob.props.categoryType !== "boolean" && knob.props.categoryAll
+      (knob) =>
+        knob.props.kind === "category" &&
+        knob.props.categoryType !== "boolean" &&
+        knob.props.categoryType !== "identifier" &&
+        knob.props.categoryAll
     )
   )
     return sql;
@@ -129,7 +136,7 @@ function resolveAllCategories(sql: string, knobs: KnobShape[]): string {
     const matches = knobs.filter((knob) => knob.props.name.toUpperCase() === name.toUpperCase());
     if (matches.length !== 1) continue;
     const { kind, categoryType, categoryAll } = matches[0].props;
-    if (kind !== "category" || categoryType === "boolean" || !categoryAll) continue;
+    if (kind !== "category" || categoryType === "boolean" || categoryType === "identifier" || !categoryAll) continue;
     let start = i;
     let end = i;
     if (tokens[i - 1]?.text === "=" && isColumnPart(i - 2)) {
@@ -160,11 +167,20 @@ function resolveAllCategories(sql: string, knobs: KnobShape[]): string {
 
 export function resolveKnobSQL(editor: Editor, sql: string): string {
   const knobs = getSQLKnobs(editor, sql);
-  return mapKnobParameters(resolveAllCategories(sql, knobs), (name) => {
+  return mapKnobParameters(resolveAllCategories(sql, knobs), (name, _offset, modifier) => {
     const matches = knobs.filter((knob) => knob.props.name.toUpperCase() === name.toUpperCase());
     if (!matches.length) throw new Error(`Missing knob {${name}}. Add a knob named ${name} on this page.`);
     if (matches.length > 1) throw new Error(`More than one knob is named ${name}. Give each knob a unique name.`);
     const knob = matches[0];
+    if (modifier === "numeric") {
+      if (knob.props.categoryType !== "identifier" || !knob.props.numericColumns) {
+        throw new Error(`Knob ${name} needs column type information for :numeric.`);
+      }
+      const value = knob.props.categoryValue;
+      if (value === undefined || !knob.props.options?.includes(value))
+        throw new Error(`Choose an available column for knob ${name}.`);
+      return knob.props.numericColumns.includes(value) ? "TRUE" : "FALSE";
+    }
     if (knob.props.kind === "text") return quoteSqlString(knob.props.categoryValue ?? "");
     if (knob.props.kind === "timestamp") {
       const type = knob.props.temporalType ?? "timestamp";
@@ -174,6 +190,10 @@ export function resolveKnobSQL(editor: Editor, sql: string): string {
     if (knob.props.kind === "category" || knob.props.kind === "boolean") {
       const value = knob.props.categoryValue;
       if (value === undefined) throw new Error(`Choose a value for knob ${name}.`);
+      if (knob.props.categoryType === "identifier") {
+        if (!knob.props.options?.includes(value)) throw new Error(`Choose an available column for knob ${name}.`);
+        return quoteIdentifier(value);
+      }
       if (knob.props.kind === "boolean" || knob.props.categoryType === "boolean") {
         if (value !== "true" && value !== "false") throw new Error(`Knob ${name} must be true or false.`);
         return value.toUpperCase();

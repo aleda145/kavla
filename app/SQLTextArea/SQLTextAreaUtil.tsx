@@ -391,7 +391,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
           const messySql = shape.props.text;
           formattedSql = format(messySql, {
             language: "duckdb", // Always specify a dialect for best results
-            paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*\\}" }] },
+            paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*(?::numeric)?\\}" }] },
             keywordCase: "upper", // Forces "SELECT", "FROM"
             tabWidth: 2, // Indentation size
           });

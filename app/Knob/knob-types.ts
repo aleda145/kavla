@@ -14,10 +14,12 @@ export type KnobShape = TLBaseShape<
     step: number;
     kind?: "numeric" | "category" | "timestamp" | "boolean" | "text";
     temporalType?: KnobTemporalType;
-    categoryType?: "text" | "boolean";
+    categoryType?: "text" | "boolean" | "identifier";
     categoryValue?: string;
     categoryAll?: boolean;
+    allowAll?: boolean;
     options?: string[];
+    numericColumns?: string[];
     optionsTruncated?: boolean;
     inferFromColumn?: boolean;
     inferenceQueryId?: string;

@@ -41,7 +41,7 @@ export async function exportNativeChart(
             key={JSON.stringify(group) ?? "other"}
             transform={`translate(${16 + (i % columns) * 150},${40 + Math.floor(i / columns) * 22})`}
           >
-            <rect width={10} height={10} fill={groupColor(group)} stroke="#000" />
+            <rect width={10} height={10} fill={groupColor(group, data.colorOrder)} stroke="#000" />
             <text x={16} y={9} fontSize={10}>
               <title>{groupLabel(group)}</title>
               {groupLabel(group).slice(0, 20)}
@@ -59,6 +59,7 @@ export async function exportNativeChart(
               height={height}
               renderer="svg"
               colorBy={data.groups.length > 0}
+              colorOrder={data.colorOrder}
             />
           ) : (
             <SeriesMarks

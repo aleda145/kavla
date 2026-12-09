@@ -28,7 +28,7 @@ export function fitQueryNodes(editor: Editor, ids: TLShapeId[] = editor.getSelec
     try {
       text = format(shape.props.text, {
         language: "duckdb",
-        paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*\\}" }] },
+        paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*(?::numeric)?\\}" }] },
         keywordCase: "upper",
         tabWidth: 2,
       });

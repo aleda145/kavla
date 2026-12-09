@@ -41,7 +41,7 @@ export const SeriesMarks = memo(function SeriesMarks({
     return [...groups.values()].map((marks) => ({
       marks,
       line: stroke(marks) ?? "",
-      color: data.groups.length ? groupColor(marks[0].group) : "#3b82f6",
+      color: data.groups.length ? groupColor(marks[0].group, data.colorOrder) : "#3b82f6",
     }));
   }, [data, geometry]);
   const symbols = data.marks.length <= 200;

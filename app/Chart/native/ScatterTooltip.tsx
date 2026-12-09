@@ -261,7 +261,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
               </dl>
               {data?.groups.length && plan.mode === "points" ? (
                 <p>
-                  <i className="kavla-chart__swatch" style={{ background: groupColor(mark.group) }} />
+                  <i className="kavla-chart__swatch" style={{ background: groupColor(mark.group, data?.colorOrder) }} />
                   {groupLabel(mark.colorValue)}
                 </p>
               ) : null}
@@ -269,7 +269,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
                 <div className="kavla-chart__tooltip-groups">
                   {mark.groups.slice(0, 5).map((group) => (
                     <p key={JSON.stringify(group.key) ?? "other"}>
-                      <i className="kavla-chart__swatch" style={{ background: groupColor(group.key) }} />
+                      <i className="kavla-chart__swatch" style={{ background: groupColor(group.key, data?.colorOrder) }} />
                       {groupLabel(group.key)}: {Number(group.count).toLocaleString()}
                     </p>
                   ))}

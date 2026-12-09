@@ -26,6 +26,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   renderer,
   pixelRatio = 1,
   colorBy = false,
+  colorOrder,
 }: {
   marks: Mark[];
   geometry: ReturnType<typeof chartGeometry>;
@@ -37,6 +38,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   renderer: "svg" | "canvas";
   pixelRatio?: number;
   colorBy?: boolean;
+  colorOrder?: string[];
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const clipId = useId();
@@ -81,13 +83,13 @@ export const ScatterMarks = memo(function ScatterMarks({
           let start = left;
           for (const group of mark.groups) {
             const end = start + ((right - left) * Number(group.count)) / mark.count;
-            ctx.fillStyle = selected ? "#fde047" : groupColor(group.key);
+            ctx.fillStyle = selected ? "#fde047" : groupColor(group.key, colorOrder);
             ctx.fillRect(start, top, end - start, bottom - top);
             start = end;
           }
         } else ctx.fillRect(left, top, right - left, bottom - top);
       } else {
-        ctx.fillStyle = selected ? "#fde047" : colorBy ? groupColor(mark.group) : "#3b82f6";
+        ctx.fillStyle = selected ? "#fde047" : colorBy ? groupColor(mark.group, colorOrder) : "#3b82f6";
         ctx.globalAlpha = highlighted && !selected ? 0.3 : 1;
         ctx.strokeStyle = "#000";
         ctx.lineWidth = point.stroke;
@@ -108,6 +110,7 @@ export const ScatterMarks = memo(function ScatterMarks({
     renderer,
     pixelRatio,
     colorBy,
+    colorOrder,
     maximum,
     color,
     selectedColor,
@@ -148,7 +151,7 @@ export const ScatterMarks = memo(function ScatterMarks({
                       y={p.y - geometry.plot.height / plan.rows / 2}
                       width={cellWidth}
                       height={geometry.plot.height / plan.rows}
-                      fill={selected ? "#fde047" : groupColor(group.key)}
+                      fill={selected ? "#fde047" : groupColor(group.key, colorOrder)}
                     />
                   );
                 })}
@@ -172,7 +175,7 @@ export const ScatterMarks = memo(function ScatterMarks({
               cx={p.x}
               cy={p.y}
               r={point.radius}
-              fill={selected ? "#fde047" : colorBy ? groupColor(mark.group) : "#3b82f6"}
+              fill={selected ? "#fde047" : colorBy ? groupColor(mark.group, colorOrder) : "#3b82f6"}
               stroke="#000"
               strokeWidth={point.stroke}
               opacity={highlighted && !selected ? 0.3 : 1}

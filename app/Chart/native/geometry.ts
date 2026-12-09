@@ -330,11 +330,18 @@ export function barRectangles(data: ChartData, geometry: ReturnType<typeof chart
       y,
       width: seriesCount === 1 ? width : width - Math.min(1, width * 0.1),
       height: zero ? 1 : Math.abs(point.y - base),
-      color: data.groups.length ? groupColor(mark.group) : "#3b82f6",
+      color: data.groups.length ? groupColor(mark.group, data.colorOrder) : "#3b82f6",
     };
   }
   if (data.stacked || data.groups.length <= 1) return data.marks.map((mark) => rectangle(mark, 0, 1));
 
+  // Comparison bars keep one slot per input even when a bin has rows from only one dataset.
+  if (data.colorOrder?.length) {
+    const slots = new Map(data.colorOrder.map((name, index) => [name, index]));
+    if (data.marks.every((mark) => typeof mark.colorValue === "string" && slots.has(mark.colorValue))) {
+      return data.marks.map((mark) => rectangle(mark, slots.get(mark.colorValue!)!, slots.size));
+    }
+  }
   const bars: BarRect[] = [];
   for (const series of group(data.marks, (mark) => mark.x).values()) {
     series.sort((a, b) => String(a.colorValue).localeCompare(String(b.colorValue)));
