@@ -1,4 +1,4 @@
-import { Query, bin2d, count, verbatim } from "@uwdata/mosaic-sql";
+import { Query, bin2d, count, min, max, verbatim } from "@uwdata/mosaic-sql";
 import type { ChartQuery } from "./chart-data.ts";
 import { chartValueSQL } from "./selection.ts";
 import { quoteDottedIdentifier, quoteSqlString } from "../../src/duckdb/sql.ts";
@@ -25,11 +25,11 @@ function densityMarks(columns: number, rows: number, color: boolean, snapshot: b
     snapshot ? input.where("large") : input,
     verbatim(`least(${columns - 1}, greatest(0, nx*${columns}))`),
     verbatim(`least(${rows - 1}, greatest(0, ny*${rows}))`),
-    { count: count(), ...colorCounts },
+    { count: count(), x_min: min("vx"), x_max: max("vx"), y_min: min("vy"), y_max: max("vy"), ...colorCounts },
     columns,
     []
   );
-  return Query.from({ cells }).select("count", ...Object.keys(colorCounts), {
+  return Query.from({ cells }).select("count", "x_min", "x_max", "y_min", "y_max", ...Object.keys(colorCounts), {
     ord: verbatim("NULL::BIGINT"),
     nx: verbatim(`((index % ${columns})+0.5)/${columns}`),
     ny: verbatim(`(floor(index / ${columns})+0.5)/${rows}`),
@@ -46,7 +46,7 @@ function scatterMarks(p: PlotInput, ctes: string, mode: "density" | "points" | "
   const marks: string[] = [];
   if (mode !== "density") {
     const ord = p.xKind === "category" ? "ord" : "row_number() OVER () AS ord";
-    marks.push(`SELECT ${ord}, nx, ny, CAST(source_x AS VARCHAR) AS label_x,
+    marks.push(`SELECT ${ord}, nx, ny, vx AS x_min, vy AS y_min, CAST(source_x AS VARCHAR) AS label_x,
       CAST(source_y AS VARCHAR) AS label_y, g, 0 AS run, 0::DOUBLE AS y0 FROM visible${mode === "snapshot" ? " WHERE NOT large" : ""}`);
   }
   if (mode !== "points") marks.push(String(densityMarks(p.columns, p.rows, p.color, mode === "snapshot")));

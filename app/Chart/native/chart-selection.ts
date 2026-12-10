@@ -21,11 +21,12 @@ export function areaOnPlot(
   chart: ChartShape,
   data: ChartData,
   geometry: ReturnType<typeof chartGeometry>,
-  source: { id: TLShapeId; sql: string; revision: string }
+  source: { id: TLShapeId; sql: string; revision: string },
+  useVisualMarks = area.series?.kind === "scatter" && area.series.boxes !== undefined
 ): ChartSelection {
   return {
     ...area,
-    ...selectionRegion(data, geometry, area.polygon, chart.props.color, area.inverted, area.holes),
+    ...selectionRegion(data, geometry, area.polygon, chart.props.color, area.inverted, area.holes, useVisualMarks),
     sourceId: source.id,
     sourceRevision: source.revision,
     sourceSQL: source.sql,
