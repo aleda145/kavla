@@ -95,7 +95,7 @@ import {
   selectsPoint,
   hasSelectableArea,
   serializeSelections,
-  selectionSQL,
+  selectionCountSQL,
   validatePolygon,
   type ChartSelection,
   type Point,
@@ -110,6 +110,7 @@ import { chartSelectionInput, hasChartQueryDrafts, savedScatterTable, scatterSou
 import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
 import { ScatterMarks } from "./ScatterMarks";
 import { ScatterAxes } from "./ScatterAxes";
+import { scatterEnclosure } from "./scatter-enclosure";
 import { ScatterTooltip } from "./ScatterTooltip";
 import { useVisualizationSession } from "./VisualizationProvider";
 
@@ -273,6 +274,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   const settingsRef = useRef<HTMLDivElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
   const zoomLevel = useValue("native scatter zoom", () => editor.getZoomLevel(), [editor]);
+  const debugMode = useValue("chart debug mode", () => editor.getInstanceState().isDebugMode, [editor]);
   useLayoutEffect(() => {
     if (!settingsOpen) return;
     const panel = settingsRef.current;
@@ -381,7 +383,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   const [error, setError] = useState<Error | null>(null);
   const [loadingPlot, setLoadingPlot] = useState(false);
   const busy = source === null || loadingPlot;
-  const [count, setCount] = useState<number | null>(null);
+  const [queriedCount, setQueriedCount] = useState<number | null>(null);
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const setMeta = useCallback(
     (patch: Record<string, string | boolean | null>) => {
@@ -599,15 +601,19 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   );
   function updateDrawing(next: ChartSelection) {
     if (
+      !currentPlot ||
+      !geometry ||
+      !source ||
       editor.getIsReadonly() ||
       editor.isShapeOrAncestorLocked(shape.id) ||
       chartAreaValue(editor, shape) !== areaValue
     )
       return;
     editor.markHistoryStoppingPoint("edit chart drawing");
-    setCount(null);
+    setQueriedCount(null);
     setSelectionError(null);
-    const updated = regions.map((r) => (r.drawingId === next.drawingId ? next : r));
+    const committed = areaOnPlot(next, shape, currentPlot, geometry, source, true);
+    const updated = regions.map((r) => (r.drawingId === next.drawingId ? committed : r));
     setChartArea(editor, shape.id, updated);
     setMeta({ nativeLassoError: null, nativeLassoDrawing: null });
     editor.markHistoryStoppingPoint("chart drawing edited");
@@ -629,6 +635,36 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     if (draft) return placed.map((r) => (r.drawingId === draft.drawingId ? draft : r));
     return placed;
   }, [placed, hoveredSelection, drag.draft]);
+  // Count each highlighted mark once, including all contributors to a bar or density cell.
+  // A reduced line can still retain every observation when its runs are short.
+  const canCountMarks =
+    currentPlot &&
+    (!currentPlot.reduced ||
+      (currentPlot.kind === "line" && currentPlot.marks.length === currentPlot.valid) ||
+      (currentPlot.kind === "scatter" && regions.every((r) => r.series?.kind === "scatter" && r.series.boxes)));
+  const countAreas = drag.draft ? displayed : placed;
+  const countHighlights = useMemo(
+    () =>
+      visible && currentPlot && selectionCurrent && canCountMarks ? chartHighlights(currentPlot, countAreas) : null,
+    [visible, currentPlot, selectionCurrent, canCountMarks, countAreas]
+  );
+  const localCount = useMemo(() => {
+    if (!countHighlights?.marks) return null;
+    let rows = 0;
+    for (const mark of countHighlights.marks) rows += mark.count;
+    return rows;
+  }, [countHighlights]);
+  const count = localCount ?? queriedCount;
+  const debugBounds = useMemo(() => {
+    if (!debugMode || currentPlot?.kind !== "scatter") return;
+    return displayed.flatMap((area) => {
+      const boxes =
+        area === drag.draft || area === hoveredSelection
+          ? scatterEnclosure(currentPlot.marks, area)
+          : area.series?.kind === "scatter" && area.series.boxes;
+      return boxes && boxes.length ? [{ drawingId: area.drawingId, boxes }] : [];
+    });
+  }, [debugMode, currentPlot, displayed, drag.draft, hoveredSelection]);
   const focused =
     (canMove || capturing) && !slice && !settingsOpen ? displayed.find((r) => r.drawingId === focusedId) : undefined;
   const canRename =
@@ -653,7 +689,12 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     return () => document.removeEventListener("pointerdown", dismiss, true);
   }, [focusedId, shape.id]);
 
-  function commitSelection(next: ChartSelection, drawings: ChartDrawing[], separateHistory: boolean) {
+  function commitSelection(
+    next: ChartSelection,
+    drawings: ChartDrawing[],
+    separateHistory: boolean,
+    useVisualMarks = true
+  ) {
     if (
       !currentPlot ||
       !geometry ||
@@ -663,7 +704,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       drawings.some((d) => editor.getShape(d.id) !== d || editor.isShapeOrAncestorLocked(d.id))
     )
       return;
-    setCount(null);
+    setQueriedCount(null);
     setSelectionError(null);
     setPendingSlice(null);
     setFocusedId(next.drawingId);
@@ -671,7 +712,10 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     const previous = readChartSelections(chartAreaValue(editor, shape), shape.id).filter(
       (r) => r.drawingId !== next.drawingId
     );
-    const areas = [...previous, next].map((r) => areaOnPlot(r, shape, currentPlot, geometry, source));
+    const areas = [
+      ...previous.map((r) => areaOnPlot(r, shape, currentPlot, geometry, source)),
+      areaOnPlot(next, shape, currentPlot, geometry, source, useVisualMarks),
+    ];
     // Automatic lasso capture joins the drawing gesture. A later side choice or
     // adoption of an existing drawing has its own undo boundary.
     if (separateHistory || drawings.length > 1) editor.markHistoryStoppingPoint("attach chart outline");
@@ -851,7 +895,12 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
             chartTransform: editor.getShapePageTransform(shape.id).toCssString(),
           });
         } else {
-          commitSelection(makeSelection(loop ?? polygon), drawings, mode === "existing");
+          commitSelection(
+            makeSelection(loop ?? polygon),
+            drawings,
+            mode === "existing",
+            !legacy || (legacy.series?.kind === "scatter" && legacy.series.boxes !== undefined)
+          );
         }
       } catch (error) {
         if (mode === "gesture") markDrawingError(drawing, message(error));
@@ -868,13 +917,17 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   }, [editor, shape.id, readyForDrawings, width, height]);
 
   useEffect(() => {
-    setCount(null);
+    setQueriedCount(null);
     if (!source || !selectionCurrent || !selectionInputSQL || !visible) return;
+    if (canCountMarks) {
+      setSelectionError(null);
+      return;
+    }
     const controller = new AbortController();
     let current = true;
-    // Authoritative counts are always live and never use the result cache.
+    // Omitted observations and partially selected legacy bins require an exact source count.
     const load = () =>
-      coordinator.query(`SELECT count(*) AS count FROM (${selectionSQL(selectionInputSQL, regions)})`, {
+      coordinator.query(selectionCountSQL(selectionInputSQL, regions), {
         cache: false,
         priority: Priority.High,
         signal: controller.signal,
@@ -882,7 +935,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     void withResultView(load, source.id, editor, runRemoteQuery, () => !controller.signal.aborted).then(
       (table) => {
         if (current) {
-          setCount(Number(table.toArray()[0].count));
+          setQueriedCount(Number(table.toArray()[0].count));
           setSelectionError(null);
         }
       },
@@ -894,7 +947,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       current = false;
       controller.abort();
     };
-  }, [coordinator, editor, runRemoteQuery, source, regions, selectionInputSQL, selectionCurrent, visible]);
+  }, [coordinator, editor, runRemoteQuery, source, regions, selectionInputSQL, selectionCurrent, canCountMarks, visible]);
 
   const branchController = useRef<AbortController | null>(null);
   useEffect(() => () => branchController.current?.abort(), []);
@@ -976,8 +1029,11 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   const previewKey = hoveredQuery && queryOptions.some((option) => option.key === hoveredQuery) ? hoveredQuery : null;
   const highlightRegions = previewKey ? regions : displayed;
   const highlights = useMemo(
-    () => currentPlot && chartHighlights(currentPlot, highlightRegions, previewKey),
-    [currentPlot, highlightRegions, previewKey]
+    () =>
+      countHighlights && !previewKey && highlightRegions === countAreas
+        ? countHighlights
+        : currentPlot && chartHighlights(currentPlot, highlightRegions, previewKey),
+    [currentPlot, highlightRegions, previewKey, countHighlights, countAreas]
   );
   let plotMessage: string | null = null;
   if (currentPlot?.total === 0) plotMessage = "No rows returned.";
@@ -1083,14 +1139,21 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       chartAreaValue(editor, shape) !== areaValue
     )
       return;
-    const inverted = areaOnPlot({ ...focused, inverted: !focused.inverted }, shape, currentPlot, geometry, source);
+    const inverted = areaOnPlot(
+      { ...focused, inverted: !focused.inverted },
+      shape,
+      currentPlot,
+      geometry,
+      source,
+      true
+    );
     editor.markHistoryStoppingPoint("invert chart drawing");
     setChartArea(
       editor,
       shape.id,
       regions.map((r) => (r.drawingId === focused.drawingId ? inverted : r))
     );
-    setCount(null);
+    setQueriedCount(null);
     setSelectionError(null);
     editor.markHistoryStoppingPoint("chart drawing inverted");
   }
@@ -1104,7 +1167,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       return;
     editor.markHistoryStoppingPoint("delete chart drawing");
     setChartArea(editor, shape.id, id === null ? [] : regions.filter((r) => r.drawingId !== id));
-    setCount(null);
+    setQueriedCount(null);
     setFocusedId(null);
     setSelectionError(null);
     setMeta({ nativeLassoError: null, nativeLassoDrawing: null });
@@ -1130,6 +1193,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       xLabel={currentPlot.x.field + (xLog ? " · log" : "")}
       yLabel={chartYLabel(currentPlot) + (yLog ? " · log" : "")}
       selections={displayed}
+      debugBounds={debugBounds}
       previewId={hoveredSelection?.drawingId}
       previewOutlines={highlights?.outlines}
       focusedId={focused?.drawingId}
@@ -1436,7 +1500,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
                           title="Source rows represented by the selection."
                         >
                           {" ("}
-                          {drag.draft
+                          {drag.draft && localCount === null
                             ? `${drag.action} selection…`
                             : !firstRegion
                               ? "0 selected"

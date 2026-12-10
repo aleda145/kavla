@@ -4,6 +4,7 @@ import {
   hasSelectableArea,
   normalize,
   selectsPoint,
+  markHitTest,
   type Axis,
   type BarKey,
   type ChartSelection,
@@ -12,6 +13,7 @@ import {
 } from "./selection.ts";
 import type { Mark } from "./ScatterMarks";
 import type { ChartData } from "./chart-data";
+import { scatterEnclosure } from "./scatter-enclosure.ts";
 import { groupColor } from "./appearance.ts";
 
 export function chartHighlights(data: ChartData, regions: ChartSelection[], queryOption: string | null = null) {
@@ -46,9 +48,10 @@ export function chartHighlights(data: ChartData, regions: ChartSelection[], quer
     });
     return { outlines, marks: new Set(matches) };
   }
+  const brushes = candidates.map((area) => ({ hit: markHitTest(area), groupName: area.groupName }));
   const matches = data.marks.filter((mark) => {
-    const area = candidates.find((candidate) => selectsPoint(mark, candidate));
-    return area !== undefined && (cluster === null || area.groupName === cluster);
+    const brush = brushes.find(({ hit }) => hit(mark));
+    return brush !== undefined && (cluster === null || brush.groupName === cluster);
   });
   return { outlines, marks: new Set(matches) };
 }
@@ -378,7 +381,8 @@ export function selectionRegion(
   polygon: Point[],
   color: string | null,
   inverted = false,
-  holes?: Point[][]
+  holes?: Point[][],
+  useVisualMarks = false
 ) {
   const region = { x: data.x, y: data.y, polygon, holes, ...(inverted ? { inverted } : {}) };
   let series: SeriesSelection;
@@ -392,12 +396,13 @@ export function selectionRegion(
       keys: hitBarKeys(data, geometry, polygon, inverted, holes),
     };
   } else if (data.kind === "line" || data.kind === "scatter") {
-    if (data.kind === "scatter" && data.xKind === "number")
+    if (!useVisualMarks && data.kind === "scatter" && data.xKind === "number")
       return { ...region, version: 1 as const, series: undefined };
     series =
       data.xKind === "category"
         ? { kind: data.kind, xKind: "category", categories: data.categories.map((category) => category.key) }
         : { kind: data.kind, xKind: data.xKind };
+    if (useVisualMarks && series.kind === "scatter") series.boxes = scatterEnclosure(data.marks, region);
   } else {
     throw new Error("This chart does not support selections.");
   }

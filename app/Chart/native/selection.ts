@@ -18,9 +18,10 @@ export type OutlineStyle = {
   dash: "draw" | "solid" | "dashed" | "dotted";
 };
 export type BarKey = [category: string | null, group: string | null];
+export type ScatterBounds = [xmin: number, xmax: number, ymin: number, ymax: number];
 export type SeriesSelection =
-  | { kind: "line" | "scatter"; xKind: "number" | "time" }
-  | { kind: "line" | "scatter"; xKind: "category"; categories: (string | null)[] }
+  | (({ kind: "line" } | { kind: "scatter"; boxes?: ScatterBounds[] }) &
+      ({ xKind: "number" | "time" } | { xKind: "category"; categories: (string | null)[] }))
   | { kind: "bar"; color: string | null; stacked: boolean; keys: BarKey[]; aggregation?: BarAggregation };
 
 export type ChartSelection = ({ version: 1; series?: undefined } | { version: 2; series: SeriesSelection }) & {
@@ -135,6 +136,21 @@ export function selectsPoint(point: Point, region: Pick<ChartSelection, "polygon
   );
 }
 
+// A small brush usually misses most marks. Reject those before walking its edges.
+export function markHitTest(region: Pick<ChartSelection, "polygon" | "holes" | "inverted">) {
+  const xs = region.polygon.map((p) => p.x),
+    ys = region.polygon.map((p) => p.y);
+  const left = Math.min(...xs) - boundaryEpsilon,
+    right = Math.max(...xs) + boundaryEpsilon;
+  const bottom = Math.min(...ys) - boundaryEpsilon,
+    top = Math.max(...ys) + boundaryEpsilon;
+  return (point: Point) => {
+    if (point.x < left || point.x > right || point.y < bottom || point.y > top)
+      return Boolean(region.inverted) && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
+    return selectsPoint(point, region);
+  };
+}
+
 type SelectionGeometry = Pick<ChartSelection, "x" | "y" | "polygon" | "holes" | "inverted">;
 const sqlKey = (key: string | null) => (key === null ? "NULL::VARCHAR" : quoteSqlString(key));
 
@@ -146,6 +162,39 @@ type SQLRegion = SelectionGeometry & { series?: SeriesSelection; groupName?: str
 
 export function selectionSQL(sourceSQL: string, area: SQLRegion | SQLRegion[]): string {
   return drawingRowsSQL(sourceSQL, Array.isArray(area) ? area : [area], false);
+}
+
+// Exact counts for reduced plots. Push the enclosing ranges into the source scan
+// before the correlated polygon test. Keep any source LIMIT inside that scan.
+export function selectionCountSQL(sourceSQL: string, regions: SQLRegion[]): string {
+  const seriesRegion = regions.find((region) => region.series);
+  const candidates = regions.map((region) => {
+    if (region.inverted || (region.series?.kind === "scatter" && region.series.boxes)) return;
+    // drawingRowsSQL binds series selections to one plot; older standalone polygons carry their own axes.
+    const { series, x, y } = seriesRegion ?? region;
+    if (series?.kind === "bar") return;
+    const ranges: string[] = [];
+    for (const [dimension, axis] of [
+      ["x", x],
+      ["y", y],
+    ] as const) {
+      if (dimension === "x" && series?.xKind === "category") continue;
+      const field = `observation.${identifier(axis.field)}`;
+      const value = series
+        ? normalizedSQL(axis, chartValueSQL(field, dimension === "x" && series.xKind === "time" ? "time" : "number"))
+        : coordinateSQL(axis);
+      const coords = region.polygon.map((point) => point[dimension]);
+      ranges.push(
+        `${value} BETWEEN ${literal(Math.min(...coords) - boundaryEpsilon)} AND ${literal(Math.max(...coords) + boundaryEpsilon)}`
+      );
+    }
+    return "(" + ranges.join(" AND ") + ")";
+  });
+  let input = sourceSQL;
+  if (candidates.length && candidates.every(Boolean)) {
+    input = `SELECT observation.* FROM (${sourceSQL.trim().replace(/;+\s*$/, "")}) AS observation WHERE ${candidates.join(" OR ")}`;
+  }
+  return `SELECT count(*) AS count FROM (${selectionSQL(input, regions)}) AS selected_rows`;
 }
 
 export function clusteredRowsSQL(sourceSQL: string, regions: SQLRegion[]): string {
@@ -168,7 +217,7 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
   let from = `${input} AS observation`;
   if (!regions.length) return project("observation.*", from, []);
   // Every outline is bound to the same plot.
-  const { series, x, y } = regions[0];
+  const { series, x, y } = regions.find((region) => region.series) ?? regions[0];
   if (!series)
     return project(
       "observation.*",
@@ -219,7 +268,30 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
   if (series.xKind === "category") {
     if (!series.categories.length) return project("observation.*", from, []);
     const offset = x.domain[0] + 0.5;
-    const values = series.categories.map((key, i) => `(${sqlKey(key)}, ${literal(offset + i)})`).join(", ");
+    const categories = series.categories;
+    let positions = categories.map((_, i) => i);
+    if (regions.every((r) => r.series?.kind === "scatter" && r.series.boxes !== undefined)) {
+      // Only include category keys that occur in a selected X range.
+      const changes = new Int32Array(categories.length + 1);
+      for (const { series: brush } of regions) {
+        if (brush?.kind !== "scatter" || !brush.boxes) continue;
+        for (const [xmin, xmax] of brush.boxes) {
+          const start = Math.max(0, Math.ceil(xmin - offset));
+          const end = Math.min(categories.length - 1, Math.floor(xmax - offset));
+          if (start <= end) {
+            changes[start]++;
+            changes[end + 1]--;
+          }
+        }
+      }
+      let active = 0;
+      positions = positions.filter((i) => {
+        active += changes[i];
+        return active > 0;
+      });
+      if (!positions.length) return project("observation.*", from, []);
+    }
+    const values = positions.map((i) => `(${sqlKey(categories[i])}, ${literal(offset + i)})`).join(", ");
     from += ` ${grouped ? "LEFT JOIN" : "JOIN"} (VALUES ${values}) AS visible_category(label, position)
       ON visible_category.label IS NOT DISTINCT FROM CAST(observation.${field} AS VARCHAR)`;
     xValue = "visible_category.position";
@@ -227,8 +299,43 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
     xValue = chartValueSQL(`observation.${field}`, series.xKind);
   }
   const yValue = chartValueSQL(`observation.${identifier(y.field)}`, "number");
-  const predicates = regions.map((r) => selectionPredicate(r, normalizedSQL(x, xValue), normalizedSQL(y, yValue)));
+  const predicates = regions.map((r) => {
+    if (r.series?.kind === "scatter" && r.series.boxes) {
+      // Brush bounds use the same numeric coordinates as the plot, including epoch milliseconds.
+      return scatterBoundsSQL(r.series.boxes, series.xKind === "time" ? `CAST(${xValue} AS DOUBLE)` : xValue, yValue);
+    }
+    return selectionPredicate(r, normalizedSQL(x, xValue), normalizedSQL(y, yValue));
+  });
   return project("observation.*", from, predicates);
+}
+
+function scatterBoundsSQL(boxes: ScatterBounds[], x: string, y: string): string {
+  if (!boxes.length) return "FALSE";
+  const range = (field: string, lo: number, hi: number) =>
+    lo === hi
+      ? `${field} = ${literal(lo)}::DOUBLE`
+      : `${field} BETWEEN ${literal(lo)}::DOUBLE AND ${literal(hi)}::DOUBLE`;
+  if (boxes.length <= 8) {
+    return (
+      "(" +
+      boxes.map(([xmin, xmax, ymin, ymax]) => `(${range(x, xmin, xmax)} AND ${range(y, ymin, ymax)})`).join(" OR ") +
+      ")"
+    );
+  }
+  // Many isolated points are an equality lookup. A fragmented brush can also have range boxes.
+  const points = boxes.filter(([x0, x1, y0, y1]) => x0 === x1 && y0 === y1);
+  const ranges = boxes.filter(([x0, x1, y0, y1]) => x0 !== x1 || y0 !== y1);
+  const parts: string[] = [];
+  if (points.length) {
+    const values = points.map(([x0, , y0]) => `(${literal(x0)}::DOUBLE, ${literal(y0)}::DOUBLE)`);
+    parts.push(`(${x}, ${y}) IN (VALUES ${values.join(", ")})`);
+  }
+  if (ranges.length) {
+    const values = ranges.map((box) => `(${box.map((n) => literal(n) + "::DOUBLE").join(", ")})`);
+    parts.push(`EXISTS (SELECT 1 FROM (VALUES ${values.join(", ")}) AS box(xmin, xmax, ymin, ymax)
+      WHERE ${x} BETWEEN box.xmin AND box.xmax AND ${y} BETWEEN box.ymin AND box.ymax)`);
+  }
+  return "(" + parts.join(" OR ") + ")";
 }
 
 // Custom Mosaic clients can reuse this predicate with an "observation" alias.
@@ -368,6 +475,16 @@ function validSeries(series: SeriesSelection | undefined): boolean {
       series.keys.every((key) => Array.isArray(key) && key.length === 2 && key.every(isKey))
     );
   }
+  if (
+    series?.kind === "scatter" &&
+    series.boxes !== undefined &&
+    (!Array.isArray(series.boxes) ||
+      !series.boxes.every(
+        (box) =>
+          Array.isArray(box) && box.length === 4 && box.every(Number.isFinite) && box[0] <= box[1] && box[2] <= box[3]
+      ))
+  )
+    return false;
   return (
     (series?.kind === "line" || series?.kind === "scatter") &&
     (series.xKind === "time" ||

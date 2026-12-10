@@ -6,7 +6,7 @@ import {
   type chartGeometry,
   type SelectionHandle,
 } from "./geometry";
-import type { ChartSelection, Point } from "./selection";
+import type { ChartSelection, Point, ScatterBounds } from "./selection";
 import { memo, useId, type SVGAttributes } from "react";
 import { scaleUtc } from "d3";
 import type { XKind } from "./chart-data";
@@ -24,6 +24,7 @@ export const ScatterAxes = memo(function ScatterAxes({
   xLabel,
   yLabel,
   selections,
+  debugBounds,
   handlersFor,
   onRename,
   focusedId,
@@ -39,6 +40,7 @@ export const ScatterAxes = memo(function ScatterAxes({
   xLabel: string;
   yLabel: string;
   selections: ChartSelection[];
+  debugBounds?: { drawingId: string; boxes: ScatterBounds[] }[];
   handlersFor?: DrawingHandlers;
   onRename?: (drawingId: string, name: string) => void;
   zoom?: number;
@@ -233,6 +235,32 @@ export const ScatterAxes = memo(function ScatterAxes({
         <title>{yLabel}</title>
         {shorten(yLabel, plot.height)}
       </text>
+      {debugBounds?.map(({ drawingId, boxes }) => (
+        <path
+          key={drawingId}
+          aria-label="Scatter query bounds"
+          clipPath={`url(#${clipId})`}
+          pointerEvents="none"
+          fill="none"
+          stroke="#0d9488"
+          strokeWidth={2 / zoom}
+          opacity={previewOutlines && !previewOutlines.has(drawingId) ? 0.2 : 1}
+          d={boxes
+            .map(([xmin, xmax, ymin, ymax]) => {
+              const x1 = xScale(xmin),
+                x2 = xScale(xmax);
+              const y1 = yScale(ymin),
+                y2 = yScale(ymax);
+              if (x1 === x2 && y1 === y2) {
+                const arm = 4 / zoom;
+                return `M${x1 - arm},${y1}H${x1 + arm}M${x1},${y1 - arm}V${y1 + arm}`;
+              }
+              if (x1 === x2 || y1 === y2) return `M${x1},${y1}L${x2},${y2}`;
+              return `M${x1},${y1}H${x2}V${y2}H${x1}Z`;
+            })
+            .join(" ")}
+        />
+      ))}
       {focused && handlersFor && nw && se && (
         <g opacity={previewOutlines ? 0.15 : 1}>
           <DrawingHandles

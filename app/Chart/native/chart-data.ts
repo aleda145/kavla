@@ -182,6 +182,7 @@ export async function loadChartData(
         x: Number(r.nx),
         y: Number(r.ny),
         count: Number(r.count),
+        bounds: [Number(r.x_min), Number(r.x_max), Number(r.y_min), Number(r.y_max)],
       };
       if (props.color) {
         mark.groups = [];
@@ -201,7 +202,10 @@ export async function loadChartData(
     const value = r.g === null ? null : String(r.g);
     const group = props.color && !namedColors.has(value) ? undefined : value;
     if (props.color) groups.add(group);
+    const xValue = Number(r.x_min),
+      yValue = Number(r.y_min);
     return {
+      bounds: kind === "scatter" ? [xValue, xValue, yValue, yValue] : undefined,
       x: Number(r.nx),
       y: Number(r.ny),
       count: Number(r.contributors ?? 1),

@@ -1,5 +1,5 @@
 import { memo, useEffect, useId, useMemo, useRef } from "react";
-import type { Point } from "./selection";
+import type { Point, ScatterBounds } from "./selection";
 import type { chartGeometry } from "./geometry";
 import type { ScatterPlan } from "./planner";
 import type { ColorGroup } from "./chart-data";
@@ -7,6 +7,7 @@ import { densityScale, densityOpacity, pointStyle, groupColor } from "./appearan
 
 export type Mark = Point & {
   count: number;
+  bounds?: ScatterBounds;
   xValue?: string | null;
   yValue?: string;
   group?: string | null;
