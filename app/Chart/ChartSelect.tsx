@@ -1,5 +1,4 @@
 import { Check, ChevronDown } from "lucide-react";
-import { useId } from "react";
 import {
   TldrawUiDropdownMenuContent,
   TldrawUiDropdownMenuItem,
@@ -12,23 +11,22 @@ type ChartOption<T> = { value: T; label: string; type?: string; menuLabel?: stri
 const typeColor = (type?: string) => (type && getColumnTypeColor(type)) || "bg-white";
 
 export function ChartSelect<T extends string | null>({
+  id,
   title,
   value,
   options,
   onSelect,
-  onActivate,
   placeholder = "Select...",
   disabled = false,
 }: {
+  id: string;
   title: string;
   value: T;
   options: ChartOption<T>[];
   onSelect: (value: T) => void;
-  onActivate?: () => void;
   placeholder?: string;
   disabled?: boolean;
 }) {
-  const id = useId();
   const selected = options.find((option) => option.value === value);
   const label = selected?.label ?? (value === null ? placeholder : disabled ? value : `${value} (unavailable)`);
   const unavailable = disabled || !options.length;
@@ -38,8 +36,6 @@ export function ChartSelect<T extends string | null>({
       className={`kavla-chart__select-trigger ${typeColor(selected?.type)}`}
       aria-labelledby={`${id} ${id}-value`}
       title={selected?.type ? `${label} (${selected.type})` : label}
-      onPointerDown={onActivate}
-      onFocus={onActivate}
       disabled={unavailable}
     >
       <span id={`${id}-value`}>{label}</span>

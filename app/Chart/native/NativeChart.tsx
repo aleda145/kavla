@@ -341,40 +341,13 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     const timer = setTimeout(() => setPixelRatio(zoomLevel), 150);
     return () => clearTimeout(timer);
   }, [zoomLevel]);
-  const [pickerActivated, setPickerActivated] = useState(false);
-  const [columnLabels, setColumnLabels] = useState<Map<string, string> | null>(null);
-  const [columnStatsError, setColumnStatsError] = useState<string | null>(null);
-  const { runRemoteQuery } = data;
-  useEffect(() => {
-    setColumnLabels(null);
-    setColumnStatsError(null);
-    if (!pickerActivated || !visible || !source?.schema.length) return;
-    const controller = new AbortController();
-    const counts = source.schema.map(({ name }, i) => `count(*) - count(s.${identifier(name)}) AS n${i}`);
-    const sql = `/* kavla-null-counts ${encodeURIComponent(source.revision)} */
-      SELECT count(*) AS total, ${counts.join(", ")} FROM (${source.sql}) s`;
-    const load = () => coordinator.query(sql, { signal: controller.signal });
-    void withResultView(load, source.id, editor, runRemoteQuery, () => !controller.signal.aborted).then(
-      (table) => {
-        if (controller.signal.aborted) return;
-        const row = table.toArray()[0];
-        const labels = new Map<string, string>();
-        source.schema.forEach(({ name }, i) => {
-          const count = Number(row[`n${i}`]);
-          if (count === 0) return;
-          const total = Number(row.total);
-          const rounded = Math.round((100 * count) / total);
-          const percent = rounded === 0 ? "<1" : rounded === 100 && count < total ? ">99" : String(rounded);
-          labels.set(name, `${name} (${percent}% NULL)`);
-        });
-        setColumnLabels(labels);
-      },
-      (error) => {
-        if (!controller.signal.aborted) setColumnStatsError(message(error));
-      }
-    );
-    return () => controller.abort();
-  }, [coordinator, editor, runRemoteQuery, source, pickerActivated, visible]);
+  const pickerId = useId();
+  const pickerOpen = useValue(
+    "chart column picker open",
+    () => editor.menus.getOpenMenus().some((menu) => menu.startsWith(pickerId + "-")),
+    [editor, pickerId]
+  );
+  const pendingPlot = useRef<Promise<void> | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [loadingPlot, setLoadingPlot] = useState(false);
@@ -435,8 +408,9 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     const { signal } = controller;
     const query: ChartQuery = (sql) => coordinator.queryPlot(sql, signal);
     setLoadingPlot(true);
-    void (async () => {
-      const scatterTable = kind === "scatter" && shape.props.limit === null ? savedScatterTable(editor, source.id) : undefined;
+    pendingPlot.current = (async () => {
+      const scatterTable =
+        kind === "scatter" && shape.props.limit === null ? savedScatterTable(editor, source.id) : undefined;
       const load = () =>
         loadChartData(query, { ...source, scatterTable }, shape.props, {
           xLog,
@@ -456,8 +430,71 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       .finally(() => {
         if (!signal.aborted) setLoadingPlot(false);
       });
-    return () => controller.abort();
+    return () => {
+      controller.abort();
+      pendingPlot.current = null;
+    };
   }, [coordinator, requestKey, resizing, queryWidth, queryHeight, visible]);
+
+  const { runRemoteQuery } = data;
+  const [columnStats, setColumnStats] = useState<{
+    source: NonNullable<typeof source>;
+    coordinator: typeof coordinator;
+    labels: Map<string, string>;
+  } | null>(null);
+  const columnLabels =
+    columnStats && columnStats.source === source && columnStats.coordinator === coordinator ? columnStats.labels : null;
+  const [columnStatsError, setColumnStatsError] = useState<string | null>(null);
+  useEffect(() => {
+    setColumnStatsError(null);
+    if (!pickerOpen || !visible || resizing || !source?.schema.length || columnLabels) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    // The plot effect above installs its promise before this effect runs. Wait for
+    // all stages, including marks, before using the same worker for menu labels.
+    const loadLabels = async () => {
+      await pendingPlot.current;
+      if (signal.aborted) return;
+      const counts = source.schema.map(({ name }, i) => `count(*) - count(s.${identifier(name)}) AS n${i}`);
+      const sql = `/* kavla-null-counts ${encodeURIComponent(source.revision)} */
+      SELECT count(*) AS total, ${counts.join(", ")} FROM (${source.sql}) s`;
+      const table = await withResultView(
+        () => coordinator.queryPlot(sql, signal),
+        source.id,
+        editor,
+        runRemoteQuery,
+        () => !signal.aborted
+      );
+      if (signal.aborted) return;
+      const row = table.toArray()[0];
+      const labels = new Map<string, string>();
+      source.schema.forEach(({ name }, i) => {
+        const count = Number(row[`n${i}`]);
+        if (count === 0) return;
+        const total = Number(row.total);
+        const rounded = Math.round((100 * count) / total);
+        const percent = rounded === 0 ? "<1" : rounded === 100 && count < total ? ">99" : String(rounded);
+        labels.set(name, `${name} (${percent}% NULL)`);
+      });
+      setColumnStats({ source, coordinator, labels });
+    };
+    void loadLabels().catch((error) => {
+      if (!signal.aborted) setColumnStatsError(message(error));
+    });
+    return () => controller.abort();
+  }, [
+    coordinator,
+    requestKey,
+    resizing,
+    queryWidth,
+    queryHeight,
+    source,
+    visible,
+    editor,
+    runRemoteQuery,
+    pickerOpen,
+    columnLabels,
+  ]);
 
   const currentPlot = loaded?.revision === requestKey ? loaded : null;
   const autoIncludesZero =
@@ -1652,10 +1689,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           return (
             <ChartSelect
               key={field}
+              id={`${pickerId}-${field}`}
               title={field === "color" ? "Color" : `${field.toUpperCase()}-Axis`}
               value={shape.props[field]}
               options={field === "color" ? [{ value: null, label: "None" }, ...options] : options}
-              onActivate={() => setPickerActivated(true)}
               onSelect={(value) => updateProps({ [field]: value })}
               placeholder={
                 source === undefined ? "No source" : field === "color" ? "None" : `Choose ${field.toUpperCase()} column`
