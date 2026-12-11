@@ -28,7 +28,7 @@ import {
   issueFromUnknownError,
   validateDuckDBSyntax,
 } from "./editor-validation";
-import { format } from "sql-formatter";
+import { formatQuerySQL } from "./format-query-sql";
 import { getOrderedDependenciesForSQL, hasBigQueryDependency } from "./sqlDependencies";
 import {
   RUN_SQL_SHAPE_REQUEST_EVENT,
@@ -389,14 +389,9 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
           formattedSql = overrideText;
         } else {
           const messySql = shape.props.text;
-          formattedSql = format(messySql, {
-            language: "duckdb", // Always specify a dialect for best results
-            paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*\\}" }] },
-            keywordCase: "upper", // Forces "SELECT", "FROM"
-            tabWidth: 2, // Indentation size
-          });
+          formattedSql = formatQuerySQL(messySql);
         }
-        update({ text: formattedSql });
+        if (formattedSql !== shape.props.text) update({ text: formattedSql });
         return formattedSql;
       } catch (e) {
         console.error("Formatting failed", e);

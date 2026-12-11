@@ -1,8 +1,9 @@
-import { useMemo, useRef, useCallback, useEffect } from "react";
+import { useMemo, useRef, useCallback, useEffect, useState } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { javascript } from "@codemirror/lang-javascript";
 import { sql } from "@codemirror/lang-sql";
-import { format } from "sql-formatter";
+import { queryLayoutChanges } from "./picker-list-layout";
+import { formatQuerySQL } from "./format-query-sql";
 import { EditorView, Decoration, ViewPlugin, DecorationSet, ViewUpdate, keymap, tooltips } from "@codemirror/view";
 import { RangeSetBuilder, Prec } from "@codemirror/state";
 import { closeCompletion } from "@codemirror/autocomplete";
@@ -10,7 +11,7 @@ import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/lang
 import { tags } from "@lezer/highlight";
 import { useSchemaRegistry } from "../hooks/useSchemaRegistry";
 import { linter, Diagnostic } from "@codemirror/lint";
-import { useEditor, TLShapeId } from "tldraw";
+import { useEditor, useValue, TLShapeId } from "tldraw";
 import { DataSourceShape } from "../DataSource/data-source-types";
 import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
 import type { RemoteSourceInfo } from "./remote-column-stats";
@@ -37,6 +38,9 @@ import {
   shouldSuppressColumn,
   type SqlColumnDefinition,
 } from "./sql-identifiers";
+import { ColumnPicker, columnPickerExtension } from "./ColumnPicker";
+import { readColumnProjection } from "./column-projection";
+import type { PickerMode } from "./column-clauses";
 import { buildSqlSchemaIndex } from "./schema-index";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { buildRemoteSQLFromDag, walkSQLDag } from "./walkSQLDag";
@@ -295,7 +299,7 @@ export const LiveCodeMirror = ({
     const el = wrapperRef.current;
     if (!el) return;
     const handler = (e: KeyboardEvent) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && !(e.target instanceof Element && e.target.closest("[data-column-picker]"))) {
         const cmEl = el.querySelector(".cm-editor") as HTMLElement | null;
         if (cmEl) {
           const view = EditorView.findFromDOM(cmEl);
@@ -372,8 +376,19 @@ export const LiveCodeMirror = ({
     };
   }, []);
 
+  const [picker, setPicker] = useState<{
+    view: EditorView;
+    mode: PickerMode;
+    scopeFrom?: number;
+    openedAt?: number;
+  } | null>(null);
   const handleCodeMirrorChange = useCallback(
-    (val: string, _viewUpdate: ViewUpdate) => {
+    (val: string, update: ViewUpdate) => {
+      setPicker((current) => {
+        if (current?.scopeFrom === undefined || current.view !== update.view) return current;
+        const scopeFrom = update.changes.mapPos(current.scopeFrom, 1);
+        return scopeFrom === current.scopeFrom ? current : { ...current, scopeFrom };
+      });
       if (isFormattingRef.current) {
         isFormattingRef.current = false;
         if (onFormat) {
@@ -388,7 +403,7 @@ export const LiveCodeMirror = ({
     [onChange, onFormat]
   );
 
-  const { schemaConfig, tableNames, fullSchemaConfig, allColumns, sources, queries, columnMapping } = useMemo(
+  const { schemaConfig, tableNames, fullSchemaConfig, allColumns, sources, queries, columnMapping, tableNameToId } = useMemo(
     () => buildSqlSchemaIndex(registry),
     [registry]
   );
@@ -699,36 +714,10 @@ export const LiveCodeMirror = ({
             run: (view) => {
               try {
                 const original = view.state.doc.toString();
-                const cursor = view.state.selection.main.head;
-                const beforeCursor = original.slice(0, cursor);
-                const nonWhitespaceCount = beforeCursor.replace(/\s/g, "").length;
-
-                const formatted = format(original, {
-                  language: "duckdb",
-                  paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*\\}" }] },
-                  keywordCase: "upper",
-                  tabWidth: 2,
-                });
-
-                let count = 0;
-                let newCursor = 0;
-                for (let i = 0; i < formatted.length; i++) {
-                  if (!/\s/.test(formatted[i])) {
-                    count++;
-                  }
-                  if (count >= nonWhitespaceCount) {
-                    newCursor = i + 1;
-                    break;
-                  }
-                }
-
-                if (newCursor > formatted.length) newCursor = formatted.length;
-
+                const formatted = formatQuerySQL(original);
+                if (formatted === original) return true;
                 isFormattingRef.current = true;
-                view.dispatch({
-                  changes: { from: 0, to: original.length, insert: formatted },
-                  selection: { anchor: newCursor },
-                });
+                view.dispatch({ changes: queryLayoutChanges(original, formatted) });
                 return true;
               } catch (e) {
                 console.error("Format error", e);
@@ -764,6 +753,54 @@ export const LiveCodeMirror = ({
     language,
   ]);
 
+  const openPicker = useCallback(
+    (view: EditorView, mode: PickerMode, scopeFrom?: number) =>
+      setPicker({ view, mode, scopeFrom, openedAt: scopeFrom }),
+    []
+  );
+  const closePicker = useCallback(() => setPicker(null), []);
+  const canEditQuery = useValue(
+    "Can choose query columns",
+    () =>
+      editor.getShape(shapeId)?.type === "sql-text-area" &&
+      !editor.getIsReadonly() &&
+      !editor.isShapeOrAncestorLocked(shapeId),
+    [editor, shapeId]
+  );
+  // CodeMirror normalizes line endings on load, including for previously saved SQL.
+  const pickerSql = language === "sql" && !readOnly && canEditQuery ? value.replace(/\r\n?/g, "\n") : null;
+  const projection = useMemo(() => (pickerSql ? readColumnProjection(pickerSql) : null), [pickerSql]);
+  const input = useMemo(() => {
+    if (!projection) return null;
+    const matches = Object.entries(registry).filter(
+      ([, entry]) => entry.tableName.toLowerCase() === projection.table.toLowerCase()
+    );
+    if (!matches.length) return { tableName: projection.table, columns: [] };
+    if (matches.length !== 1 || matches[0][0] === shapeId) return null;
+    const entry = matches[0][1];
+    const names = new Set(entry.columns.map((column) => column.name.toLowerCase()));
+    return names.size === entry.columns.length ? entry : null;
+  }, [registry, projection, shapeId]);
+  const scope = projection?.scopes.find((item) => item.open.from === picker?.scopeFrom);
+  const pickerOpen = Boolean(picker && input && (picker.scopeFrom === undefined || scope));
+  const editorExtensions = useMemo(
+    () =>
+      pickerSql && projection && input
+        ? [...extensions, columnPickerExtension(projection, openPicker, picker?.mode, picker?.scopeFrom)]
+        : extensions,
+    [extensions, projection, input, pickerSql, picker?.mode, picker?.scopeFrom, openPicker]
+  );
+
+  useEffect(() => {
+    if (picker && !pickerOpen) closePicker();
+  }, [pickerOpen, picker, closePicker]);
+
+  useEffect(() => {
+    if (!pickerOpen) return;
+    onTooltipActive?.(true);
+    return () => onTooltipActive?.(false);
+  }, [pickerOpen, onTooltipActive]);
+
   return (
     <div ref={wrapperRef} style={{ height: "100%", borderBottomLeftRadius: "inherit" }}>
       <style>
@@ -779,6 +816,30 @@ export const LiveCodeMirror = ({
         }
         .cm-gutter {
           border-bottom-left-radius: 8px !important;
+        }
+        .cm-choose-columns {
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          vertical-align: middle;
+          width: 20px;
+          height: 16px;
+          margin: 0 3px;
+          color: #475569;
+          border-radius: 3px;
+          cursor: pointer;
+        }
+        .cm-choose-columns-icon {
+          width: 12px;
+          height: 10px;
+          border: 1px solid currentColor;
+          border-radius: 2px;
+          background: linear-gradient(to right, transparent 30%, currentColor 30% 40%, transparent 40% 60%, currentColor 60% 70%, transparent 70%);
+        }
+        .cm-choose-columns:hover, .cm-choose-columns:focus-visible, .cm-choose-columns[aria-expanded="true"] {
+          color: black;
+          background: #e2e8f0;
+          outline: none;
         }
         .cm-spatial-link {
           background-color: rgba(59, 130, 246, 0.1);
@@ -805,7 +866,7 @@ export const LiveCodeMirror = ({
       <CodeMirror
         value={value}
         height="100%"
-        extensions={extensions}
+        extensions={editorExtensions}
         onChange={handleCodeMirrorChange}
         onCreateEditor={onCreateEditor}
         readOnly={readOnly}
@@ -817,6 +878,21 @@ export const LiveCodeMirror = ({
         }
         basicSetup={basicSetupOptions}
       />
+      {pickerOpen && picker && projection && input && (
+        <ColumnPicker
+          key={`${picker.mode}:${picker.openedAt ?? ""}`}
+          view={picker.view}
+          mode={picker.mode}
+          scope={scope}
+          changeMode={(mode) => openPicker(picker.view, mode, picker.scopeFrom)}
+          registry={registry}
+          shapeId={shapeId}
+          inputId={tableNameToId.get(input.tableName)}
+          plan={projection}
+          columns={input.columns}
+          close={closePicker}
+        />
+      )}
     </div>
   );
 };
