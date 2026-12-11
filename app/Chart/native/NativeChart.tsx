@@ -74,7 +74,7 @@ import {
   selectionBounds,
   selectionRegion,
 } from "./geometry";
-import { useSelectionDrag } from "./useSelectionDrag";
+import { useSelectionDrag, type DrawingDragProfile } from "./useSelectionDrag";
 import {
   RepeatedBarKeysError,
   TooManyBarsError,
@@ -599,7 +599,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     () => editor.getShapePageTransform(shape.id).rotation(),
     [editor, shape.id]
   );
-  function updateDrawing(next: ChartSelection) {
+  function updateDrawing(next: ChartSelection, profile?: DrawingDragProfile) {
     if (
       !currentPlot ||
       !geometry ||
@@ -612,11 +612,35 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     editor.markHistoryStoppingPoint("edit chart drawing");
     setQueriedCount(null);
     setSelectionError(null);
+    const planStart = profile ? performance.now() : 0;
     const committed = areaOnPlot(next, shape, currentPlot, geometry, source, true);
+    const planMs = profile ? performance.now() - planStart : 0;
     const updated = regions.map((r) => (r.drawingId === next.drawingId ? committed : r));
     setChartArea(editor, shape.id, updated);
     setMeta({ nativeLassoError: null, nativeLassoDrawing: null });
     editor.markHistoryStoppingPoint("chart drawing edited");
+    if (profile) {
+      const { samples } = profile;
+      const p95 = (values: number[]) => {
+        if (!values.length) return null;
+        values.sort((a, b) => a - b);
+        return Number(values[Math.ceil(values.length * 0.95) - 1].toFixed(2));
+      };
+      console.info("[Kavla] Drawing drag", {
+        action: profile.action,
+        chart: currentPlot.kind,
+        plottedMarks: currentPlot.marks.length,
+        pointerUpdates: profile.pointerUpdates,
+        renderedUpdates: samples.length,
+        highlightP95Ms: p95(samples.map((s) => s.highlightMs)),
+        localCountP95Ms: p95(samples.flatMap((s) => (s.countMs === null ? [] : [s.countMs]))),
+        highlightAndLocalCountP95Ms: p95(
+          samples.flatMap((s) => (s.countMs === null ? [] : [s.highlightMs + s.countMs]))
+        ),
+        finalSelectionPlanMs: Number(planMs.toFixed(2)),
+        queryBoxes: committed.series?.kind === "scatter" ? committed.series.boxes?.length : undefined,
+      });
+    }
   }
   const drag = useSelectionDrag(
     editor,
@@ -643,17 +667,22 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       (currentPlot.kind === "line" && currentPlot.marks.length === currentPlot.valid) ||
       (currentPlot.kind === "scatter" && regions.every((r) => r.series?.kind === "scatter" && r.series.boxes)));
   const countAreas = drag.draft ? displayed : placed;
-  const countHighlights = useMemo(
-    () =>
-      visible && currentPlot && selectionCurrent && canCountMarks ? chartHighlights(currentPlot, countAreas) : null,
-    [visible, currentPlot, selectionCurrent, canCountMarks, countAreas]
-  );
-  const localCount = useMemo(() => {
-    if (!countHighlights?.marks) return null;
+  const dragProfile = debugMode && drag.draft ? drag.profile : undefined;
+  const counted = useMemo(() => {
+    if (!visible || !currentPlot || !selectionCurrent || !canCountMarks) return null;
+    const start = dragProfile ? performance.now() : 0;
+    const highlights = chartHighlights(currentPlot, countAreas);
+    const afterHighlight = dragProfile ? performance.now() : 0;
     let rows = 0;
-    for (const mark of countHighlights.marks) rows += mark.count;
-    return rows;
-  }, [countHighlights]);
+    if (highlights.marks) for (const mark of highlights.marks) rows += mark.count;
+    return {
+      highlights,
+      rows,
+      highlightMs: afterHighlight - start,
+      countMs: dragProfile ? performance.now() - afterHighlight : null,
+    };
+  }, [visible, currentPlot, selectionCurrent, canCountMarks, countAreas, dragProfile]);
+  const localCount = counted?.rows ?? null;
   const count = localCount ?? queriedCount;
   const debugBounds = useMemo(() => {
     if (!debugMode || currentPlot?.kind !== "scatter") return;
@@ -1028,13 +1057,22 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
   }
   const previewKey = hoveredQuery && queryOptions.some((option) => option.key === hoveredQuery) ? hoveredQuery : null;
   const highlightRegions = previewKey ? regions : displayed;
-  const highlights = useMemo(
-    () =>
-      countHighlights && !previewKey && highlightRegions === countAreas
-        ? countHighlights
-        : currentPlot && chartHighlights(currentPlot, highlightRegions, previewKey),
-    [currentPlot, highlightRegions, previewKey, countHighlights, countAreas]
-  );
+  const preview = useMemo(() => {
+    if (!currentPlot || (counted && !previewKey && highlightRegions === countAreas)) return null;
+    const start = dragProfile ? performance.now() : 0;
+    const highlights = chartHighlights(currentPlot, highlightRegions, previewKey);
+    return { highlights, highlightMs: dragProfile ? performance.now() - start : 0 };
+  }, [currentPlot, highlightRegions, previewKey, counted, countAreas, dragProfile]);
+  const highlights = preview?.highlights ?? counted?.highlights;
+  // React can batch pointer moves or retry a render. Sample each committed draft once.
+  useLayoutEffect(() => {
+    if (!dragProfile || !drag.draft || dragProfile.lastDraft === drag.draft) return;
+    dragProfile.lastDraft = drag.draft;
+    dragProfile.samples.push({
+      highlightMs: (counted?.highlightMs ?? 0) + (preview?.highlightMs ?? 0),
+      countMs: counted?.countMs ?? null,
+    });
+  }, [dragProfile, drag.draft, counted, preview]);
   let plotMessage: string | null = null;
   if (currentPlot?.total === 0) plotMessage = "No rows returned.";
   else if (currentPlot && !currentPlot.valid) plotMessage = "No rows can be plotted with these axes and scales.";
