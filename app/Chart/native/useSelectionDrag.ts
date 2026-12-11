@@ -17,6 +17,13 @@ import { selectsPoint, type ChartSelection, type Point } from "./selection";
 type Geometry = ReturnType<typeof chartGeometry>;
 type DrawingEvent = PointerEvent<SVGGraphicsElement>;
 
+export type DrawingDragProfile = {
+  action: "move" | "resize" | "rotate";
+  pointerUpdates: number;
+  samples: { highlightMs: number; countMs: number | null }[];
+  lastDraft?: ChartSelection;
+};
+
 const cursors = {
   n: "ns-resize",
   s: "ns-resize",
@@ -51,7 +58,7 @@ export function useSelectionDrag(
   chartRotation: number,
   focusedId: string | null,
   onFocus: (drawingId: string | null) => void,
-  onCommit: (next: ChartSelection) => void
+  onCommit: (next: ChartSelection, profile?: DrawingDragProfile) => void
 ) {
   const [gesture, setGesture] = useState<{
     target: SVGGraphicsElement;
@@ -63,6 +70,7 @@ export function useSelectionDrag(
     center?: Point;
     selection: ChartSelection;
     geometry: Geometry;
+    profile?: DrawingDragProfile;
   } | null>(null);
   const [draft, setDraft] = useState<{
     selection: ChartSelection;
@@ -221,19 +229,28 @@ export function useSelectionDrag(
           screen: { x: event.clientX, y: event.clientY },
           selection: grabbed,
           geometry,
+          profile: editor.getInstanceState().isDebugMode
+            ? {
+                action: isRotationHandle(handle) ? "rotate" : handle ? "resize" : "move",
+                pointerUpdates: 0,
+                samples: [],
+              }
+            : undefined,
         });
       },
       onPointerMove(event) {
         if (event.pointerId !== active?.pointerId) return;
         event.stopPropagation();
-        setDraft(editedSelection(event));
+        const next = editedSelection(event);
+        if (next && active.profile) active.profile.pointerUpdates++;
+        setDraft(next);
       },
       onPointerUp(event) {
         if (event.pointerId !== active?.pointerId) return;
         event.stopPropagation();
         const next = editedSelection(event);
         cancel();
-        if (next) onCommit(next.selection);
+        if (next) onCommit(next.selection, editor.getInstanceState().isDebugMode ? active.profile : undefined);
         else onFocus(active.clickId);
       },
       onLostPointerCapture(event) {
@@ -249,6 +266,7 @@ export function useSelectionDrag(
   }
   return {
     draft: active ? draft?.selection : null,
+    profile: active?.profile,
     action: isRotationHandle(active?.handle) ? "Rotating" : active?.handle ? "Resizing" : "Moving",
     handlersFor,
   };
