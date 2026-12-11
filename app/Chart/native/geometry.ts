@@ -14,7 +14,6 @@ import {
 import type { Mark } from "./ScatterMarks";
 import type { ChartData } from "./chart-data";
 import { scatterEnclosure } from "./scatter-enclosure.ts";
-import { groupColor } from "./appearance.ts";
 
 export function chartHighlights(data: ChartData, regions: ChartSelection[], queryOption: string | null = null) {
   if (queryOption === "grouped") {
@@ -311,7 +310,7 @@ export function transformSelection(
   };
 }
 
-export type BarRect = { mark: Mark; x: number; y: number; width: number; height: number; color: string };
+export type BarRect = { mark: Mark; x: number; y: number; width: number; height: number };
 export function barRectangles(data: ChartData, geometry: ReturnType<typeof chartGeometry>): BarRect[] {
   if (data.kind !== "bar") return [];
   const slots = data.x.domain[1] - data.x.domain[0];
@@ -333,7 +332,6 @@ export function barRectangles(data: ChartData, geometry: ReturnType<typeof chart
       y,
       width: seriesCount === 1 ? width : width - Math.min(1, width * 0.1),
       height: zero ? 1 : Math.abs(point.y - base),
-      color: data.groups.length ? groupColor(mark.group) : "#3b82f6",
     };
   }
   if (data.stacked || data.groups.length <= 1) return data.marks.map((mark) => rectangle(mark, 0, 1));

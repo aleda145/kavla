@@ -4,7 +4,7 @@ import type { ChartSelection } from "./selection";
 import { ScatterMarks } from "./ScatterMarks";
 import { ScatterAxes } from "./ScatterAxes";
 import { SeriesMarks } from "./SeriesMarks";
-import { densityScale, densityOpacity, groupColor, groupLabel } from "./appearance";
+import { densityScale, densityOpacity, groupColor, groupLabel, type GroupColors } from "./appearance";
 
 export async function exportNativeChart(
   data: ChartData,
@@ -12,7 +12,8 @@ export async function exportNativeChart(
   height: number,
   selections: ChartSelection[],
   name: string,
-  format: "svg" | "png"
+  format: "svg" | "png",
+  colors: GroupColors
 ) {
   const { renderToStaticMarkup } = await import("react-dom/server");
   const padMarks = data.kind === "line" || (data.kind === "scatter" && data.plan.mode === "points");
@@ -41,7 +42,7 @@ export async function exportNativeChart(
             key={JSON.stringify(group) ?? "other"}
             transform={`translate(${16 + (i % columns) * 150},${40 + Math.floor(i / columns) * 22})`}
           >
-            <rect width={10} height={10} fill={groupColor(group)} stroke="#000" />
+            <rect width={10} height={10} fill={groupColor(group, colors)} stroke="#000" />
             <text x={16} y={9} fontSize={10}>
               <title>{groupLabel(group)}</title>
               {groupLabel(group).slice(0, 20)}
@@ -58,11 +59,12 @@ export async function exportNativeChart(
               width={width}
               height={height}
               renderer="svg"
-              colorBy={data.groups.length > 0}
+              colors={colors}
             />
           ) : (
             <SeriesMarks
               data={data}
+              colors={colors}
               geometry={geometry}
               width={width}
               height={height}

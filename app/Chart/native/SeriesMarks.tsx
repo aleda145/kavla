@@ -1,12 +1,13 @@
 import { line } from "d3";
 import { memo, useEffect, useId, useMemo, useRef } from "react";
-import { groupColor } from "./appearance";
+import { groupColor, type GroupColors } from "./appearance";
 import { barRectangles, type chartGeometry } from "./geometry";
 import type { ChartData } from "./chart-data";
 import type { Mark } from "./ScatterMarks";
 
 export const SeriesMarks = memo(function SeriesMarks({
   data,
+  colors,
   geometry,
   width,
   height,
@@ -16,6 +17,7 @@ export const SeriesMarks = memo(function SeriesMarks({
   previewing = false,
 }: {
   data: ChartData;
+  colors: GroupColors;
   geometry: ReturnType<typeof chartGeometry>;
   width: number;
   height: number;
@@ -41,9 +43,9 @@ export const SeriesMarks = memo(function SeriesMarks({
     return [...groups.values()].map((marks) => ({
       marks,
       line: stroke(marks) ?? "",
-      color: data.groups.length ? groupColor(marks[0].group) : "#3b82f6",
+      color: groupColor(marks[0].group, colors),
     }));
-  }, [data, geometry]);
+  }, [data, geometry, colors]);
   const symbols = data.marks.length <= 200;
   const lineOpacity = previewing && selected?.size !== data.marks.length ? 0.25 : 1;
   const { frame } = geometry;
@@ -61,7 +63,7 @@ export const SeriesMarks = memo(function SeriesMarks({
     if (data.kind === "bar") {
       for (const bar of bars) {
         ctx.globalAlpha = previewing && !selected?.has(bar.mark) ? 0.25 : 1;
-        ctx.fillStyle = selected?.has(bar.mark) ? "#fde047" : bar.color;
+        ctx.fillStyle = selected?.has(bar.mark) ? "#fde047" : groupColor(bar.mark.group, colors);
         ctx.fillRect(bar.x, bar.y, bar.width, bar.height);
       }
       return;
@@ -95,6 +97,7 @@ export const SeriesMarks = memo(function SeriesMarks({
     geometry,
     frame,
     data,
+    colors,
     bars,
     runs,
     symbols,
@@ -121,7 +124,7 @@ export const SeriesMarks = memo(function SeriesMarks({
                 width={bar.width}
                 height={bar.height}
                 opacity={previewing && !selected?.has(bar.mark) ? 0.25 : 1}
-                fill={selected?.has(bar.mark) ? "#fde047" : bar.color}
+                fill={selected?.has(bar.mark) ? "#fde047" : groupColor(bar.mark.group, colors)}
               />
             ))
           : runs.map((run, i) => (

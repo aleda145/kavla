@@ -1,4 +1,5 @@
 import { interpolateRgbBasis, scaleSequentialLog } from "d3";
+import type { ChartShape } from "../chart-shape-types";
 import type { ColorGroup } from "./chart-data";
 
 // The legend and both renderers share the same count-to-color mapping.
@@ -17,18 +18,41 @@ export function pointStyle(count: number) {
       : { radius: 2, stroke: 0.75 };
 }
 
-export const chartPalette = ["#8b5cf6", "#ec4899", "#3b82f6", "#eab308", "#22c55e", "#06b6d4", "#f97316", "#6366f1"];
+const chartPalette = ["#2563eb", "#ea580c", "#166534", "#6b21a8", "#eab308", "#b91c1c", "#00a99a", "#ec4899"];
+export type GroupColors = ReadonlyMap<ColorGroup, string>;
+
 export function groupLabel(group: ColorGroup) {
   if (group === undefined) return "Other";
   if (group === "Other") return '"Other"';
   return group ?? "(null)";
 }
 
-export function groupColor(group: ColorGroup) {
-  if (group === undefined) return "#94a3b8";
-  let hash = 2166136261;
-  for (const character of JSON.stringify(group ?? null)) hash = Math.imul(hash ^ character.charCodeAt(0), 16777619);
-  return chartPalette[(hash >>> 0) % chartPalette.length];
+export function groupColorKey(column: string, group: ColorGroup) {
+  return JSON.stringify([column, JSON.stringify(group) ?? "other"]);
+}
+
+export function readGroupColorOverrides(value: ChartShape["meta"][string]): ChartShape["meta"] {
+  return value && typeof value === "object" && !Array.isArray(value) ? value : {};
+}
+
+export function createGroupColors(
+  groups: ColorGroup[],
+  column: string | null,
+  savedColors: ChartShape["meta"][string]
+): GroupColors {
+  const overrides = readGroupColorOverrides(savedColors);
+  const colors = new Map<ColorGroup, string>();
+  let index = 0;
+  for (const group of groups) {
+    const defaultColor = group === undefined ? "#64748b" : chartPalette[index++ % chartPalette.length];
+    const override = column === null ? undefined : overrides[groupColorKey(column, group)];
+    colors.set(group, typeof override === "string" && /^#[0-9a-f]{6}$/i.test(override) ? override : defaultColor);
+  }
+  return colors;
+}
+
+export function groupColor(group: ColorGroup, colors?: GroupColors) {
+  return colors?.get(group) ?? "#3b82f6";
 }
 
 export function densityOpacity(count: number, maximum: number) {
