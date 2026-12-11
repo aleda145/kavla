@@ -333,18 +333,23 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     height = Math.max(1, shape.props.h - headerHeight - controlsHeight - axisBarHeight - 8);
   const xLog = shape.meta.nativeXLog === true && xKind === "number",
     yLog = shape.meta.nativeYLog === true && kind !== "bar";
+  // Debounce physical resizes. A color change needs its legend and bin grid in the same request.
+  const { w, h } = shape.props;
+  const [settledSize, setSettledSize] = useState({ w, h });
+  const resizing = w !== settledSize.w || h !== settledSize.h;
+  useEffect(() => {
+    if (!resizing) return;
+    const timer = setTimeout(() => setSettledSize({ w, h }), 150);
+    return () => clearTimeout(timer);
+  }, [w, h, resizing]);
   // Plan for the widest plot so toggling toolbar labels only reprojects the existing marks.
   const queryWidth = Math.max(1, innerWidth - iconBarWidth - 90);
   const queryHeight = Math.max(1, height - 64);
-  const [querySize, setQuerySize] = useState({ width: queryWidth, height: queryHeight });
   const [pixelRatio, setPixelRatio] = useState(zoomLevel);
   useEffect(() => {
-    const timer = setTimeout(() => {
-      setQuerySize({ width: queryWidth, height: queryHeight });
-      setPixelRatio(zoomLevel);
-    }, 150);
+    const timer = setTimeout(() => setPixelRatio(zoomLevel), 150);
     return () => clearTimeout(timer);
-  }, [queryWidth, queryHeight, zoomLevel]);
+  }, [zoomLevel]);
   const [pickerActivated, setPickerActivated] = useState(false);
   const [columnLabels, setColumnLabels] = useState<Map<string, string> | null>(null);
   const [columnStatsError, setColumnStatsError] = useState<string | null>(null);
@@ -434,6 +439,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       setLoaded(null);
       return;
     }
+    if (resizing) return;
     let current = true;
     const requests: ReturnType<typeof coordinator.query>[] = [];
     const query: ChartQuery = (sql) => {
@@ -449,7 +455,8 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
         loadChartData(query, { ...source, scatterTable }, shape.props, {
           xLog,
           yLog,
-          ...querySize,
+          width: queryWidth,
+          height: queryHeight,
         });
       const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => current);
       if (current) setLoaded({ ...result, revision: requestKey });
@@ -467,7 +474,7 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       current = false;
       coordinator.cancel(requests);
     };
-  }, [coordinator, requestKey, querySize.width, querySize.height, visible]);
+  }, [coordinator, requestKey, resizing, queryWidth, queryHeight, visible]);
 
   const currentPlot = loaded?.revision === requestKey ? loaded : null;
   const autoIncludesZero =
