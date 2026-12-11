@@ -1,4 +1,3 @@
-import { Query, column, m4, verbatim } from "@uwdata/mosaic-sql";
 import { pointBudget } from "./planner.ts";
 import {
   categoryIDs,
@@ -13,8 +12,8 @@ import {
 export function linePlot(p: PlotInput) {
   const categorical = p.xKind === "category";
   const ctes = `WITH raw AS MATERIALIZED (
-    SELECT row_number() OVER () AS ord, CAST(${p.rawX} AS VARCHAR) AS label_x,
-      CAST(${p.rawY} AS VARCHAR) AS label_y, ${categorical ? "" : `${p.valueX} AS vx,`}
+    SELECT row_number() OVER () AS ord, ${categorical ? `CAST(${p.rawX} AS VARCHAR)` : p.rawX} AS label_x,
+      ${p.rawY} AS label_y, ${categorical ? "" : `${p.valueX} AS vx,`}
       TRY_CAST(${p.rawY} AS DOUBLE) AS vy, ${p.group} AS g FROM (${p.source}) s),
     ${categorical ? `${categoryIDs},` : ""}
     positioned AS (SELECT raw.* ${categorical ? ", cid AS vx" : ""} FROM raw ${categorical ? categoryJoin : ""}),
@@ -24,11 +23,11 @@ export function linePlot(p: PlotInput) {
     visible AS (SELECT runs.*, ${coordinates(p, "vy")}, valid > ${pointBudget} AS large
       FROM runs CROSS JOIN stats WHERE eligible)${p.color ? paletteCTEs() : ""}`;
   // M4 bins by display X and preserves source order within each color and null-separated run.
-  const bin = verbatim(`nx*${Math.max(1, Math.floor(p.width))}`);
-  const extrema = Query.from({ extrema: m4("large_line", bin, "ord", "vy", [column("g"), column("run")]) }).select(
-    "ord"
-  );
-  const fields = "ord, nx, ny, label_x, label_y, g, run, 0::DOUBLE AS y0";
+  // Order equal extrema by source ordinal: earliest minimum and latest maximum.
+  const extrema = `SELECT unnest([min(ord), max(ord), arg_min(ord, (vy, ord)), arg_max(ord, (vy, ord))])
+    FROM large_line GROUP BY floor(nx*${Math.max(1, Math.floor(p.width))})::INTEGER, g, run`;
+  const fields =
+    "ord, nx, ny, CAST(label_x AS VARCHAR) AS label_x, CAST(label_y AS VARCHAR) AS label_y, g, run, 0::DOUBLE AS y0";
   const marks = `SELECT ${fields} FROM visible WHERE NOT large
     UNION ALL SELECT ${fields} FROM large_line WHERE ord IN (${extrema})`;
   // Check each connected path before M4 reduction can hide a change in direction.

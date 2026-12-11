@@ -217,22 +217,25 @@ async function canGroupDensity(
   return metadata?.color_bound != null && Number(metadata.color_bound) <= maxColors;
 }
 
+export type ScatterTable = string | { table: string; sql: string };
+
 export async function scatterPlot(
   query: ChartQuery,
   p: PlotInput,
-  table: string | undefined,
+  table: ScatterTable | undefined,
   stamp: string,
   axes: { x: string; y: string },
   colorField?: { name: string; type: string }
 ) {
-  const physical = table && p.xKind !== "category" ? await readOnlyTable(query, table, p.source, axes) : null;
+  const tableName = typeof table === "string" ? table : table?.table;
+  const physical = tableName && p.xKind !== "category" ? await readOnlyTable(query, tableName, p.source, axes) : null;
   if (!physical) {
     const plot = snapshotPlot(p);
     return { records: (await query(plot)).toArray(), plotQuery: plot };
   }
 
   // Pin the verified table for both reads, including if the shape's result view is replaced.
-  const { source } = physical;
+  const source = typeof table === "object" ? `(${table.sql})` : physical.source;
   const xFilter = axisFilter(p.rawX, physical.xType, p.xKind === "time", p.xLog);
   const yFilter = axisFilter(p.rawY, physical.yType, false, p.yLog);
   const nativeFilter = xFilter && yFilter ? `${xFilter} AND ${yFilter}` : null;
@@ -288,7 +291,7 @@ export async function scatterPlot(
   } else if (
     mode === "density" &&
     colorField &&
-    (await canGroupDensity(query, source, stamp, p, Number(stats.valid), colorField))
+    (await canGroupDensity(query, physical.source, stamp, p, Number(stats.valid), colorField))
   ) {
     plot = groupedDensity(p, ctes);
   } else {
