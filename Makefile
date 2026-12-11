@@ -1,4 +1,4 @@
-.PHONY: build build-app build-appimage build-cef-appimage build-windows-app docker-push release run FORCE
+.PHONY: build build-app build-appimage build-cef-appimage build-windows-app docker-push release run benchmark FORCE
 
 CLI_SOURCES := $(shell find cli -type f \( -name '*.go' -o -name 'go.mod' -o -name 'go.sum' \))
 DEMO_ARCHIVE := cli/internal/demo/titanic.kavla
@@ -10,6 +10,9 @@ DOCKER_TAG ?= latest
 DOCKER_REF := $(DOCKER_IMAGE):$(DOCKER_TAG)
 
 build: $(BINARY)
+
+benchmark:
+	cd app && npm run bench:selection -- --taxi --compare ../docs/visualization/selection-baseline.json
 
 # Check contents on every invocation; the script updates the stamp only after a rebuild.
 $(EMBED_STAMP): FORCE

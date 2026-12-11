@@ -43,6 +43,26 @@ The right-hand action bar contains the chart types, Options, and Query. With one
 
 Standard charts have no ECharts render path. `legacy-widget-charts.ts` is a dynamically imported compatibility module for saved Lens programs that reference ECharts. Removing that module or the ECharts packages would break those saved programs. Normal startup, standard charts, and Lens programs without ECharts references do not import it. Historical benchmark fixtures still compare with the previous renderer.
 
+## Selection benchmark
+
+Run `make benchmark` at the repository root to compare synthetic and taxi selections with the [saved baseline](../../../docs/visualization/selection-baseline.json). It needs Node 22.12 or later, the installed app dependencies, the `duckdb` executable on PATH and `data/yellow_taxi_2025-10.parquet`. No Kavla server is needed. For synthetic cases alone, run `npm run bench:selection` from `app/`.
+
+The taxi cases use the native scatter planner to plot trip distance against total charge from the [October 2025 demo](https://assets.kavla.dev/demo/yellow_taxi_2025-10.parquet). To keep outliers from dominating the plot, they use positive distances up to 20 miles and positive charges up to $120. The 928 × 544 plot contains 4,157,993 trips in 28,113 occupied cells. The benchmark moves an uneven lasso along the short-trip cluster and a broader circle across the plot. It also checks the centered short-trip lasso against the linked selection SQL on the original Parquet file.
+
+For a local comparison, save a baseline before editing and run the comparison afterwards.
+
+```sh
+cd app
+npm run bench:selection -- --taxi --save /tmp/selection-before.json
+npm run bench:selection -- --taxi --compare /tmp/selection-before.json
+```
+
+Compare timings on the same CPU and Node version with other workloads idle. Timing varies, so the benchmark reports the median and p95 without imposing a fixed time limit.
+
+After warmup, each case repeats a five-position drag four times for 20 timed samples. Seeded point clouds cover 500 and 10,000 points. Density grids represent one million rows in 9,375 or 65,536 occupied cells. Drag times include building the hit test, highlighting marks and summing their row counts. Release cases time the generation of scatter selection boxes separately. Input generation, result checks, React, painting and SQL execution are outside the timed work.
+
+The benchmark fails if repeating a position changes the selected marks, row count or release boxes. Comparison mode also checks those results against the saved run. A speedup above 1x means a lower median time.
+
 ## Validation
 
 TypeScript, the production build, and existing selection/coordinator/series/archive compatibility checks are used for validation. Direct queries through the existing test bridge additionally exercise the active planner's full-input density counts, temporal axes, categorical domains, limits, signed bar stacks, empty/log inputs, and null gaps. Build-manifest inspection verifies that the legacy chart module is outside the static startup graph.

@@ -6,6 +6,7 @@
   "license": "Apache-2.0",
   "type": "module",
   "scripts": {
+    "bench:selection": "node --experimental-transform-types Chart/native/selection-benchmark.ts",
     "lint": "eslint .",
     "dev": "vite",
     "build": "vite build",
