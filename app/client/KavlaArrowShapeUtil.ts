@@ -1,7 +1,17 @@
+import { createElement, type ReactElement } from "react";
 import {
   ArrowBindingUtil,
   ArrowShapeUtil,
+  computed,
   getArrowBindings,
+  intersectLineSegmentPolygon,
+  pointInPolygon,
+  STROKE_SIZES,
+  Vec,
+  type Box,
+  type Group2d,
+  type VecLike,
+  type SvgExportContext,
   type BindingOnChangeOptions,
   type BindingOnCreateOptions,
   type BindingOnDeleteOptions,
@@ -9,10 +19,34 @@ import {
   type Editor,
   type TLArrowBinding,
   type TLArrowShape,
+  type TLInstancePageState,
   type TLShape,
   type TLShapeId,
 } from "tldraw";
+import { ArrowCrossingView } from "./canvas/ArrowCrossingView";
+import { getPageArrowCrossings } from "./canvas/arrowCrossings";
+import { clipSegmentToBox, readRoute, type Bounds } from "./canvas/arrowGeometry";
 import { isRoutingConnectorLanes, routeConnectorLanes } from "./canvas/connectorLanes";
+
+function isKavlaConnector(shape: TLShape | undefined) {
+  return shape?.type === "arrow" && shape.meta.kavlaConnector === true;
+}
+
+export function excludeConnectorsFromSelection(editor: Editor) {
+  // Marquee and Select All can include a shape solely from its bounds.
+  function filterSelection(state: TLInstancePageState) {
+    const selectedShapeIds = state.selectedShapeIds.filter((id) => !isKavlaConnector(editor.getShape(id)));
+    return selectedShapeIds.length === state.selectedShapeIds.length ? state : { ...state, selectedShapeIds };
+  }
+  const onCreate = editor.sideEffects.registerBeforeCreateHandler("instance_page_state", filterSelection);
+  const onChange = editor.sideEffects.registerBeforeChangeHandler("instance_page_state", (prev, next) =>
+    prev.selectedShapeIds === next.selectedShapeIds ? next : filterSelection(next)
+  );
+  return () => {
+    onCreate();
+    onChange();
+  };
+}
 
 function getArrowBindableTargetAtPointer(editor: Editor): TLShape | undefined {
   return editor.getShapeAtPoint(editor.inputs.currentPagePoint, {
@@ -29,7 +63,7 @@ function getArrowBindableTargetAtPointer(editor: Editor): TLShape | undefined {
   });
 }
 
-export const KavlaArrowShapeUtil = ArrowShapeUtil.configure({
+const ConfiguredArrow = ArrowShapeUtil.configure({
   shouldBeExact: (editor: Editor) => {
     if (editor.inputs.altKey) {
       return true;
@@ -39,6 +73,158 @@ export const KavlaArrowShapeUtil = ArrowShapeUtil.configure({
     return target?.type === "chart-shape";
   },
 });
+
+export class KavlaArrowShapeUtil extends ConfiguredArrow {
+  private crossings = computed("arrow crossings", () => getPageArrowCrossings(this.editor));
+
+  // Kavla picks the visible wire for lineage actions independently of tldraw selection.
+  distanceToWire(shape: TLArrowShape, point: VecLike) {
+    const body = this.editor.getShapeGeometry<Group2d>(shape).children[0];
+    const nearest = body.nearestPoint(this.editor.getPointInShapeSpace(shape, point));
+    const base = this.editor.getShapePageTransform(shape).applyToPoint(nearest);
+    const marks = this.crossings.get().get(shape.id);
+    let distance = Vec.Dist(point, base);
+    if (!marks) return distance;
+    if (
+      marks.cuts.some((cut) => cut.containsPoint(base)) ||
+      marks.steps.some(({ left, right, y }) => Math.abs(base.y - y) < 0.01 && base.x > left && base.x < right)
+    ) {
+      distance = Infinity;
+    }
+    for (const { left, right, y, height } of marks.steps) {
+      const top = y - height;
+      distance = Math.min(
+        distance,
+        Vec.DistanceToLineSegment({ x: left, y }, { x: left, y: top }, point),
+        Vec.DistanceToLineSegment({ x: left, y: top }, { x: right, y: top }, point),
+        Vec.DistanceToLineSegment({ x: right, y: top }, { x: right, y }, point)
+      );
+    }
+    return distance;
+  }
+
+  getWirePointInBox(shape: TLArrowShape, box: Box): Vec | undefined {
+    const route = readRoute(this.editor, shape.id);
+    if (!route) return;
+    const stroke = STROKE_SIZES[shape.props.size] * shape.props.scale;
+    const marks = this.crossings.get().get(shape.id);
+    const frame = this.editor.getShapeMask(shape);
+    const gaps: Bounds[] = [...(marks?.cuts ?? [])];
+    for (const { left, right, y } of marks?.steps ?? []) {
+      gaps.push({ x: left, y: y - stroke * 2, w: right - left, h: stroke * 4 });
+    }
+
+    function pointOnSegment(a: VecLike, b: VecLike, cuts: Bounds[]) {
+      const interval = clipSegmentToBox(a, b, box, stroke / 2);
+      if (!interval) return;
+      const [start, end] = interval;
+      function visiblePoint(from: number, to: number) {
+        if (!frame) return Vec.Lrp(a, b, (from + to) / 2);
+        const first = Vec.Lrp(a, b, from);
+        const last = Vec.Lrp(a, b, to);
+        const intersections = intersectLineSegmentPolygon(first, last, frame) ?? [];
+        if (pointInPolygon(first, frame)) intersections.push(first);
+        if (pointInPolygon(last, frame)) intersections.push(last);
+        if (intersections.length) return Vec.Lrp(intersections[0], intersections[intersections.length - 1], 0.5);
+      }
+
+      // Check the part of the stroke inside the brush, skipping masked gaps.
+      const hidden = cuts
+        .flatMap((cut) => {
+          const range = clipSegmentToBox(a, b, cut);
+          return range ? [range] : [];
+        })
+        .sort((a, b) => a[0] - b[0]);
+      let next = start;
+      for (const [from, to] of hidden) {
+        if (to < next) continue;
+        if (from > end) break;
+        if (from > next) {
+          const point = visiblePoint(next, from);
+          if (point) return point;
+        }
+        next = Math.max(next, to);
+        if (next >= end) return;
+      }
+      return visiblePoint(next, end);
+    }
+
+    for (let i = 1; i < route.points.length; i++) {
+      const point = pointOnSegment(route.points[i - 1], route.points[i], gaps);
+      if (point) return point;
+    }
+    for (const { left, right, y, height } of marks?.steps ?? []) {
+      const top = y - height;
+      const point =
+        pointOnSegment({ x: left, y }, { x: left, y: top }, []) ??
+        pointOnSegment({ x: left, y: top }, { x: right, y: top }, []) ??
+        pointOnSegment({ x: right, y: top }, { x: right, y }, []);
+      if (point) return point;
+    }
+  }
+
+  override canTabTo(shape: TLArrowShape) {
+    return !isKavlaConnector(shape) && super.canTabTo(shape);
+  }
+
+  override canEdit(shape?: TLArrowShape) {
+    return !isKavlaConnector(shape) && super.canEdit();
+  }
+
+  override getGeometry(shape: TLArrowShape) {
+    const geometry = super.getGeometry(shape);
+    if (isKavlaConnector(shape)) {
+      // Keep the route and label bounds for rendering. tldraw picks groups by
+      // querying each child's distance, and tests labels by their bounds.
+      for (const child of geometry.children) {
+        child.distanceToPoint = () => Infinity;
+        child.hitTestPoint = () => false;
+        child.hitTestLineSegment = () => false;
+        if (child.isLabel) child.isPointInBounds = () => false;
+      }
+    }
+    return geometry;
+  }
+
+  private shapeForCrossingStroke(shape: TLArrowShape): TLArrowShape {
+    // The draw style offsets the native stroke from its route. At a jump the
+    // native stroke and the bridge shoulders need the same centerline.
+    if (shape.props.dash === "draw" && this.crossings.get().get(shape.id)?.steps.length) {
+      return { ...shape, props: { ...shape.props, dash: "solid" } };
+    }
+    return shape;
+  }
+
+  private drawCrossings(shape: TLArrowShape, children: ReactElement, mode: "canvas" | "indicator" | "export") {
+    const marks = this.crossings.get().get(shape.id);
+    if (!marks) return children;
+    return createElement(ArrowCrossingView, {
+      children,
+      shape,
+      marks,
+      mode,
+      bounds: this.editor
+        .getShapeGeometry(shape)
+        .bounds.clone()
+        .expandBy(100 * shape.props.scale),
+      pageToLocal: this.editor.getShapePageTransform(shape).clone().invert().toCssString(),
+    });
+  }
+
+  override component(shape: TLArrowShape) {
+    const arrow = super.component(this.shapeForCrossingStroke(shape));
+    return arrow && this.drawCrossings(shape, arrow, "canvas");
+  }
+
+  override indicator(shape: TLArrowShape) {
+    const arrow = super.indicator(shape);
+    return arrow && this.drawCrossings(shape, arrow, "indicator");
+  }
+
+  override toSvg(shape: TLArrowShape, ctx: SvgExportContext) {
+    return this.drawCrossings(shape, super.toSvg(this.shapeForCrossingStroke(shape), ctx), "export");
+  }
+}
 
 export class KavlaArrowBindingUtil extends ArrowBindingUtil {
   private laneNodes = new Set<TLShapeId>();
@@ -145,8 +331,7 @@ export class KavlaArrowBindingUtil extends ArrowBindingUtil {
   }
 
   private isKavlaConnectorArrow(shapeId: TLShape["id"]) {
-    const shape = this.editor.getShape<TLArrowShape>(shapeId);
-    return shape?.type === "arrow" && shape.meta?.kavlaConnector === true;
+    return isKavlaConnector(this.editor.getShape(shapeId));
   }
 
   private releaseLane(arrowId: TLShapeId) {

@@ -20,6 +20,11 @@ body.room-canvas-active {
   pointer-events: none;
 }
 
+/* Cut only the native SVG strokes. The HTML arrow label stays editable. */
+.kavla-crossing-arrow > .tl-svg-container > g {
+  mask: var(--kavla-crossing-mask);
+}
+
 .kavla-lineage-outline {
   fill: none;
   stroke: currentColor;
@@ -44,6 +49,78 @@ body.room-canvas-active {
       0 0 clamp(calc(1.75px * var(--tl-scale)), 2.25px, calc(3.5px * var(--tl-scale)))
         color-mix(in srgb, currentColor 40%, transparent)
     );
+}
+
+.kavla-connector-menu {
+  position: absolute;
+  left: 0;
+  z-index: var(--layer-canvas-overlays);
+  display: flex;
+  flex-direction: column;
+  box-sizing: border-box;
+  overflow: hidden;
+  background: white;
+  color: black;
+  border: 2px solid black;
+  border-radius: 6px;
+  pointer-events: auto;
+}
+
+.kavla-connector-menu-leader {
+  position: absolute;
+  z-index: calc(var(--layer-canvas-overlays) - 1);
+  height: 1px;
+  background: var(--color-selected);
+  transform-origin: left center;
+  pointer-events: none;
+}
+
+.kavla-connector-menu-row {
+  --connector-actions: 3;
+  display: grid;
+  grid-template-columns: minmax(56px, max-content) repeat(var(--connector-actions), minmax(0, 1fr));
+  flex: 1;
+  min-height: 0;
+  font:
+    600 12px/16px Inter,
+    sans-serif;
+}
+
+.kavla-connector-menu-label {
+  align-self: center;
+  padding-inline: 8px 10px;
+  color: #475569;
+  white-space: nowrap;
+}
+
+.kavla-connector-menu-jumps {
+  --connector-actions: 2;
+  border-top: 1px solid #e2e8f0;
+}
+
+.kavla-connector-menu button {
+  display: flex;
+  min-width: 0;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.kavla-connector-menu button:enabled:is(:hover, :focus-visible) {
+  background: #e2e8f0;
+  outline: none;
+}
+
+html[data-kavla-just-icons] .kavla-connector-menu-row {
+  grid-template-columns: repeat(var(--connector-actions), minmax(0, 1fr));
+}
+
+.kavla-connector-menu button:disabled {
+  cursor: default;
+  opacity: 0.45;
 }
 
 @theme inline {
