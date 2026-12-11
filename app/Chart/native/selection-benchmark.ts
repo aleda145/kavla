@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { parseArgs } from "node:util";
-import { taxiPlot, verifyTaxiSelection } from "./benchmark-taxi.ts";
+import { measureTaxiPlot, verifyTaxiSelection } from "./benchmark-taxi.ts";
 import type { ChartData } from "./chart-data.ts";
 import { chartHighlights } from "./geometry.ts";
 import { scatterEnclosure } from "./scatter-enclosure.ts";
@@ -104,15 +104,6 @@ function shortTrips(vertices: number, offset: number) {
   });
 }
 
-if (values.taxi) {
-  const data = await taxiPlot();
-  scenarios.push(
-    { name: "Taxi, short trips", data, vertices: 128, outline: shortTrips },
-    { name: "Taxi, broad lasso", data, vertices: 128 },
-    { name: "Taxi, release", data, vertices: 128, outline: shortTrips, release: true, verify: verifyTaxiSelection }
-  );
-}
-
 function measure({ name, data, vertices, radius = 0.32, invertedHole, release, outline, verify }: Scenario) {
   const timings: number[] = [];
   const signatures: string[] = [];
@@ -162,14 +153,18 @@ function measure({ name, data, vertices, radius = 0.32, invertedHole, release, o
       if (i >= warmup) timings.push(elapsed);
     }
   }
+  return summarize(name, data.marks.length, vertices, timings, signatures.join(""));
+}
+
+function summarize(name: string, marks: number, vertices: number, timings: number[], output: string) {
   timings.sort((a, b) => a - b);
   return {
     name,
-    marks: data.marks.length,
+    marks,
     vertices,
     median: (timings[samples / 2 - 1] + timings[samples / 2]) / 2,
     p95: timings[Math.ceil(samples * 0.95) - 1],
-    signature: createHash("sha256").update(signatures.join("")).digest("hex"),
+    signature: createHash("sha256").update(output).digest("hex"),
   };
 }
 
@@ -177,7 +172,24 @@ const environment = { node: process.version, cpu: cpus()[0]?.model, samples };
 type Report = { environment: typeof environment; results: ReturnType<typeof measure>[] };
 const baseline: Report | undefined = values.compare ? JSON.parse(readFileSync(values.compare, "utf8")) : undefined;
 console.log(environment);
-const results = scenarios.map(measure);
+const loads = [];
+if (values.taxi) {
+  for (const mode of ["density", "colored", "points"] as const) {
+    const { data, timings } = await measureTaxiPlot(mode, samples);
+    // Exclude the machine-specific SQL path from the fingerprint.
+    const output = JSON.stringify({ ...data, plan: { ...data.plan, sql: "" } });
+    loads.push(summarize(`Arrow, ${mode}`, data.marks.length, 0, timings, output));
+    if (mode === "density") {
+      console.log(`Yellow taxi, October 2025: ${data.valid} trips in ${data.marks.length} occupied cells`);
+      scenarios.push(
+        { name: "Taxi, short trips", data, vertices: 128, outline: shortTrips },
+        { name: "Taxi, broad lasso", data, vertices: 128 },
+        { name: "Taxi, release", data, vertices: 128, outline: shortTrips, release: true, verify: verifyTaxiSelection }
+      );
+    }
+  }
+}
+const results = [...scenarios.map(measure), ...loads];
 if (baseline) {
   const fixture = ({ name, marks, vertices }: ReturnType<typeof measure>) => ({ name, marks, vertices });
   assert.deepEqual(baseline.results.map(fixture), results.map(fixture), "Benchmark cases changed");
@@ -186,7 +198,7 @@ if (baseline) {
 console.table(
   results.map(({ name, marks, vertices, median, p95, signature }, i) => {
     const previous = baseline?.results[i];
-    if (previous) assert.equal(signature, previous.signature, `${name} selection differs from baseline`);
+    if (previous) assert.equal(signature, previous.signature, `${name} output differs from baseline`);
     return {
       name,
       marks,

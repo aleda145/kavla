@@ -1,15 +1,17 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
+import { tableFromArrays, tableToIPC } from "apache-arrow";
 import { quoteSqlString } from "../../src/duckdb/sql.ts";
-import { loadChartData, type ChartData } from "./chart-data.ts";
+import { loadChartData, type ChartData, type ChartQuery } from "./chart-data.ts";
+import { createVisualizationSession } from "./coordinator.ts";
 import { chartHighlights } from "./geometry.ts";
 import { scatterEnclosure } from "./scatter-enclosure.ts";
 import { selectionSQL, type ChartSelection } from "./selection.ts";
 
 const file = fileURLToPath(new URL("../../../data/yellow_taxi_2025-10.parquet", import.meta.url));
 // Keep the main fare distribution visible despite extreme distance and charge outliers.
-const source = `SELECT trip_distance, total_amount FROM read_parquet(${quoteSqlString(file)})
+const source = `SELECT trip_distance, total_amount, payment_type FROM read_parquet(${quoteSqlString(file)}, file_row_number=true)
   WHERE trip_distance > 0 AND trip_distance <= 20 AND total_amount > 0 AND total_amount <= 120`;
 
 function duckdb(sql: string): Record<string, unknown>[] {
@@ -21,23 +23,29 @@ function duckdb(sql: string): Record<string, unknown>[] {
   return JSON.parse(output);
 }
 
-export async function taxiPlot() {
+type TaxiPlot = "density" | "colored" | "points";
+
+function taxiPlot(query: ChartQuery, mode: TaxiPlot) {
   const x = "trip_distance";
   const y = "total_amount";
-  const data = await loadChartData(
-    async (sql) => {
-      // The planner leaves density cells unordered. Stabilize the mark order for membership checks.
-      const rows = duckdb(`SELECT * FROM (${sql}) ORDER BY part, ny, nx`);
-      return { numRows: rows.length, toArray: () => rows };
+  const sql = mode === "points" ? source + " ORDER BY file_row_number LIMIT 10000" : source;
+  return loadChartData(
+    query,
+    {
+      sql,
+      schema: [
+        { name: x, type: "DOUBLE" },
+        { name: y, type: "DOUBLE" },
+        { name: "payment_type", type: "BIGINT" },
+      ],
     },
-    { sql: source, schema: [x, y].map((name) => ({ name, type: "DOUBLE" })) },
     {
       x,
       y,
       name: "Yellow taxi fares",
       sourceShapeId: null,
       chartType: "scatter",
-      color: null,
+      color: mode === "colored" ? "payment_type" : null,
       yAxisScale: "default",
       isStacked: false,
       barAggregation: "none",
@@ -47,12 +55,39 @@ export async function taxiPlot() {
     },
     { width: 928, height: 544, xLog: false, yLog: false }
   );
-  assert.equal(
-    data.marks.reduce((sum, mark) => sum + mark.count, 0),
-    data.valid
-  );
-  console.log(`Yellow taxi, October 2025: ${data.valid} trips in ${data.marks.length} occupied cells`);
-  return data;
+}
+
+// The standalone DuckDB CLI returns JSON. Encode it once during setup, then measure
+// the same decoded Mosaic cache hit and chart conversion used in NativeChart.
+export async function measureTaxiPlot(mode: TaxiPlot, samples: number) {
+  let queries = 0;
+  const session = createVisualizationSession(async (sql) => {
+    queries++;
+    const rows = duckdb(`SELECT * FROM (${sql}) ORDER BY part, ord, ny, nx`);
+    const columns = Object.fromEntries(Object.keys(rows[0]).map((key) => [key, rows.map((row) => row[key])]));
+    return tableToIPC(tableFromArrays(columns), "stream");
+  });
+  try {
+    const signal = new AbortController().signal;
+    const load = () => taxiPlot((sql) => session.coordinator.queryPlot(sql, signal), mode);
+    const data = await load();
+    assert.equal(
+      data.marks.reduce((sum, mark) => sum + mark.count, 0),
+      data.valid
+    );
+    const timings: number[] = [];
+    for (let i = 0; i < samples + 3; i++) {
+      const start = performance.now();
+      const result = await load();
+      const elapsed = performance.now() - start;
+      assert.equal(result.marks.length, data.marks.length);
+      if (i >= 3) timings.push(elapsed);
+    }
+    assert.equal(queries, 1, "Repeated loads should hit the Mosaic cache");
+    return { data, timings };
+  } finally {
+    session.dispose();
+  }
 }
 
 // Check the linked query once, outside the timed drag and release loops.

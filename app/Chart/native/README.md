@@ -43,7 +43,7 @@ The right-hand action bar contains the chart types, Options, and Query. With one
 
 Standard charts have no ECharts render path. `legacy-widget-charts.ts` is a dynamically imported compatibility module for saved Lens programs that reference ECharts. Removing that module or the ECharts packages would break those saved programs. Normal startup, standard charts, and Lens programs without ECharts references do not import it. Historical benchmark fixtures still compare with the previous renderer.
 
-## Selection benchmark
+## Selection and Arrow benchmarks
 
 Run `make benchmark` at the repository root to compare synthetic and taxi selections with the [saved baseline](../../../docs/visualization/selection-baseline.json). It needs Node 22.12 or later, the installed app dependencies, the `duckdb` executable on PATH and `data/yellow_taxi_2025-10.parquet`. No Kavla server is needed. For synthetic cases alone, run `npm run bench:selection` from `app/`.
 
@@ -59,7 +59,9 @@ npm run bench:selection -- --taxi --compare /tmp/selection-before.json
 
 Compare timings on the same CPU and Node version with other workloads idle. Timing varies, so the benchmark reports the median and p95 without imposing a fixed time limit.
 
-After warmup, each case repeats a five-position drag four times for 20 timed samples. Seeded point clouds cover 500 and 10,000 points. Density grids represent one million rows in 9,375 or 65,536 occupied cells. Drag times include building the hit test, highlighting marks and summing their row counts. Release cases time the generation of scatter selection boxes separately. Input generation, result checks, React, painting and SQL execution are outside the timed work.
+After warmup, each selection case repeats a five-position drag four times for 20 timed samples. Seeded point clouds cover 500 and 10,000 points. Density grids represent one million rows in 9,375 or 65,536 occupied cells. Drag times include building the hit test, highlighting marks and summing their row counts. Release cases time the generation of scatter selection boxes separately. Input generation, result checks, React, painting and SQL execution are outside the timed work.
+
+The three Arrow cases measure 20 loads from Mosaic's decoded table cache, including plot planning and conversion to marks. They cover taxi density, density grouped by payment type and the first 10,000 eligible trips as points. Setup converts the DuckDB CLI's JSON to Arrow IPC once per case. Column types and batch sizes can differ from the Go backend. Each case checks that DuckDB ran only once, and comparison mode checks a fingerprint of the chart data including every mark. The saved Arrow timings were measured before switching to direct column access.
 
 The benchmark fails if repeating a position changes the selected marks, row count or release boxes. Comparison mode also checks those results against the saved run. A speedup above 1x means a lower median time.
 

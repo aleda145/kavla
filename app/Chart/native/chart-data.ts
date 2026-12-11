@@ -2,6 +2,7 @@ import { barAggregationLabels, type BarAggregation, type ChartShape } from "../c
 import { domain, pointBudget, type ScatterPlan } from "./planner.ts";
 import { chartValueSQL, identifier, normalize, type Axis } from "./selection.ts";
 import type { Mark } from "./ScatterMarks";
+import type { decodeIPC } from "@uwdata/mosaic-core";
 import type { Query } from "@uwdata/mosaic-sql";
 import { barPlot, maxBars } from "./bar-plot.ts";
 import { linePlot } from "./line-plot.ts";
@@ -37,7 +38,8 @@ export type ChartData = {
   barAggregation?: BarAggregation;
   reduced: boolean;
 };
-export type ChartQuery = (sql: Query) => PromiseLike<{ numRows: number; toArray(): Record<string, unknown>[] }>;
+type PlotTable = ReturnType<typeof decodeIPC>;
+export type ChartQuery = (sql: Query) => PromiseLike<PlotTable>;
 export const isNumericColumn = (type: string) =>
   /^(U?INT|U?BIGINT|HUGEINT|SMALLINT|TINYINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)/i.test(type);
 export function yBaseline(props: ChartShape["props"]) {
@@ -108,9 +110,10 @@ export async function loadChartData(
     rows,
   };
   let plotQuery: Query;
-  let records: Record<string, unknown>[];
+  let table: PlotTable;
+  let stats: Record<string, unknown>;
   if (kind === "scatter") {
-    ({ records, plotQuery } = await scatterPlot(
+    ({ table, stats, plotQuery } = await scatterPlot(
       query,
       input,
       props.limit === null ? source.scatterTable : undefined,
@@ -126,9 +129,9 @@ export async function loadChartData(
     } else {
       plotQuery = linePlot(input);
     }
-    records = (await query(plotQuery)).toArray();
+    table = await query(plotQuery);
+    stats = table.get(0);
   }
-  const stats = records[0];
   if (stats.bar_overflow) {
     throw new TooManyBarsError(
       Boolean(props.color && props.color !== props.x && Number(stats.category_count) <= maxBars)
@@ -138,14 +141,6 @@ export async function loadChartData(
   const total = Number(stats.total);
   const valid = Number(stats.valid);
   const categoryCount = Number(stats.category_count);
-  const categories = records
-    .filter((r) => Number(r.part) === 1)
-    .map((r) => ({
-      value: Number(r.ord),
-      label: r.label_x === null ? "(null)" : String(r.label_x),
-      key: r.label_x === null ? null : String(r.label_x),
-    }));
-  const plottedRows = records.filter((r) => Number(r.part) === 2);
   const density = kind === "scatter" && valid > pointBudget;
   const x: Axis = {
     field: props.x,
@@ -174,24 +169,52 @@ export async function loadChartData(
         ? [1, 10]
         : [0, 1],
   };
+  // plotQuery orders by part, then ord. Direct table scatter supplies stats separately,
+  // so its first row can already be a mark. Leave unused Arrow columns untouched.
+  const column = (name: string): ArrayLike<unknown> => table.getChild(name).toArray();
+  const part = column("part");
+  let start = Number(part[0]) === 0 ? 1 : 0;
+  const categories: ChartData["categories"] = [];
+  const labels = start < table.numRows && (xKind === "category" || !density) ? column("label_x") : [];
+  if (Number(part[start]) === 1) {
+    const ord = column("ord");
+    for (; Number(part[start]) === 1; start++) {
+      const key = labels[start] === null ? null : String(labels[start]);
+      categories.push({ value: Number(ord[start]), label: key ?? "(null)", key });
+    }
+  }
+  let end = table.numRows;
+  while (end > start && Number(part[end - 1]) === 3) end--;
   // Palette records arrive in color_id order, so bins carry only counts over Arrow.
-  const palette = records.filter((r) => Number(r.part) === 3).map((r) => (r.g === null ? null : String(r.g)));
-  const namedColors = new Set(palette);
+  const palette: (string | null)[] = [];
+  for (let i = end; i < table.numRows; i++) {
+    const value = table.getChild("g").get(i);
+    palette.push(value === null ? null : String(value));
+  }
   const groups = new Set<ColorGroup>(palette);
-  const marks: Mark[] = plottedRows.map((r) => {
-    if (density) {
+  const marks: Mark[] = [];
+  const nx = start < end ? column("nx") : [];
+  const ny = start < end ? column("ny") : [];
+  if (density && start < end) {
+    const counts = column("count");
+    const xmin = column("x_min"),
+      xmax = column("x_max");
+    const ymin = column("y_min"),
+      ymax = column("y_max");
+    const colors = palette.map((_, index) => column(`color_${index + 1}`));
+    for (let i = start; i < end; i++) {
       const mark: Mark = {
-        x: Number(r.nx),
-        y: Number(r.ny),
-        count: Number(r.count),
-        bounds: [Number(r.x_min), Number(r.x_max), Number(r.y_min), Number(r.y_max)],
+        x: Number(nx[i]),
+        y: Number(ny[i]),
+        count: Number(counts[i]),
+        bounds: [Number(xmin[i]), Number(xmax[i]), Number(ymin[i]), Number(ymax[i])],
       };
       if (props.color) {
         mark.groups = [];
         let other = mark.count;
-        for (const [index, key] of palette.entries()) {
-          const count = Number(r[`color_${index + 1}`]);
-          if (count) mark.groups.push({ key, count });
+        for (let j = 0; j < colors.length; j++) {
+          const count = Number(colors[j][i]);
+          if (count) mark.groups.push({ key: palette[j], count });
           other -= count;
         }
         if (other) {
@@ -199,26 +222,37 @@ export async function loadChartData(
           groups.add(undefined);
         }
       }
-      return mark;
+      marks.push(mark);
     }
-    const value = r.g === null ? null : String(r.g);
-    const group = props.color && !namedColors.has(value) ? undefined : value;
-    if (props.color) groups.add(group);
-    const xValue = Number(r.x_min),
-      yValue = Number(r.y_min);
-    return {
-      bounds: kind === "scatter" ? [xValue, xValue, yValue, yValue] : undefined,
-      x: Number(r.nx),
-      y: Number(r.ny),
-      count: Number(r.contributors ?? 1),
-      xValue: r.label_x === null ? null : String(r.label_x),
-      yValue: r.label_y === null ? "(null)" : String(r.label_y),
-      group,
-      colorValue: value,
-      run: Number(r.run),
-      y0: normalize(yLog ? Math.max(y.domain[0], Number(r.y0)) : Number(r.y0), y),
-    };
-  });
+  } else if (start < end) {
+    const xs = kind === "scatter" ? column("x_min") : null;
+    const ys = kind === "scatter" ? column("y_min") : null;
+    const yLabels = column("label_y");
+    const colors = props.color ? column("g") : null;
+    const contributors = table.getChild("contributors")?.toArray();
+    const runs = column("run");
+    const baselines = column("y0");
+    for (let i = start; i < end; i++) {
+      const value = colors && colors[i] !== null ? String(colors[i]) : null;
+      const group = props.color && !groups.has(value) ? undefined : value;
+      if (props.color) groups.add(group);
+      const xValue = Number(xs?.[i]),
+        yValue = Number(ys?.[i]);
+      const base = Number(baselines[i]);
+      marks.push({
+        bounds: kind === "scatter" ? [xValue, xValue, yValue, yValue] : undefined,
+        x: Number(nx[i]),
+        y: Number(ny[i]),
+        count: Number(contributors?.[i] ?? 1),
+        xValue: labels[i] === null ? null : String(labels[i]),
+        yValue: yLabels[i] === null ? "(null)" : String(yLabels[i]),
+        group,
+        colorValue: value,
+        run: Number(runs[i]),
+        y0: normalize(yLog ? Math.max(y.domain[0], base) : base, y),
+      });
+    }
+  }
   return {
     x,
     y,
