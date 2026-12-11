@@ -1,0 +1,113 @@
+{
+  "environment": {
+    "node": "v22.12.0",
+    "cpu": "12th Gen Intel(R) Core(TM) i7-1255U",
+    "samples": 20
+  },
+  "results": [
+    {
+      "name": "Small points",
+      "marks": 500,
+      "vertices": 128,
+      "median": 0.527439500000014,
+      "p95": 1.1958940000000098,
+      "signature": "db5759ea6cd1f79ffda455722ae15329bb3b3fbbf481f0711d2a49b83a564db0"
+    },
+    {
+      "name": "Point limit",
+      "marks": 10000,
+      "vertices": 128,
+      "median": 10.140719999999988,
+      "p95": 11.63156200000003,
+      "signature": "fb4b5531d966fa4ccedd42c2dccc1a68b8996bde59f3df557c28d5555b58adef"
+    },
+    {
+      "name": "Typical grid",
+      "marks": 9375,
+      "vertices": 128,
+      "median": 10.246383499999979,
+      "p95": 12.534833999999933,
+      "signature": "63565c31a5da0d52e646e90040ba7dd4df15f0ba08ecd17b39131c66acf1251f"
+    },
+    {
+      "name": "Inverted with hole",
+      "marks": 9375,
+      "vertices": 128,
+      "median": 12.440837500000043,
+      "p95": 14.764197999999851,
+      "signature": "9339cf5b28613f9d3c633f38a046af13d4c5f91e9008d8be02e55c79b812453e"
+    },
+    {
+      "name": "Small brush",
+      "marks": 65536,
+      "vertices": 128,
+      "median": 3.0970559999999523,
+      "p95": 7.242070000000012,
+      "signature": "fe18361d43fd7a600a91b873a1fd12916e7752d6bf309efc596676769005e557"
+    },
+    {
+      "name": "Four edges",
+      "marks": 65536,
+      "vertices": 4,
+      "median": 4.343177000000082,
+      "p95": 5.341622000000143,
+      "signature": "ae4fbb951d74b7bc6e27083dbf68c67d36047994b8c150daf8195d648fdb6de7"
+    },
+    {
+      "name": "Large grid",
+      "marks": 65536,
+      "vertices": 128,
+      "median": 73.19721949999996,
+      "p95": 83.148416,
+      "signature": "051c3e3347c87c6201010ff1b10c18e6463ad891957ec6a8e7722b5a055cf674"
+    },
+    {
+      "name": "Vertex limit",
+      "marks": 65536,
+      "vertices": 512,
+      "median": 278.7042865000003,
+      "p95": 300.5813580000013,
+      "signature": "82d39f0debf2a7f9793784546ee925d4af5bcf59cbe4929941e70f5b1f005351"
+    },
+    {
+      "name": "Release, typical",
+      "marks": 9375,
+      "vertices": 128,
+      "median": 14.146396999999524,
+      "p95": 16.861290000000736,
+      "signature": "d3e1a7294f5a9f06e76d592fb8cf3c4cbc99a013ed82441d33fc259ce7c92547"
+    },
+    {
+      "name": "Release, large",
+      "marks": 65536,
+      "vertices": 128,
+      "median": 110.2594325,
+      "p95": 172.03534099999888,
+      "signature": "36f01a889a2d1401ab270859f4dbcd9fd13bedcd26e2dc7d36296bff81d0d881"
+    },
+    {
+      "name": "Taxi, short trips",
+      "marks": 28113,
+      "vertices": 128,
+      "median": 9.578264000000672,
+      "p95": 11.870528999999806,
+      "signature": "ab80bcf35ae0bac9970bc574b0fd46c4dc55a94ac1d5e1f5163f4e966d80ab17"
+    },
+    {
+      "name": "Taxi, broad lasso",
+      "marks": 28113,
+      "vertices": 128,
+      "median": 37.348580999999285,
+      "p95": 42.31633099999817,
+      "signature": "5e44e1930af6f3323d2c0c0c0c58ce5bf5c41208396872694fbc2f1d9df448f4"
+    },
+    {
+      "name": "Taxi, release",
+      "marks": 28113,
+      "vertices": 128,
+      "median": 12.561610499999006,
+      "p95": 20.526690000002418,
+      "signature": "150bcd644da8d680099c58c1b69f5424651511f12aaf84b3f821a19e945efb5e"
+    }
+  ]
+}

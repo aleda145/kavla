@@ -1,0 +1,68 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { fileURLToPath } from "node:url";
+import { quoteSqlString } from "../../src/duckdb/sql.ts";
+import { loadChartData, type ChartData } from "./chart-data.ts";
+import { chartHighlights } from "./geometry.ts";
+import { scatterEnclosure } from "./scatter-enclosure.ts";
+import { selectionSQL, type ChartSelection } from "./selection.ts";
+
+const file = fileURLToPath(new URL("../../../data/yellow_taxi_2025-10.parquet", import.meta.url));
+// Keep the main fare distribution visible despite extreme distance and charge outliers.
+const source = `SELECT trip_distance, total_amount FROM read_parquet(${quoteSqlString(file)})
+  WHERE trip_distance > 0 AND trip_distance <= 20 AND total_amount > 0 AND total_amount <= 120`;
+
+function duckdb(sql: string): Record<string, unknown>[] {
+  const output = execFileSync("duckdb", ["-batch", "-bail", "-json", ":memory:", "-c", sql], {
+    stdio: ["ignore", "pipe", "inherit"],
+    encoding: "utf8",
+    maxBuffer: 32 * 1024 * 1024,
+  });
+  return JSON.parse(output);
+}
+
+export async function taxiPlot() {
+  const x = "trip_distance";
+  const y = "total_amount";
+  const data = await loadChartData(
+    async (sql) => {
+      // The planner leaves density cells unordered. Stabilize the mark order for membership checks.
+      const rows = duckdb(`SELECT * FROM (${sql}) ORDER BY part, ny, nx`);
+      return { numRows: rows.length, toArray: () => rows };
+    },
+    { sql: source, schema: [x, y].map((name) => ({ name, type: "DOUBLE" })) },
+    {
+      x,
+      y,
+      name: "Yellow taxi fares",
+      sourceShapeId: null,
+      chartType: "scatter",
+      color: null,
+      yAxisScale: "default",
+      isStacked: false,
+      barAggregation: "none",
+      limit: null,
+      w: 1082,
+      h: 750,
+    },
+    { width: 928, height: 544, xLog: false, yLog: false }
+  );
+  assert.equal(
+    data.marks.reduce((sum, mark) => sum + mark.count, 0),
+    data.valid
+  );
+  console.log(`Yellow taxi, October 2025: ${data.valid} trips in ${data.marks.length} occupied cells`);
+  return data;
+}
+
+// Check the linked query once, outside the timed drag and release loops.
+export function verifyTaxiSelection(data: ChartData, area: ChartSelection) {
+  const boxes = scatterEnclosure(data.marks, area);
+  const sql = selectionSQL(source, { ...area, series: { kind: "scatter", xKind: "number", boxes } });
+  const [result] = duckdb(`SELECT count(*) AS trips FROM (${sql})`);
+  let highlighted = 0;
+  for (const mark of chartHighlights(data, [area]).marks!) highlighted += mark.count;
+  assert.ok(highlighted > 0 && highlighted < data.valid);
+  assert.equal(Number(result.trips), highlighted, "Taxi SQL and highlighted trip counts differ");
+  console.log(`Taxi lasso matched ${highlighted} trips in both the chart and DuckDB`);
+}
