@@ -1,6 +1,6 @@
-import { Query, bin2d, count, min, max, verbatim } from "@uwdata/mosaic-sql";
+import { Query, bin2d, count, min, max, verbatim, type SelectQuery } from "@uwdata/mosaic-sql";
 import type { ChartQuery } from "./chart-data.ts";
-import { chartValueSQL } from "./selection.ts";
+import { chartValueSQL, identifier } from "./selection.ts";
 import { quoteDottedIdentifier, quoteSqlString } from "../../src/duckdb/sql.ts";
 import { pointBudget } from "./planner.ts";
 import {
@@ -14,26 +14,66 @@ import {
   type PlotInput,
 } from "./plot-query.ts";
 
-function densityMarks(columns: number, rows: number, color: boolean, snapshot: boolean) {
+function densityColorCounts(grouped: boolean) {
   const colorCounts: Record<string, ReturnType<typeof verbatim>> = {};
-  if (color) {
-    for (let id = 1; id <= colorLimit; id++)
-      colorCounts[`color_${id}`] = verbatim(`count(*) FILTER (WHERE color_id = ${id})`);
+  for (let id = 1; id <= colorLimit; id++) {
+    const filter = `FILTER (WHERE color_id = ${id})`;
+    colorCounts[`color_${id}`] = verbatim(grouped ? `coalesce(sum(n) ${filter}, 0)::BIGINT` : `count(*) ${filter}`);
   }
-  const input = Query.from(color ? "density_input" : "visible");
-  const cells = bin2d(
-    snapshot ? input.where("large") : input,
-    verbatim(`least(${columns - 1}, greatest(0, nx*${columns}))`),
-    verbatim(`least(${rows - 1}, greatest(0, ny*${rows}))`),
-    { count: count(), x_min: min("vx"), x_max: max("vx"), y_min: min("vy"), y_max: max("vy"), ...colorCounts },
-    columns,
-    []
-  );
-  return Query.from({ cells }).select("count", "x_min", "x_max", "y_min", "y_max", ...Object.keys(colorCounts), {
+  return colorCounts;
+}
+
+function binCoordinate(axis: string, bins: number) {
+  return verbatim(`least(${bins - 1}, greatest(0, ${axis}*${bins}))`);
+}
+
+function positionedCells(cells: SelectQuery, columns: number, rows: number, colors: string[]) {
+  return Query.from({ cells }).select("count", "x_min", "x_max", "y_min", "y_max", ...colors, {
     ord: verbatim("NULL::BIGINT"),
     nx: verbatim(`((index % ${columns})+0.5)/${columns}`),
     ny: verbatim(`(floor(index / ${columns})+0.5)/${rows}`),
   });
+}
+
+function densityMarks(columns: number, rows: number, color: boolean, snapshot: boolean) {
+  const colorCounts = color ? densityColorCounts(false) : {};
+  const input = Query.from(color ? "density_input" : "visible");
+  const cells = bin2d(
+    snapshot ? input.where("large") : input,
+    binCoordinate("nx", columns),
+    binCoordinate("ny", rows),
+    { count: count(), x_min: min("vx"), x_max: max("vx"), y_min: min("vy"), y_max: max("vy"), ...colorCounts },
+    columns,
+    []
+  );
+  return positionedCells(cells, columns, rows, Object.keys(colorCounts));
+}
+
+function groupedDensity(p: PlotInput, ctes: string) {
+  const groups = bin2d(
+    Query.from("visible"),
+    binCoordinate("nx", p.columns),
+    binCoordinate("ny", p.rows),
+    { n: count(), x_min: min("vx"), x_max: max("vx"), y_min: min("vy"), y_max: max("vy") },
+    p.columns,
+    ["g"]
+  ).select("g");
+  ctes += `, cell_groups AS MATERIALIZED (${groups})` + paletteCTEs("sum(n)", "cell_groups");
+  ctes += `, colored_cells AS (SELECT cell_groups.*, color_id FROM cell_groups
+    LEFT JOIN palette ON cell_groups.g IS NOT DISTINCT FROM palette.g)`;
+  const colors = densityColorCounts(true);
+  const cells = Query.from("colored_cells")
+    .select("index", {
+      count: verbatim("sum(n)::BIGINT"),
+      x_min: min("x_min"),
+      x_max: max("x_max"),
+      y_min: min("y_min"),
+      y_max: max("y_max"),
+      ...colors,
+    })
+    .groupby("index");
+  const marks = positionedCells(cells, p.columns, p.rows, Object.keys(colors));
+  return plotQuery(ctes, p, String(marks), { separateStats: true });
 }
 
 function scatterMarks(p: PlotInput, ctes: string, mode: "density" | "points" | "snapshot") {
@@ -86,7 +126,50 @@ async function readOnlyTable(query: ChartQuery, table: string, resultSQL: string
   return catalog.stable ? quoteDottedIdentifier([database, schema, name].join(".")) : null;
 }
 
-export async function scatterPlot(query: ChartQuery, p: PlotInput, table: string | undefined, stamp: string) {
+// Bound the number of intermediate (cell, color) groups using the physical column's
+// domain, including NULL. An approximate distinct count can miss rare colors.
+async function canGroupDensity(
+  query: ChartQuery,
+  source: string,
+  stamp: string,
+  p: PlotInput,
+  valid: number,
+  field: { name: string; type: string }
+) {
+  // Require at least 32x reduction even with every cell occupied, and cap the hash table.
+  const maxColors = Math.floor(Math.min(valid / 32, 2_000_000) / (p.rows * p.columns));
+  if (maxColors < 2) return false;
+  const type = field.type.toUpperCase();
+  if (type === "BOOLEAN") return maxColors >= 3;
+  // ENUM type declarations list all labels. A comma inside a label only raises this upper bound.
+  if (type.startsWith("ENUM(") && type.endsWith(")")) {
+    const separators = field.type.match(/,/g)?.length ?? 0;
+    return separators + 2 <= maxColors;
+  }
+  const column = `s.${identifier(field.name)}`;
+  let bound: string;
+  if (type === "VARCHAR") {
+    // At most 128 ASCII characters per position, plus the empty string and NULL.
+    bound = `CASE WHEN NOT info['has_unicode']::BOOLEAN THEN
+      CASE info['max_string_length']::BIGINT WHEN 0 THEN 2 WHEN 1 THEN 130 WHEN 2 THEN 16514 END END`;
+  } else if (/^U?(TINYINT|SMALLINT|INTEGER|BIGINT)$/.test(type)) {
+    bound = `try_cast(info['max'] AS HUGEINT) - try_cast(info['min'] AS HUGEINT) + 2`;
+  } else {
+    return false;
+  }
+  const sql = `(${stamp}SELECT (${bound})::DOUBLE AS color_bound
+    FROM (SELECT stats(${column}) AS info FROM ${source} s LIMIT 1) metadata) AS scatter_color_domain`;
+  const [metadata] = (await query(Query.from(verbatim(sql)).select("*"))).toArray();
+  return metadata?.color_bound != null && Number(metadata.color_bound) <= maxColors;
+}
+
+export async function scatterPlot(
+  query: ChartQuery,
+  p: PlotInput,
+  table: string | undefined,
+  stamp: string,
+  colorField?: { name: string; type: string }
+) {
   const source = table && p.xKind !== "category" ? await readOnlyTable(query, table, p.source) : null;
   if (!source) {
     const plot = snapshotPlot(p);
@@ -114,6 +197,10 @@ export async function scatterPlot(query: ChartQuery, p: PlotInput, table: string
   const ctes = `${stamp}WITH observations AS (SELECT ${xy}${labels}${group} FROM ${source} s),
     visible AS (SELECT observations.*, ${coordinates(p, "vy")} FROM observations
       CROSS JOIN (SELECT ${limits.join(", ")}) bounds WHERE ${p.eligible})`;
-  const plot = scatterMarks(p, ctes, mode);
+  const grouped =
+    mode === "density" &&
+    colorField &&
+    (await canGroupDensity(query, source, stamp, p, Number(stats.valid), colorField));
+  const plot = grouped ? groupedDensity(p, ctes) : scatterMarks(p, ctes, mode);
   return { records: [stats, ...(await query(plot)).toArray()], plotQuery: plot };
 }
