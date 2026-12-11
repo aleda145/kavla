@@ -11,7 +11,7 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import { useValue, type Editor, type TLShapeId } from "tldraw";
-import { pointStyle, groupColor, groupLabel } from "./appearance";
+import { pointStyle, groupColor, groupLabel, type GroupColors } from "./appearance";
 import { barRectangles, type selectionBounds, type chartGeometry } from "./geometry";
 import type { ScatterPlan } from "./planner";
 import type { Mark } from "./ScatterMarks";
@@ -35,6 +35,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
   xLabel,
   yLabel,
   data,
+  colors,
   children,
 }: {
   editor: Editor;
@@ -49,6 +50,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
   xLabel: string;
   yLabel: string;
   data?: ChartData;
+  colors: GroupColors;
   children?: ReactNode;
 }) {
   const enabled = useValue("scatter hover enabled", () => editor.isIn("select.idle"), [editor]);
@@ -261,7 +263,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
               </dl>
               {data?.groups.length && plan.mode === "points" ? (
                 <p>
-                  <i className="kavla-chart__swatch" style={{ background: groupColor(mark.group) }} />
+                  <i className="kavla-chart__swatch" style={{ background: groupColor(mark.group, colors) }} />
                   {groupLabel(mark.colorValue)}
                 </p>
               ) : null}
@@ -269,7 +271,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
                 <div className="kavla-chart__tooltip-groups">
                   {mark.groups.slice(0, 5).map((group) => (
                     <p key={JSON.stringify(group.key) ?? "other"}>
-                      <i className="kavla-chart__swatch" style={{ background: groupColor(group.key) }} />
+                      <i className="kavla-chart__swatch" style={{ background: groupColor(group.key, colors) }} />
                       {groupLabel(group.key)}: {Number(group.count).toLocaleString()}
                     </p>
                   ))}

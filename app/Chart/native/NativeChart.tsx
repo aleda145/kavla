@@ -31,7 +31,15 @@ import {
   LineChart,
   BarChart3,
 } from "lucide-react";
-import { densityScale, densityOpacity, groupColor, groupLabel } from "./appearance";
+import {
+  createGroupColors,
+  densityScale,
+  densityOpacity,
+  groupColorKey,
+  groupLabel,
+  readGroupColorOverrides,
+  type GroupColors,
+} from "./appearance";
 import "./native-scatter.css";
 import { Priority } from "@uwdata/mosaic-core";
 import { barAggregationLabels, type ChartShape } from "../chart-shape-types";
@@ -86,6 +94,7 @@ import {
   type ChartData,
   type ChartKind,
   type ChartQuery,
+  type ColorGroup,
 } from "./chart-data";
 import { SeriesMarks } from "./SeriesMarks";
 import { restoreRemoteQueryView } from "../../SQLTextArea/restoreRemoteQueryView";
@@ -497,6 +506,38 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   ]);
 
   const currentPlot = loaded?.revision === requestKey ? loaded : null;
+  const colorColumn = shape.props.color;
+  const savedGroupColors = shape.meta.nativeGroupColors;
+  const groups = currentPlot?.groups;
+  const colors = useMemo(
+    () => createGroupColors(groups ?? [], colorColumn, savedGroupColors),
+    [groups, colorColumn, savedGroupColors]
+  );
+  const canEditColors = useValue(
+    "chart colors editable",
+    () => !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(shape.id),
+    [editor, shape.id]
+  );
+  function changeGroupColor(group: ColorGroup, color: string) {
+    const current = editor.getShape<ChartShape>(shape.id);
+    if (
+      !current ||
+      colorColumn === null ||
+      current.props.color !== colorColumn ||
+      editor.getIsReadonly() ||
+      editor.isShapeOrAncestorLocked(shape.id)
+    )
+      return;
+    const overrides = readGroupColorOverrides(current.meta.nativeGroupColors);
+    editor.updateShape<ChartShape>({
+      id: current.id,
+      type: current.type,
+      meta: {
+        ...current.meta,
+        nativeGroupColors: { ...overrides, [groupColorKey(colorColumn, group)]: color },
+      },
+    });
+  }
   const autoIncludesZero =
     baseline === "auto" && currentPlot !== null && currentPlot.y.domain[0] <= 0 && currentPlot.y.domain[1] >= 0;
   const canEditSource = useValue(
@@ -1153,7 +1194,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (!currentPlot) return;
     setExporting(true);
     try {
-      await exportNativeChart(currentPlot, width, height, displayed, source?.name ?? "chart", format);
+      await exportNativeChart(currentPlot, width, height, displayed, source?.name ?? "chart", format, colors);
     } catch (error) {
       setSelectionError(message(error));
     } finally {
@@ -1398,11 +1439,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                     height={height}
                     renderer={renderer}
                     pixelRatio={pixelRatio}
-                    colorBy={Boolean(shape.props.color)}
+                    colors={colors}
                   />
                 ) : (
                   <SeriesMarks
                     data={currentPlot}
+                    colors={colors}
                     highlighted={highlights?.marks ?? null}
                     previewing={previewKey !== null}
                     geometry={geometry}
@@ -1426,6 +1468,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                     xLabel={currentPlot.x.field}
                     yLabel={chartYLabel(currentPlot)}
                     data={currentPlot}
+                    colors={colors}
                   >
                     {axes}
                   </ScatterTooltip>
@@ -1609,8 +1652,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                   </span>
                 )}
               </div>
-              {!compact && shape.props.color && (
-                <ChartColorLegend column={shape.props.color} groups={currentPlot?.groups ?? []} />
+              {!compact && colorColumn && (
+                <ChartColorLegend
+                  column={colorColumn}
+                  colors={colors}
+                  onColorChange={canEditColors ? changeGroupColor : undefined}
+                />
               )}
             </div>
           )}
@@ -1833,7 +1880,15 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   );
 }
 
-function ChartColorLegend({ column, groups }: { column: string; groups: ChartData["groups"] }) {
+function ChartColorLegend({
+  column,
+  colors,
+  onColorChange,
+}: {
+  column: string;
+  colors: GroupColors;
+  onColorChange?: (group: ColorGroup, color: string) => void;
+}) {
   const scrollArea = useTldrawScrollArea({ horizontalWheel: true });
   const scrollbarPointer = useRef<number | null>(null);
   return (
@@ -1861,12 +1916,27 @@ function ChartColorLegend({ column, groups }: { column: string; groups: ChartDat
     >
       <TldrawScrollAreaIndicator indicator={scrollArea.indicator} />
       <div className="kavla-chart__legend-values">
-        {groups.map((group) => (
-          <span key={JSON.stringify(group) ?? "other"} title={groupLabel(group)}>
-            <i style={{ background: groupColor(group) }} />
-            {groupLabel(group)}
-          </span>
-        ))}
+        {[...colors].map(([group, color]) => {
+          const label = groupLabel(group);
+          return (
+            <span className="kavla-chart__legend-item" key={JSON.stringify(group) ?? "other"} title={label}>
+              <i style={{ background: color }} />
+              <span className="kavla-chart__legend-label">{label}</span>
+              {onColorChange && (
+                <input
+                  type="color"
+                  aria-label={`Change color for ${label}`}
+                  value={color}
+                  onChange={(event) => onColorChange(group, event.currentTarget.value)}
+                  onPointerDown={(event) => event.stopPropagation()}
+                  onClick={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  onKeyDown={(event) => event.stopPropagation()}
+                />
+              )}
+            </span>
+          );
+        })}
       </div>
     </div>
   );
