@@ -48,9 +48,9 @@ export function coordinates(p: PlotInput, y: string) {
   return `${x} AS nx, ${ny} AS ny`;
 }
 
-export function paletteCTEs(frequency = "count(*)") {
+export function paletteCTEs(frequency = "count(*)", source = "visible") {
   return `, top_colors AS (
-    SELECT g, ${frequency} AS frequency FROM visible GROUP BY g ORDER BY frequency DESC, g NULLS FIRST LIMIT ${colorLimit}),
+    SELECT g, ${frequency} AS frequency FROM ${source} GROUP BY g ORDER BY frequency DESC, g NULLS FIRST LIMIT ${colorLimit}),
     palette AS (SELECT g, row_number() OVER (ORDER BY frequency DESC, g NULLS FIRST) AS color_id FROM top_colors)`;
 }
 
