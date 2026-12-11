@@ -115,6 +115,7 @@ export async function loadChartData(
       input,
       props.limit === null ? source.scatterTable : undefined,
       stamp,
+      { x: props.x, y: yField },
       source.schema.find((column) => column.name === props.color)
     ));
   } else {

@@ -25,7 +25,11 @@ export const categoryIDs = `categories AS (SELECT label_x, min(ord) AS first_ord
   category_ids AS (SELECT label_x, row_number() OVER (ORDER BY first_ord)-1 AS cid FROM categories)`;
 export const categoryJoin = "JOIN category_ids ON raw.label_x IS NOT DISTINCT FROM category_ids.label_x";
 
-export function coordinates(p: PlotInput, y: string) {
+export function axisCoordinates(
+  p: PlotInput,
+  y: string,
+  bounds = { xmin: "xmin", xmax: "xmax", ymin: "ymin", ymax: "ymax" }
+) {
   function coordinate(field: string, lo: string, hi: string, log: boolean) {
     const scale = (value: string) =>
       log ? `ln(CASE WHEN ${value} > 0 THEN ${value} END)` : `CAST((${value}) AS DOUBLE)`;
@@ -35,17 +39,22 @@ export function coordinates(p: PlotInput, y: string) {
   const category = p.xKind === "category";
   const x = coordinate(
     "vx",
-    category ? "-0.5" : "xmin",
-    category ? "greatest(0.5, category_count - 0.5)" : "xmax",
+    category ? "-0.5" : bounds.xmin,
+    category ? "greatest(0.5, category_count - 0.5)" : bounds.xmax,
     p.xLog
   );
   const ny = coordinate(
     y,
-    p.includeZero ? "least(0, ymin)" : "ymin",
-    p.includeZero ? "greatest(0, ymax)" : "ymax",
+    p.includeZero ? `least(0, ${bounds.ymin})` : bounds.ymin,
+    p.includeZero ? `greatest(0, ${bounds.ymax})` : bounds.ymax,
     p.yLog
   );
-  return `${x} AS nx, ${ny} AS ny`;
+  return { x, y: ny };
+}
+
+export function coordinates(p: PlotInput, y: string) {
+  const position = axisCoordinates(p, y);
+  return `${position.x} AS nx, ${position.y} AS ny`;
 }
 
 export function paletteCTEs(frequency = "count(*)", source = "visible") {
