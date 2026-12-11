@@ -5,7 +5,7 @@ import type { Mark } from "./ScatterMarks";
 import type { Query } from "@uwdata/mosaic-sql";
 import { barPlot, maxBars } from "./bar-plot.ts";
 import { linePlot } from "./line-plot.ts";
-import { scatterPlot } from "./scatter-plot.ts";
+import { scatterPlot, type ScatterTable } from "./scatter-plot.ts";
 import type { PlotInput } from "./plot-query.ts";
 
 export class RepeatedBarKeysError extends Error {}
@@ -59,7 +59,7 @@ export function xKindFor(field: string, type: string, kind: ChartKind): XKind {
 
 export async function loadChartData(
   query: ChartQuery,
-  source: { sql: string; revision?: string; scatterTable?: string; schema: { name: string; type: string }[] },
+  source: { sql: string; revision?: string; scatterTable?: ScatterTable; schema: { name: string; type: string }[] },
   props: ChartShape["props"],
   options: { xLog: boolean; yLog: boolean; width: number; height: number }
 ): Promise<ChartData> {
