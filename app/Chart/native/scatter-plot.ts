@@ -4,6 +4,7 @@ import { chartValueSQL, identifier } from "./selection.ts";
 import { quoteDottedIdentifier, quoteSqlString } from "../../src/duckdb/sql.ts";
 import { pointBudget } from "./planner.ts";
 import {
+  axisCoordinates,
   categoryIDs,
   categoryJoin,
   colorLimit,
@@ -47,6 +48,32 @@ function densityMarks(columns: number, rows: number, color: boolean, snapshot: b
     []
   );
   return positionedCells(cells, columns, rows, Object.keys(colorCounts));
+}
+
+// On a linear grid, a domain narrower than the number of bins puts each
+// integer in its own bin, including the clamped upper endpoint.
+function integerGroupCount(type: string, lo: number, hi: number, bins: number, log: boolean, includeZero: boolean) {
+  if (log || !/^U?(TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)$/.test(type)) return Infinity;
+  if (!Number.isSafeInteger(lo) || !Number.isSafeInteger(hi)) return Infinity;
+  const span = includeZero ? Math.max(hi, 0) - Math.min(lo, 0) : hi - lo;
+  return span < bins ? hi - lo + 1 : Infinity;
+}
+
+function integerDensity(p: PlotInput, ctes: string, axis: "x" | "y", position: { x: string; y: string }) {
+  const other = axis === "x" ? "y" : "x";
+  const bins = { x: p.columns, y: p.rows };
+  // Calculate the continuous axis bin per observation. Defer the integer
+  // coordinate and its extrema until there is just one row per occupied cell.
+  ctes += `, cells AS (SELECT axis_key AS v${axis}, floor(${binCoordinate(`n${other}`, bins[other])})::INTEGER AS bin,
+    axis_key::DOUBLE AS ${axis}_min, axis_key::DOUBLE AS ${axis}_max,
+    count(*) AS count, min(v${other}) AS ${other}_min, max(v${other}) AS ${other}_max
+    FROM visible GROUP BY axis_key, bin)`;
+  const keyBin = `floor(${binCoordinate(position[axis], bins[axis])})::INTEGER`;
+  const nx = axis === "x" ? keyBin : "bin";
+  const ny = axis === "y" ? keyBin : "bin";
+  const marks = `SELECT count, x_min, x_max, y_min, y_max,
+    NULL::BIGINT AS ord, ((${nx}) + 0.5) / ${p.columns} AS nx, ((${ny}) + 0.5) / ${p.rows} AS ny FROM cells`;
+  return plotQuery(ctes, p, marks, { separateStats: true });
 }
 
 function groupedDensity(p: PlotInput, ctes: string) {
@@ -112,18 +139,45 @@ function snapshotPlot(p: PlotInput) {
 }
 
 // A pass-through shape can still refer to a volatile view or a generated column.
-async function readOnlyTable(query: ChartQuery, table: string, resultSQL: string) {
+async function readOnlyTable(query: ChartQuery, table: string, resultSQL: string, axes: { x: string; y: string }) {
   const parts = table.split(".");
   const [database, schema, name] = parts.length === 2 ? [parts[0], "main", parts[1]] : parts;
+  const x = quoteSqlString(axes.x);
+  const y = quoteSqlString(axes.y);
   // Bind the revision-qualified result view without scanning it. A missing view takes
   // the normal restoration path, which also attaches the database before the catalog lookup.
-  const check = `SELECT EXISTS (SELECT 1 FROM duckdb_tables() t JOIN duckdb_databases() d USING (database_oid)
+  const check = `SELECT max(c.data_type) FILTER (WHERE c.column_name = ${x}) AS x_type,
+      max(c.data_type) FILTER (WHERE c.column_name = ${y}) AS y_type
+    FROM duckdb_tables() t JOIN duckdb_databases() d USING (database_oid)
+    JOIN duckdb_columns() c USING (database_oid, schema_oid, table_oid)
     WHERE d.readonly AND d.type = 'duckdb' AND t.database_name = ${quoteSqlString(database)}
       AND t.schema_name = ${quoteSqlString(schema)} AND t.table_name = ${quoteSqlString(name)}
-      AND t.sql NOT ILIKE '%GENERATED%') AS stable
-    UNION ALL (SELECT false FROM (${resultSQL}) result_view LIMIT 0)`;
+      AND t.sql NOT ILIKE '%GENERATED%' AND c.column_name IN (${x}, ${y})
+    UNION ALL (SELECT NULL, NULL FROM (${resultSQL}) result_view LIMIT 0)`;
   const [catalog] = (await query(Query.from(verbatim(`(${check}) AS chart_source`)).select("*"))).toArray();
-  return catalog.stable ? quoteDottedIdentifier([database, schema, name].join(".")) : null;
+  if (typeof catalog.x_type !== "string" || typeof catalog.y_type !== "string") return null;
+  return {
+    source: quoteDottedIdentifier([database, schema, name].join(".")),
+    xType: catalog.x_type,
+    yType: catalog.y_type,
+  };
+}
+
+// For these physical types the chart conversion is monotone over the accepted range.
+// Filtering both native columns before min/max preserves paired eligibility and lets
+// DuckDB use its aggregate and filter pushdown on the original columns.
+function axisFilter(field: string, type: string, time: boolean, log: boolean) {
+  if (time) {
+    if (type !== "TIMESTAMP" || log) return null;
+    return `${field} > TIMESTAMP '-infinity' AND ${field} < TIMESTAMP 'infinity'`;
+  }
+  if (type === "DOUBLE" || type === "FLOAT") {
+    return `${field} > ${log ? "0" : `'-Infinity'::${type}`} AND ${field} < 'Infinity'::${type}`;
+  }
+  if (/^(?:U?(?:TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT)|DECIMAL\(\d+,\d+\))$/.test(type)) {
+    return log ? `${field} > 0` : `${field} IS NOT NULL`;
+  }
+  return null;
 }
 
 // Bound the number of intermediate (cell, color) groups using the physical column's
@@ -168,39 +222,77 @@ export async function scatterPlot(
   p: PlotInput,
   table: string | undefined,
   stamp: string,
+  axes: { x: string; y: string },
   colorField?: { name: string; type: string }
 ) {
-  const source = table && p.xKind !== "category" ? await readOnlyTable(query, table, p.source) : null;
-  if (!source) {
+  const physical = table && p.xKind !== "category" ? await readOnlyTable(query, table, p.source, axes) : null;
+  if (!physical) {
     const plot = snapshotPlot(p);
     return { records: (await query(plot)).toArray(), plotQuery: plot };
   }
 
   // Pin the verified table for both reads, including if the shape's result view is replaced.
+  const { source } = physical;
+  const xFilter = axisFilter(p.rawX, physical.xType, p.xKind === "time", p.xLog);
+  const yFilter = axisFilter(p.rawY, physical.yType, false, p.yLog);
+  const nativeFilter = xFilter && yFilter ? `${xFilter} AND ${yFilter}` : null;
   const xy = `${p.valueX} AS vx, TRY_CAST(${p.rawY} AS DOUBLE) AS vy`;
   const observations = `(SELECT vx, vy, ${p.eligible} AS eligible FROM (SELECT ${xy} FROM ${source} s))`;
-  const bounds = Query.from(verbatim(`(${stamp}${observationStats(observations, false)}) AS scatter_bounds`)).select(
-    "*",
-    { part: verbatim("0") }
-  );
+  const xKind = p.xKind === "time" ? "time" : "number";
+  const statsSQL = nativeFilter
+    ? `SELECT *, total - valid AS excluded FROM (SELECT (SELECT count(*) FROM ${source}) AS total, count(*) AS valid,
+        ${chartValueSQL(`min(${p.rawX})`, xKind)} AS xmin, ${chartValueSQL(`max(${p.rawX})`, xKind)} AS xmax,
+        ${chartValueSQL(`min(${p.rawY})`, "number")} AS ymin, ${chartValueSQL(`max(${p.rawY})`, "number")} AS ymax,
+        0 AS category_count FROM ${source} s WHERE ${nativeFilter}) summarized`
+    : observationStats(observations, false);
+  const bounds = Query.from(verbatim(`(${stamp}${statsSQL}) AS scatter_bounds`)).select("*", { part: verbatim("0") });
   const [stats] = (await query(bounds)).toArray();
   if (!Number(stats.valid)) return { records: [stats], plotQuery: bounds };
   const mode = Number(stats.valid) > pointBudget ? "density" : "points";
   // Values here come only from the finite DuckDB aggregate results.
-  const limits = ["xmin", "xmax", "ymin", "ymax"].map((key) => {
+  const limit = (key: string) => {
     const value = Number(stats[key]);
     if (!Number.isFinite(value)) throw new Error(`Invalid scatter bound ${key}.`);
-    return `${value}::DOUBLE AS ${key}`;
+    return `(${value}::DOUBLE)`;
+  };
+  const position = axisCoordinates(p, "vy", {
+    xmin: limit("xmin"),
+    xmax: limit("xmax"),
+    ymin: limit("ymin"),
+    ymax: limit("ymax"),
   });
+  let integerAxis: "x" | "y" | undefined;
+  if (mode === "density" && !p.color && nativeFilter) {
+    const xValues = integerGroupCount(physical.xType, Number(stats.xmin), Number(stats.xmax), p.columns, p.xLog, false);
+    const yValues = integerGroupCount(
+      physical.yType,
+      Number(stats.ymin),
+      Number(stats.ymax),
+      p.rows,
+      p.yLog,
+      p.includeZero
+    );
+    const xCells = xValues * p.rows;
+    const yCells = yValues * p.columns;
+    if (Math.min(xCells, yCells) * 32 <= Number(stats.valid)) integerAxis = xCells <= yCells ? "x" : "y";
+  }
+  const key = integerAxis ? `, ${integerAxis === "x" ? p.rawX : p.rawY} AS axis_key` : "";
   const labels = mode === "points" ? `, ${p.rawX} AS source_x, ${p.rawY} AS source_y` : "";
   const group = p.color || mode === "points" ? `, ${p.group} AS g` : "";
-  const ctes = `${stamp}WITH observations AS (SELECT ${xy}${labels}${group} FROM ${source} s),
-    visible AS (SELECT observations.*, ${coordinates(p, "vy")} FROM observations
-      CROSS JOIN (SELECT ${limits.join(", ")}) bounds WHERE ${p.eligible})`;
-  const grouped =
+  const ctes = `${stamp}WITH observations AS (SELECT ${xy}${labels}${group}${key} FROM ${source} s
+      ${nativeFilter ? `WHERE ${nativeFilter}` : ""}),
+    visible AS (SELECT observations.*, ${position.x} AS nx, ${position.y} AS ny FROM observations${nativeFilter ? "" : ` WHERE ${p.eligible}`})`;
+  let plot: Query;
+  if (integerAxis) {
+    plot = integerDensity(p, ctes, integerAxis, position);
+  } else if (
     mode === "density" &&
     colorField &&
-    (await canGroupDensity(query, source, stamp, p, Number(stats.valid), colorField));
-  const plot = grouped ? groupedDensity(p, ctes) : scatterMarks(p, ctes, mode);
+    (await canGroupDensity(query, source, stamp, p, Number(stats.valid), colorField))
+  ) {
+    plot = groupedDensity(p, ctes);
+  } else {
+    plot = scatterMarks(p, ctes, mode);
+  }
   return { records: [stats, ...(await query(plot)).toArray()], plotQuery: plot };
 }
