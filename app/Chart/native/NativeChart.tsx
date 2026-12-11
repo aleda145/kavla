@@ -1003,7 +1003,17 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       current = false;
       controller.abort();
     };
-  }, [coordinator, editor, runRemoteQuery, source, regions, selectionInputSQL, selectionCurrent, canCountMarks, visible]);
+  }, [
+    coordinator,
+    editor,
+    runRemoteQuery,
+    source,
+    regions,
+    selectionInputSQL,
+    selectionCurrent,
+    canCountMarks,
+    visible,
+  ]);
 
   const branchController = useRef<AbortController | null>(null);
   useEffect(() => () => branchController.current?.abort(), []);
