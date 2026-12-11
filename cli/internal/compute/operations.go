@@ -14,6 +14,10 @@ func (c *Client) Query(ctx context.Context, sql string) (array.RecordReader, err
 	return c.query(ctx, request{Op: "query", SQL: sql})
 }
 
+func (c *Client) QueryChart(ctx context.Context, sql string) (array.RecordReader, error) {
+	return c.query(ctx, request{Op: "query", SQL: sql, chart: true})
+}
+
 func (c *Client) QueryResultPage(ctx context.Context, id string, offset, limit int) (array.RecordReader, error) {
 	return c.query(ctx, request{Op: "page", ID: id, Offset: offset, Limit: limit})
 }

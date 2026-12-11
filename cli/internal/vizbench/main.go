@@ -60,7 +60,7 @@ func main() {
 			if req.Operation == "page" {
 				reader, err = s.QueryResultPage(r.Context(), req.ShapeID, req.Offset, req.Limit)
 			} else {
-				reader, err = s.Compute(r.Context(), req.SQL)
+				reader, err = s.Compute(r.Context(), req.SQL, true)
 			}
 			if err != nil {
 				http.Error(w, err.Error(), 422)
@@ -117,7 +117,7 @@ func main() {
 		case "page":
 			reader, err = s.QueryResultPage(context.Background(), req.ShapeID, req.Offset, req.Limit)
 		default:
-			reader, err = s.Compute(context.Background(), req.SQL)
+			reader, err = s.Compute(context.Background(), req.SQL, true)
 		}
 		queryMS := float64(time.Since(start).Microseconds()) / 1000
 		response := map[string]interface{}{"id": req.ID, "queryMs": queryMS}

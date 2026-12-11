@@ -1,5 +1,6 @@
 import {
   Coordinator,
+  isArrowTable,
   lruCache,
   type ArrowQueryRequest,
   type ExecQueryRequest,
@@ -50,6 +51,55 @@ export class KavlaConnector implements Connector {
 // on the immediate path and explicitly settle detached consumers below.
 class VisualizationCoordinator extends Coordinator {
   private outstanding = new Set<ReturnType<Coordinator["query"]>>();
+  private plots = new Map<
+    string,
+    {
+      request: ReturnType<Coordinator["query"]>;
+      controller: AbortController;
+      users: number;
+    }
+  >();
+
+  async queryPlot(query: Parameters<Coordinator["query"]>[0], signal: AbortSignal) {
+    // Let synchronous cleanup (including a StrictMode remount) withdraw before dispatch.
+    await Promise.resolve();
+    signal.throwIfAborted();
+    const sql = String(query);
+    const cache = this.manager.cache();
+    const cached = cache.get(sql);
+    if (isArrowTable(cached)) return cached;
+
+    let plot = this.plots.get(sql);
+    if (!plot) {
+      const controller = new AbortController();
+      // Share the abortable request here so only its last chart can interrupt it.
+      const request = this.query(query, { cache: false, signal: controller.signal });
+      plot = { controller, request, users: 0 };
+      this.plots.set(sql, plot);
+    }
+    const active = plot;
+    active.users++;
+    const release = () => {
+      if (--active.users === 0) {
+        this.plots.delete(sql);
+        if (signal.aborted) {
+          active.controller.abort();
+          this.cancel([active.request]);
+        }
+      }
+    };
+    signal.addEventListener("abort", release, { once: true });
+    try {
+      const table = await active.request;
+      signal.throwIfAborted();
+      // Mosaic records the IPC size on each decoded Arrow table.
+      if ("byteCount" in table && typeof table.byteCount === "number") cache.set(sql, table, table.byteCount);
+      return table;
+    } finally {
+      signal.removeEventListener("abort", release);
+      if (!signal.aborted) release();
+    }
+  }
 
   override query(...[query, options = {}]: Parameters<Coordinator["query"]>) {
     const consolidate =

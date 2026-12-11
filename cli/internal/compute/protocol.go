@@ -38,6 +38,7 @@ type ready struct {
 }
 
 type request struct {
+	chart           bool // Client-side cancellation policy for a read-only chart request.
 	StartedAt       time.Time
 	FinishedAt      time.Time
 	Op              string

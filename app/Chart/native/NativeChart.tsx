@@ -173,7 +173,7 @@ async function withResultView<T>(
   }
 }
 
-export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartShape }) {
+export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape: ChartShape; resizing: boolean }) {
   const actionBarWidth = useJustIcons() ? iconBarWidth : 128;
   const { coordinator } = useVisualizationSession();
   const data = useData();
@@ -333,15 +333,6 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
     height = Math.max(1, shape.props.h - headerHeight - controlsHeight - axisBarHeight - 8);
   const xLog = shape.meta.nativeXLog === true && xKind === "number",
     yLog = shape.meta.nativeYLog === true && kind !== "bar";
-  // Debounce physical resizes. A color change needs its legend and bin grid in the same request.
-  const { w, h } = shape.props;
-  const [settledSize, setSettledSize] = useState({ w, h });
-  const resizing = w !== settledSize.w || h !== settledSize.h;
-  useEffect(() => {
-    if (!resizing) return;
-    const timer = setTimeout(() => setSettledSize({ w, h }), 150);
-    return () => clearTimeout(timer);
-  }, [w, h, resizing]);
   // Plan for the widest plot so toggling toolbar labels only reprojects the existing marks.
   const queryWidth = Math.max(1, innerWidth - iconBarWidth - 90);
   const queryHeight = Math.max(1, height - 64);
@@ -440,14 +431,9 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
       return;
     }
     if (resizing) return;
-    let current = true;
-    const requests: ReturnType<typeof coordinator.query>[] = [];
-    const query: ChartQuery = (sql) => {
-      if (!current) throw new DOMException("Chart query was cancelled.", "AbortError");
-      const request = coordinator.query(sql);
-      requests.push(request);
-      return request;
-    };
+    const controller = new AbortController();
+    const { signal } = controller;
+    const query: ChartQuery = (sql) => coordinator.queryPlot(sql, signal);
     setLoadingPlot(true);
     void (async () => {
       const scatterTable = kind === "scatter" && shape.props.limit === null ? savedScatterTable(editor, source.id) : undefined;
@@ -458,22 +444,19 @@ export function NativeChart({ editor, shape }: { editor: Editor; shape: ChartSha
           width: queryWidth,
           height: queryHeight,
         });
-      const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => current);
-      if (current) setLoaded({ ...result, revision: requestKey });
+      const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => !signal.aborted);
+      if (!signal.aborted) setLoaded({ ...result, revision: requestKey });
     })()
       .catch((error) => {
-        if (current) {
+        if (!signal.aborted) {
           setError(error instanceof Error ? error : new Error(message(error)));
           setLoaded(null);
         }
       })
       .finally(() => {
-        if (current) setLoadingPlot(false);
+        if (!signal.aborted) setLoadingPlot(false);
       });
-    return () => {
-      current = false;
-      coordinator.cancel(requests);
-    };
+    return () => controller.abort();
   }, [coordinator, requestKey, resizing, queryWidth, queryHeight, visible]);
 
   const currentPlot = loaded?.revision === requestKey ? loaded : null;

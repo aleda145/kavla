@@ -27,6 +27,7 @@ The right-hand action bar contains the chart types, Options, and Query. With one
 
 ## Mosaic optimization
 
+- While a chart shape is being resized, its existing marks scale with it. Releasing the handle requests the final plot. Escape restores the original size. Starting another resize withdraws the previous request, and the CLI interrupts the DuckDB read when its last chart withdraws. Identical plot requests share work and completed results use the document cache.
 - Scatter, line, and bar build separate SQL plans. For numeric or temporal scatter axes over a chain of plain `SELECT * FROM table` shapes, Kavla checks the DuckDB catalog for a physical table in a read-only attachment without generated columns. Mosaic caches the eligible count and bounds by source revision and axes. Resizing reuses those bounds and requests marks for the new grid. Other scatter inputs use a single snapshot containing the selected axes and optional color.
 - Scatter aggregation uses Mosaic SQL's `bin2d`; large lines use its `m4` transform. M4 bins by display X and orders by source ordinal, with separate color/run groups. Equal extrema within one pixel may select a different tied observation; endpoints and extrema are preserved.
 - Large stable scatter plots read the axis values and optional color directly into the density aggregation. Only individual points require tooltip labels. All reduction runs in the CLI DuckDB session.

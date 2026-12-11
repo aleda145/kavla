@@ -1,4 +1,5 @@
 import {
+  AtomMap,
   Rectangle2d,
   ShapeUtil,
   TLResizeInfo,
@@ -16,17 +17,11 @@ import { ChartShapeMigrations } from "./chart-shape-migrations";
 import { getUniqueName } from "../util/getUniqueName";
 import { NativeChart } from "./native/NativeChart";
 
-const initialChildrenState = new Map<
-  TLShapeId,
-  {
-    children: { id: TLShapeId; shape: TLShape }[];
-  }
->();
-
 export class ChartUtil extends ShapeUtil<ChartShape> {
   static override type = "chart-shape" as const;
   static override props = ChartShapeProps;
   static override migrations = ChartShapeMigrations;
+  private readonly resizingCharts = new AtomMap<TLShapeId, { id: TLShapeId; shape: TLShape }[]>("resizing charts");
 
   canReceiveNewChildrenOfType(shape: ChartShape, type: TLShape["type"]) {
     if (shape.isLocked) return false;
@@ -95,7 +90,7 @@ export class ChartUtil extends ShapeUtil<ChartShape> {
   }
 
   component(shape: ChartShape) {
-    return <NativeChart editor={this.editor} shape={shape} />;
+    return <NativeChart editor={this.editor} shape={shape} resizing={this.resizingCharts.has(shape.id)} />;
   }
 
   indicator(shape: ChartShape) {
@@ -106,7 +101,7 @@ export class ChartUtil extends ShapeUtil<ChartShape> {
     const children = this.editor
       .getSortedChildIdsForParent(shape.id)
       .map((id) => ({ id, shape: this.editor.getShape(id)! }));
-    initialChildrenState.set(shape.id, { children });
+    this.resizingCharts.set(shape.id, children);
   }
 
   override onResize(shape: ChartShape, info: TLResizeInfo<ChartShape>) {
@@ -116,9 +111,8 @@ export class ChartUtil extends ShapeUtil<ChartShape> {
     const { scaleX, scaleY } = info;
     const newShape = resizeBox(shape, info);
 
-    const state = initialChildrenState.get(shape.id);
-    if (state) {
-      const { children } = state;
+    const children = this.resizingCharts.get(shape.id);
+    if (children) {
       this.editor.run(() => {
         children.forEach(({ shape: initialChild }) => {
           const newX = initialChild.x * scaleX;
@@ -170,6 +164,10 @@ export class ChartUtil extends ShapeUtil<ChartShape> {
   }
 
   override onResizeEnd(shape: ChartShape) {
-    initialChildrenState.delete(shape.id);
+    this.resizingCharts.delete(shape.id);
+  }
+
+  override onResizeCancel(shape: ChartShape) {
+    this.resizingCharts.delete(shape.id);
   }
 }

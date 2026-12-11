@@ -349,7 +349,7 @@ func (s *Server) handleCompute(w http.ResponseWriter, r *http.Request) {
 		s.writeQueryArrow(w, ctx, reader, "Widget query", started)
 		return
 	}
-	reader, err := querySession.Compute(ctx, request.SQL)
+	reader, err := querySession.Compute(ctx, request.SQL, request.Chart)
 	if err != nil {
 		s.logCLIOutput("%sQuery failed after %s: %v", compute.QueryLogPrefix(ctx), time.Since(started).Round(time.Millisecond), err)
 		writeAPIError(w, 422, err)
