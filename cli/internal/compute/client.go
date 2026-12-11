@@ -385,7 +385,12 @@ func (p *process) failureMessage() string {
 	return stoppedMessage
 }
 
-func (c *Client) invalidate(ctx context.Context, p *process) {
+func (c *Client) invalidate(ctx context.Context, p *process, req request) {
+	// Closing the worker HTTP request cancels DuckDB's QueryContext. Keep the
+	// session and its prepared views alive when a chart abandons its read.
+	if req.chart && ctx.Err() == context.Canceled {
+		return
+	}
 	if ctx.Err() != nil {
 		p.stopping("request canceled or timed out")
 	} else if p.stopReason.Load() == nil {
@@ -431,7 +436,7 @@ func (c *Client) send(ctx context.Context, p *process, req request) (*http.Respo
 	finishWait(err)
 	if err != nil {
 		if req.Op != "estimate-ready" {
-			c.invalidate(ctx, p)
+			c.invalidate(ctx, p, req)
 		}
 		if ctx.Err() != nil {
 			return nil, ctx.Err()
@@ -442,7 +447,7 @@ func (c *Client) send(ctx context.Context, p *process, req request) (*http.Respo
 		var statuses []engine.SourceStatus
 		if err := json.Unmarshal([]byte(data), &statuses); err != nil {
 			_ = result.Body.Close()
-			c.invalidate(ctx, p)
+			c.invalidate(ctx, p, req)
 			return nil, fmt.Errorf("read compute source statuses: %w", err)
 		}
 		c.updateWorkerSourceStatuses(p, statuses)
@@ -480,7 +485,7 @@ func (c *Client) sendJSON(ctx context.Context, p *process, req request) (respons
 	var result response
 	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(&result); err != nil {
 		if req.Op != "estimate-ready" {
-			c.invalidate(ctx, p)
+			c.invalidate(ctx, p, req)
 		}
 		return result, fmt.Errorf("%s: %w", p.failureMessage(), err)
 	}
@@ -598,7 +603,7 @@ func (c *Client) query(ctx context.Context, req request) (array.RecordReader, er
 		defer res.Body.Close()
 		var result response
 		if err := json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&result); err != nil {
-			c.invalidate(ctx, p)
+			c.invalidate(ctx, p, req)
 			return nil, fmt.Errorf("%s: %w", p.failureMessage(), err)
 		}
 		return nil, fmt.Errorf("%s", result.Error)
@@ -606,14 +611,17 @@ func (c *Client) query(ctx context.Context, req request) (array.RecordReader, er
 	reader, err := ipc.NewReader(res.Body)
 	if err != nil {
 		_ = res.Body.Close()
-		c.invalidate(ctx, p)
+		c.invalidate(ctx, p, req)
 		return nil, fmt.Errorf("%s: %w", p.failureMessage(), err)
 	}
 	result := &streamReader{Reader: reader, response: res, done: done, failed: func(abandoned bool) string {
+		if req.chart && ctx.Err() == context.Canceled {
+			return ctx.Err().Error()
+		}
 		if abandoned {
 			p.stopping("result reader closed")
 		}
-		c.invalidate(ctx, p)
+		c.invalidate(ctx, p, req)
 		return p.failureMessage()
 	}}
 	result.refs.Store(1)

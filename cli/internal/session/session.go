@@ -615,10 +615,15 @@ func (s *Session) RegisterUploadedFile(ctx context.Context, name, filename, path
 func (s *Session) DropUploadedFile(ctx context.Context, name string) error {
 	return s.engine.DropUploadedFile(ctx, name)
 }
-func (s *Session) Compute(ctx context.Context, query string) (array.RecordReader, error) {
+func (s *Session) Compute(ctx context.Context, query string, chart bool) (array.RecordReader, error) {
 	// The compute client keeps the session context attached until the streamed
 	// Arrow reader is released, rather than cancelling it when headers arrive.
-	return s.engine.Query(compute.WithQueryLog(ctx, "", query), "SELECT * FROM ("+strings.TrimRight(strings.TrimSpace(query), ";")+")")
+	ctx = compute.WithQueryLog(ctx, "", query)
+	sql := "SELECT * FROM (" + strings.TrimRight(strings.TrimSpace(query), ";") + ")"
+	if chart {
+		return s.engine.QueryChart(ctx, sql)
+	}
+	return s.engine.Query(ctx, sql)
 }
 func (s *Session) ValidateQuery(ctx context.Context, query string) error {
 	ctx, cancel := s.OperationContext(ctx)
