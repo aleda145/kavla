@@ -154,7 +154,7 @@ async function readOnlyTable(query: ChartQuery, table: string, resultSQL: string
       AND t.schema_name = ${quoteSqlString(schema)} AND t.table_name = ${quoteSqlString(name)}
       AND t.sql NOT ILIKE '%GENERATED%' AND c.column_name IN (${x}, ${y})
     UNION ALL (SELECT NULL, NULL FROM (${resultSQL}) result_view LIMIT 0)`;
-  const [catalog] = (await query(Query.from(verbatim(`(${check}) AS chart_source`)).select("*"))).toArray();
+  const catalog = (await query(Query.from(verbatim(`(${check}) AS chart_source`)).select("*"))).get(0);
   if (typeof catalog.x_type !== "string" || typeof catalog.y_type !== "string") return null;
   return {
     source: quoteDottedIdentifier([database, schema, name].join(".")),
@@ -213,7 +213,7 @@ async function canGroupDensity(
   }
   const sql = `(${stamp}SELECT (${bound})::DOUBLE AS color_bound
     FROM (SELECT stats(${column}) AS info FROM ${source} s LIMIT 1) metadata) AS scatter_color_domain`;
-  const [metadata] = (await query(Query.from(verbatim(sql)).select("*"))).toArray();
+  const metadata = (await query(Query.from(verbatim(sql)).select("*"))).get(0);
   return metadata?.color_bound != null && Number(metadata.color_bound) <= maxColors;
 }
 
@@ -231,7 +231,8 @@ export async function scatterPlot(
   const physical = tableName && p.xKind !== "category" ? await readOnlyTable(query, tableName, p.source, axes) : null;
   if (!physical) {
     const plot = snapshotPlot(p);
-    return { records: (await query(plot)).toArray(), plotQuery: plot };
+    const table = await query(plot);
+    return { table, stats: table.get(0), plotQuery: plot };
   }
 
   // Pin the verified table for both reads, including if the shape's result view is replaced.
@@ -249,8 +250,9 @@ export async function scatterPlot(
         0 AS category_count FROM ${source} s WHERE ${nativeFilter}) summarized`
     : observationStats(observations, false);
   const bounds = Query.from(verbatim(`(${stamp}${statsSQL}) AS scatter_bounds`)).select("*", { part: verbatim("0") });
-  const [stats] = (await query(bounds)).toArray();
-  if (!Number(stats.valid)) return { records: [stats], plotQuery: bounds };
+  const summary = await query(bounds);
+  const stats = summary.get(0);
+  if (!Number(stats.valid)) return { table: summary, stats, plotQuery: bounds };
   const mode = Number(stats.valid) > pointBudget ? "density" : "points";
   // Values here come only from the finite DuckDB aggregate results.
   const limit = (key: string) => {
@@ -297,5 +299,5 @@ export async function scatterPlot(
   } else {
     plot = scatterMarks(p, ctes, mode);
   }
-  return { records: [stats, ...(await query(plot)).toArray()], plotQuery: plot };
+  return { table: await query(plot), stats, plotQuery: plot };
 }

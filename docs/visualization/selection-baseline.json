@@ -108,6 +108,30 @@
       "median": 12.561610499999006,
       "p95": 20.526690000002418,
       "signature": "150bcd644da8d680099c58c1b69f5424651511f12aaf84b3f821a19e945efb5e"
+    },
+    {
+      "name": "Arrow, density",
+      "marks": 28113,
+      "vertices": 0,
+      "median": 30.72406650000005,
+      "p95": 46.024652999999944,
+      "signature": "bce01ec21a13c6109084f5b7fa52486263b156a7e9de3c012b7d94a6210bf5ba"
+    },
+    {
+      "name": "Arrow, colored",
+      "marks": 28113,
+      "vertices": 0,
+      "median": 57.987178000000085,
+      "p95": 105.37577299999975,
+      "signature": "9e696fec374a468bdf28eef0a89b81324ebf5044bb779a00809270302d122fb6"
+    },
+    {
+      "name": "Arrow, points",
+      "marks": 10000,
+      "vertices": 0,
+      "median": 6.440468499999952,
+      "p95": 11.176680999999917,
+      "signature": "ecb79bde6c8e51551e8e73146f521ef2398eaea62b6d657da465b1f3ce5bde5d"
     }
   ]
 }
