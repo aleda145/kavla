@@ -8,6 +8,7 @@ import {
   type ArrowIPCBytes,
 } from "@uwdata/mosaic-core";
 import { isSelectQuery } from "@uwdata/mosaic-sql";
+import type { ChartDataCache } from "./chart-data.ts";
 
 export type ExecuteArrow = (sql: string, signal: AbortSignal) => Promise<ArrowIPCBytes>;
 
@@ -132,6 +133,7 @@ class VisualizationCoordinator extends Coordinator {
 
 export function createVisualizationSession(execute: ExecuteArrow) {
   const connector = new KavlaConnector(execute);
+  const chartCache: ChartDataCache = new WeakMap();
   const coordinator = new VisualizationCoordinator(connector, {
     logger: null,
     cache: lruCache({ maxBytes: 32 * 1024 * 1024 }),
@@ -142,6 +144,7 @@ export function createVisualizationSession(execute: ExecuteArrow) {
   });
   return {
     coordinator,
+    chartCache,
     dispose() {
       connector.dispose();
       coordinator.clear();
