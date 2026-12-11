@@ -103,24 +103,28 @@ export function hasSelectableArea(polygon: Point[]): boolean {
   return polygon.some((p) => Math.abs((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x)) > boundaryEpsilon);
 }
 
+// A point on the edge (null) follows the ring's boundary rule instead of toggling parity.
+function crossesRay(point: Point, a: Point, b: Point, tolerance?: number): boolean | null {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  if (
+    point.y >= Math.min(a.y, b.y) - boundaryEpsilon &&
+    point.y <= Math.max(a.y, b.y) + boundaryEpsilon &&
+    point.x >= Math.min(a.x, b.x) - boundaryEpsilon &&
+    point.x <= Math.max(a.x, b.x) + boundaryEpsilon &&
+    Math.abs((point.x - a.x) * dy - (point.y - a.y) * dx) <= (tolerance ?? boundaryEpsilon * Math.hypot(dx, dy))
+  )
+    return null;
+  return a.y > point.y !== b.y > point.y && point.x < (dx * (point.y - a.y)) / dy + a.x;
+}
+
 export function containsPoint(point: Point, polygon: Point[], includeBoundary = true): boolean {
   if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) return false;
   let inside = false;
   for (let i = 0; i < polygon.length; i++) {
-    const a = polygon[i],
-      b = polygon[(i + 1) % polygon.length];
-    const dx = b.x - a.x,
-      dy = b.y - a.y;
-    if (
-      Math.abs((point.x - a.x) * dy - (point.y - a.y) * dx) <= boundaryEpsilon * Math.hypot(dx, dy) &&
-      point.x >= Math.min(a.x, b.x) - boundaryEpsilon &&
-      point.x <= Math.max(a.x, b.x) + boundaryEpsilon &&
-      point.y >= Math.min(a.y, b.y) - boundaryEpsilon &&
-      point.y <= Math.max(a.y, b.y) + boundaryEpsilon
-    )
-      return includeBoundary;
-    if (a.y > point.y !== b.y > point.y && point.x < ((b.x - a.x) * (point.y - a.y)) / (b.y - a.y) + a.x)
-      inside = !inside;
+    const crossing = crossesRay(point, polygon[i], polygon[(i + 1) % polygon.length]);
+    if (crossing === null) return includeBoundary;
+    if (crossing) inside = !inside;
   }
   return inside;
 }
@@ -136,18 +140,53 @@ export function selectsPoint(point: Point, region: Pick<ChartSelection, "polygon
   );
 }
 
-// A small brush usually misses most marks. Reject those before walking its edges.
-export function markHitTest(region: Pick<ChartSelection, "polygon" | "holes" | "inverted">) {
-  const xs = region.polygon.map((p) => p.x),
-    ys = region.polygon.map((p) => p.y);
-  const left = Math.min(...xs) - boundaryEpsilon,
-    right = Math.max(...xs) + boundaryEpsilon;
-  const bottom = Math.min(...ys) - boundaryEpsilon,
-    top = Math.max(...ys) + boundaryEpsilon;
+// During a drag, thousands of marks share one outline. Index edges by the horizontal
+// bands they touch, including the boundary tolerance on either side of a band seam.
+function ringHitTest(polygon: Point[], includeBoundary: boolean) {
+  type Edge = { a: Point; b: Point; tolerance: number };
+  const count = Math.min(64, Math.max(1, polygon.length));
+  const bands = Array.from({ length: count }, (): Edge[] => []);
+  const band = (y: number) => Math.max(0, Math.min(count - 1, Math.floor(y * count)));
+  let left = Infinity,
+    right = -Infinity,
+    bottom = Infinity,
+    top = -Infinity;
+  for (let i = 0; i < polygon.length; i++) {
+    const a = polygon[i];
+    const b = polygon[(i + 1) % polygon.length];
+    left = Math.min(left, a.x - boundaryEpsilon);
+    right = Math.max(right, a.x + boundaryEpsilon);
+    bottom = Math.min(bottom, a.y - boundaryEpsilon);
+    top = Math.max(top, a.y + boundaryEpsilon);
+    const edge = { a, b, tolerance: boundaryEpsilon * Math.hypot(b.x - a.x, b.y - a.y) };
+    const first = band(Math.min(a.y, b.y) - boundaryEpsilon);
+    const last = band(Math.max(a.y, b.y) + boundaryEpsilon);
+    for (let j = first; j <= last; j++) bands[j].push(edge);
+  }
+  // A small brush usually misses most marks. Reject those before walking its edges.
   return (point: Point) => {
-    if (point.x < left || point.x > right || point.y < bottom || point.y > top)
-      return Boolean(region.inverted) && point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1;
-    return selectsPoint(point, region);
+    if (point.x < left || point.x > right || point.y < bottom || point.y > top) return false;
+    let inside = false;
+    for (const edge of bands[band(point.y)]) {
+      const crossing = crossesRay(point, edge.a, edge.b, edge.tolerance);
+      if (crossing === null) return includeBoundary;
+      if (crossing) inside = !inside;
+    }
+    return inside;
+  };
+}
+
+export function markHitTest(region: Pick<ChartSelection, "polygon" | "holes" | "inverted">) {
+  const outer = ringHitTest(region.polygon, true);
+  const holes = region.holes?.map((hole) => ringHitTest(hole, false)) ?? [];
+  const inverted = Boolean(region.inverted);
+  return (point: Point) => {
+    if (!(point.x >= 0 && point.x <= 1 && point.y >= 0 && point.y <= 1)) return false;
+    if (!outer(point)) return inverted;
+    for (const hole of holes) {
+      if (hole(point)) return inverted;
+    }
+    return !inverted;
   };
 }
 
