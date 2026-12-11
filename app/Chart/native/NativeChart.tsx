@@ -127,7 +127,7 @@ const headerHeight = 42;
 const axisBarHeight = 64;
 const iconBarWidth = 56;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-type Loaded = ChartData & { revision: string };
+type Loaded = { data: ChartData; revision: string };
 
 const sideIcons = {
   Above: ArrowUp,
@@ -184,7 +184,7 @@ async function withResultView<T>(
 
 export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape: ChartShape; resizing: boolean }) {
   const actionBarWidth = useJustIcons() ? iconBarWidth : 128;
-  const { coordinator } = useVisualizationSession();
+  const { coordinator, chartCache } = useVisualizationSession();
   const data = useData();
   const { addToast } = useToasts();
   const visible = useValue("native scatter visible", () => !editor.getCulledShapes().has(shape.id), [editor, shape.id]);
@@ -422,13 +422,14 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         kind === "scatter" && shape.props.limit === null ? savedScatterTable(editor, source.id) : undefined;
       const load = () =>
         loadChartData(query, { ...source, scatterTable }, shape.props, {
+          chartCache,
           xLog,
           yLog,
           width: queryWidth,
           height: queryHeight,
         });
       const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => !signal.aborted);
-      if (!signal.aborted) setLoaded({ ...result, revision: requestKey });
+      if (!signal.aborted) setLoaded({ data: result, revision: requestKey });
     })()
       .catch((error) => {
         if (!signal.aborted) {
@@ -443,7 +444,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       controller.abort();
       pendingPlot.current = null;
     };
-  }, [coordinator, requestKey, resizing, queryWidth, queryHeight, visible]);
+  }, [coordinator, chartCache, requestKey, resizing, queryWidth, queryHeight, visible]);
 
   const { runRemoteQuery } = data;
   const [columnStats, setColumnStats] = useState<{
@@ -505,7 +506,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     columnLabels,
   ]);
 
-  const currentPlot = loaded?.revision === requestKey ? loaded : null;
+  const currentPlot = loaded?.revision === requestKey ? loaded.data : null;
   const colorColumn = shape.props.color;
   const savedGroupColors = shape.meta.nativeGroupColors;
   const groups = currentPlot?.groups;

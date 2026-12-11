@@ -173,12 +173,14 @@ type Report = { environment: typeof environment; results: ReturnType<typeof meas
 const baseline: Report | undefined = values.compare ? JSON.parse(readFileSync(values.compare, "utf8")) : undefined;
 console.log(environment);
 const loads = [];
+const cacheHits = [];
 if (values.taxi) {
   for (const mode of ["density", "colored", "points"] as const) {
-    const { data, timings } = await measureTaxiPlot(mode, samples);
+    const { data, timings, cachedTimings } = await measureTaxiPlot(mode, samples);
     // Exclude the machine-specific SQL path from the fingerprint.
     const output = JSON.stringify({ ...data, plan: { ...data.plan, sql: "" } });
     loads.push(summarize(`Arrow, ${mode}`, data.marks.length, 0, timings, output));
+    cacheHits.push(summarize(`Cached, ${mode}`, data.marks.length, 0, cachedTimings, output));
     if (mode === "density") {
       console.log(`Yellow taxi, October 2025: ${data.valid} trips in ${data.marks.length} occupied cells`);
       scenarios.push(
@@ -189,7 +191,7 @@ if (values.taxi) {
     }
   }
 }
-const results = [...scenarios.map(measure), ...loads];
+const results = [...scenarios.map(measure), ...loads, ...cacheHits];
 if (baseline) {
   const fixture = ({ name, marks, vertices }: ReturnType<typeof measure>) => ({ name, marks, vertices });
   assert.deepEqual(baseline.results.map(fixture), results.map(fixture), "Benchmark cases changed");

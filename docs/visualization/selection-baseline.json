@@ -132,6 +132,30 @@
       "median": 6.440468499999952,
       "p95": 11.176680999999917,
       "signature": "ecb79bde6c8e51551e8e73146f521ef2398eaea62b6d657da465b1f3ce5bde5d"
+    },
+    {
+      "name": "Cached, density",
+      "marks": 28113,
+      "vertices": 0,
+      "median": 7.11683400000004,
+      "p95": 26.514214000000038,
+      "signature": "bce01ec21a13c6109084f5b7fa52486263b156a7e9de3c012b7d94a6210bf5ba"
+    },
+    {
+      "name": "Cached, colored",
+      "marks": 28113,
+      "vertices": 0,
+      "median": 21.991189000000304,
+      "p95": 43.61073400000032,
+      "signature": "9e696fec374a468bdf28eef0a89b81324ebf5044bb779a00809270302d122fb6"
+    },
+    {
+      "name": "Cached, points",
+      "marks": 10000,
+      "vertices": 0,
+      "median": 3.512939499999902,
+      "p95": 5.05181599999969,
+      "signature": "ecb79bde6c8e51551e8e73146f521ef2398eaea62b6d657da465b1f3ce5bde5d"
     }
   ]
 }

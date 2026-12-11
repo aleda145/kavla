@@ -39,6 +39,9 @@ export type ChartData = {
   reduced: boolean;
 };
 type PlotTable = ReturnType<typeof decodeIPC>;
+// Mosaic owns the revision-qualified Arrow tables. Evicting a table also lets its
+// processed marks be collected, without retaining a history of chart sizes.
+export type ChartDataCache = WeakMap<PlotTable, { key: string; data: ChartData }>;
 export type ChartQuery = (sql: Query) => PromiseLike<PlotTable>;
 export const isNumericColumn = (type: string) =>
   /^(U?INT|U?BIGINT|HUGEINT|SMALLINT|TINYINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)/i.test(type);
@@ -63,7 +66,7 @@ export async function loadChartData(
   query: ChartQuery,
   source: { sql: string; revision?: string; scatterTable?: ScatterTable; schema: { name: string; type: string }[] },
   props: ChartShape["props"],
-  options: { xLog: boolean; yLog: boolean; width: number; height: number }
+  options: { xLog: boolean; yLog: boolean; width: number; height: number; chartCache?: ChartDataCache }
 ): Promise<ChartData> {
   const kind = props.chartType ?? "scatter";
   if (!["scatter", "line", "bar"].includes(kind))
@@ -169,6 +172,32 @@ export async function loadChartData(
         ? [1, 10]
         : [0, 1],
   };
+  // The same marks query can be paired with separate scatter stats. Check the
+  // resulting axes and counts as well as the chart settings before reusing it.
+  const excluded = Number(stats.excluded);
+  const lineBacktracks = stats.line_backtracks === true;
+  const cacheKey = JSON.stringify([
+    kind,
+    barAggregation,
+    stacked,
+    props.color,
+    xKind,
+    x,
+    y,
+    total,
+    valid,
+    excluded,
+    lineBacktracks,
+  ]);
+  const cached = options.chartCache?.get(table);
+  if (cached?.key === cacheKey) {
+    const { data } = cached;
+    // A resize can reuse the same table. Keep the previous chart's plan intact.
+    if (data.plan.columns !== columns || data.plan.rows !== rows) {
+      cached.data = { ...data, plan: { ...data.plan, columns, rows } };
+    }
+    return cached.data;
+  }
   // plotQuery orders by part, then ord. Direct table scatter supplies stats separately,
   // so its first row can already be a mark. Leave unused Arrow columns untouched.
   const column = (name: string): ArrayLike<unknown> => table.getChild(name).toArray();
@@ -253,15 +282,15 @@ export async function loadChartData(
       });
     }
   }
-  return {
+  const data: ChartData = {
     x,
     y,
     marks,
     plan: { sql: String(plotQuery), mode: density ? "density" : "points", columns, rows },
     total,
     valid,
-    lineBacktracks: stats.line_backtracks === true,
-    excluded: Number(stats.excluded),
+    lineBacktracks,
+    excluded,
     kind: kind as ChartKind,
     xKind,
     categories,
@@ -270,4 +299,6 @@ export async function loadChartData(
     barAggregation,
     reduced: density || (kind === "line" && valid > pointBudget),
   };
+  options.chartCache?.set(table, { key: cacheKey, data });
+  return data;
 }
