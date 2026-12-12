@@ -4,9 +4,11 @@ import type { XKind } from "./chart-data.ts";
 export type PlotInput = {
   source: string;
   rawX: string;
+  integerX: boolean;
   rawY: string;
   valueX: string;
   group: string;
+  integerGroup?: string;
   color: boolean;
   xKind: XKind;
   xLog: boolean;
@@ -58,9 +60,11 @@ export function coordinates(p: PlotInput, y: string) {
 }
 
 export function paletteCTEs(frequency = "count(*)", source = "visible") {
+  // Tie-break by the displayed label even when density aggregation uses integer keys.
+  const order = "frequency DESC, g::VARCHAR NULLS FIRST";
   return `, top_colors AS (
-    SELECT g, ${frequency} AS frequency FROM ${source} GROUP BY g ORDER BY frequency DESC, g NULLS FIRST LIMIT ${colorLimit}),
-    palette AS (SELECT g, row_number() OVER (ORDER BY frequency DESC, g NULLS FIRST) AS color_id FROM top_colors)`;
+    SELECT g, ${frequency} AS frequency FROM ${source} GROUP BY g ORDER BY ${order} LIMIT ${colorLimit}),
+    palette AS (SELECT g, row_number() OVER (ORDER BY ${order}) AS color_id FROM top_colors)`;
 }
 
 // Header, category and palette records share the Arrow response with the plotted marks.
@@ -76,7 +80,7 @@ export function plotQuery(
 ) {
   const parts = [`SELECT 2 AS part, * FROM marks`];
   if (!options.separateStats) parts.push(`SELECT 0 AS part, *${options.stats ?? ""} FROM stats`);
-  if (p.color) parts.push("SELECT 3 AS part, color_id AS ord, g FROM palette");
+  if (p.color) parts.push("SELECT 3 AS part, color_id AS ord, g::VARCHAR AS g FROM palette");
   if (p.xKind === "category")
     parts.push(`SELECT 1 AS part, cid AS ord, label_x FROM category_ids ${options.categoryFilter ?? ""}`);
   const sql = `${ctes}, marks AS (${marks}) ${parts.join(" UNION ALL BY NAME ")}`;
@@ -85,10 +89,10 @@ export function plotQuery(
     .orderby("part", "ord");
 }
 
-export function observationStats(from: string, categorical: boolean) {
+export function observationStats(from: string, categorical: boolean, extra = "") {
   return `SELECT count(*) AS total, count(*) FILTER (WHERE eligible) AS valid,
     min(vx) FILTER (WHERE eligible) AS xmin, max(vx) FILTER (WHERE eligible) AS xmax,
     min(vy) FILTER (WHERE eligible) AS ymin, max(vy) FILTER (WHERE eligible) AS ymax,
     ${categorical ? "(SELECT count(*) FROM category_ids)" : "0"} AS category_count,
-    total - valid AS excluded FROM ${from}`;
+    total - valid AS excluded${extra} FROM ${from}`;
 }

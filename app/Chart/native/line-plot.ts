@@ -18,7 +18,9 @@ export function linePlot(p: PlotInput) {
     ${categorical ? `${categoryIDs},` : ""}
     positioned AS (SELECT raw.* ${categorical ? ", cid AS vx" : ""} FROM raw ${categorical ? categoryJoin : ""}),
     observations AS (SELECT *, ${p.eligible} AS eligible FROM positioned),
-    runs AS (SELECT *, sum(CASE WHEN eligible THEN 0 ELSE 1 END) OVER (PARTITION BY g ORDER BY ord) AS run FROM observations),
+    runs AS (SELECT *, sum(CASE WHEN eligible THEN 0 ELSE 1 END) OVER path AS run,
+      lag(CASE WHEN eligible THEN vx END) OVER path AS previous_x
+      FROM observations WINDOW path AS (${p.color ? "PARTITION BY g " : ""}ORDER BY ord)),
     stats AS (${observationStats("observations", categorical)}),
     visible AS (SELECT runs.*, ${coordinates(p, "vy")}, valid > ${pointBudget} AS large
       FROM runs CROSS JOIN stats WHERE eligible)${p.color ? paletteCTEs() : ""}`;
@@ -31,8 +33,8 @@ export function linePlot(p: PlotInput) {
   const marks = `SELECT ${fields} FROM visible WHERE NOT large
     UNION ALL SELECT ${fields} FROM large_line WHERE ord IN (${extrema})`;
   // Check each connected path before M4 reduction can hide a change in direction.
-  const stats = `, EXISTS (SELECT 1 FROM (
-    SELECT g, run, vx, lag(vx) OVER (PARTITION BY g, run ORDER BY ord) AS previous_x FROM visible
-    ) steps GROUP BY g, run HAVING bool_or(vx > previous_x) AND bool_or(vx < previous_x)) AS line_backtracks`;
+  // Masking gaps inside lag lets both windows share one sort without comparing across runs.
+  const stats = `, EXISTS (SELECT 1 FROM visible GROUP BY g, run
+    HAVING bool_or(vx > previous_x) AND bool_or(vx < previous_x)) AS line_backtracks`;
   return plotQuery(`${ctes}, large_line AS (SELECT * FROM visible WHERE large)`, p, marks, { stats });
 }

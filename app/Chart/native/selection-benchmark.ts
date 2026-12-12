@@ -6,7 +6,14 @@ import { cpus } from "node:os";
 import { parseArgs } from "node:util";
 import { createGroupColors, pointStyle } from "./appearance.ts";
 import { measureDrawingQueries } from "./benchmark-subscriptions.ts";
-import { measureTaxiPlot, taxiBars, verifyTaxiSelection } from "./benchmark-taxi.ts";
+import {
+  measureTaxiPlot,
+  measureTaxiSQL,
+  sqlSamples,
+  taxiBars,
+  taxiLine,
+  verifyTaxiSelection,
+} from "./benchmark-taxi.ts";
 import type { ChartData } from "./chart-data.ts";
 import { chartGeometry, chartHighlights, selectionRegion } from "./geometry.ts";
 import { createScatterPainter } from "./scatter-canvas.ts";
@@ -406,17 +413,18 @@ function measureCanvas(mode: string, data: ChartData) {
 
 function summarize(name: string, marks: number, vertices: number, timings: number[], output: string) {
   timings.sort((a, b) => a - b);
+  const n = timings.length;
   return {
     name,
     marks,
     vertices,
-    median: (timings[samples / 2 - 1] + timings[samples / 2]) / 2,
-    p95: timings[Math.ceil(samples * 0.95) - 1],
+    median: (timings[Math.floor((n - 1) / 2)] + timings[Math.floor(n / 2)]) / 2,
+    p95: timings[Math.ceil(n * 0.95) - 1],
     signature: createHash("sha256").update(output).digest("hex"),
   };
 }
 
-const environment = { node: process.version, cpu: cpus()[0]?.model, samples };
+const environment = { node: process.version, cpu: cpus()[0]?.model, samples, ...(values.taxi && { sqlSamples }) };
 type Report = { environment: typeof environment; results: ReturnType<typeof measure>[] };
 const baseline: Report | undefined = values.compare ? JSON.parse(readFileSync(values.compare, "utf8")) : undefined;
 console.log(environment);
@@ -424,17 +432,21 @@ const loads = [];
 const cacheHits = [];
 const canvas = [];
 const drags = [];
+const sqlPlots = new Map<string, ChartData>();
 let taxiDensity: ChartData | undefined;
 if (values.taxi) {
+  const stacked = await taxiBars();
+  sqlPlots.set("stacked bars", stacked);
   scenarios.push({
     name: "Taxi, stacked bars",
-    data: await taxiBars(),
+    data: stacked,
     vertices: 128,
     color: "payment_type",
     verify: verifyTaxiSelection,
   });
   for (const mode of ["density", "colored", "points"] as const) {
     const { data, timings, cachedTimings } = await measureTaxiPlot(mode, samples);
+    if (mode !== "points") sqlPlots.set(mode, data);
     // Exclude the machine-specific SQL path from the fingerprint.
     const output = JSON.stringify({ ...data, plan: { ...data.plan, sql: "" } });
     loads.push(summarize(`Arrow, ${mode}`, data.marks.length, 0, timings, output));
@@ -468,6 +480,11 @@ for (const editQuery of [false, true]) {
   results.push(summarize(editQuery ? "Linked query edit" : "Unrelated drawing", shapes, 0, timings, output));
 }
 results.push(...drags);
+if (values.taxi) sqlPlots.set("line", await taxiLine());
+for (const [name, data] of sqlPlots) {
+  const output = JSON.stringify({ ...data, plan: { ...data.plan, sql: "" } });
+  results.push(summarize(`DuckDB, ${name}`, data.marks.length, 0, measureTaxiSQL(data), output));
+}
 if (baseline) {
   const fixture = ({ name, marks, vertices }: ReturnType<typeof measure>) => ({ name, marks, vertices });
   assert.deepEqual(baseline.results.map(fixture), results.map(fixture), "Benchmark cases changed");

@@ -76,16 +76,23 @@ function integerDensity(p: PlotInput, ctes: string, axis: "x" | "y", position: {
   return plotQuery(ctes, p, marks, { separateStats: true });
 }
 
-function groupedDensity(p: PlotInput, ctes: string) {
+function groupedDensity(p: PlotInput, snapshot: boolean) {
+  const input = Query.from("visible");
   const groups = bin2d(
-    Query.from("visible"),
+    snapshot ? input.where("group_cells") : input,
     binCoordinate("nx", p.columns),
     binCoordinate("ny", p.rows),
     { n: count(), x_min: min("vx"), x_max: max("vx"), y_min: min("vy"), y_max: max("vy") },
     p.columns,
     ["g"]
   ).select("g");
-  ctes += `, cell_groups AS MATERIALIZED (${groups})` + paletteCTEs("sum(n)", "cell_groups");
+  let ctes = `, cell_groups AS MATERIALIZED (${groups})`;
+  if (snapshot) {
+    // Exactly one branch supplies the palette.
+    ctes += `, color_weights AS (SELECT g, n FROM cell_groups
+      UNION ALL SELECT g, 1 AS n FROM visible WHERE NOT group_cells)`;
+  }
+  ctes += paletteCTEs("sum(n)", snapshot ? "color_weights" : "cell_groups");
   ctes += `, colored_cells AS (SELECT cell_groups.*, color_id FROM cell_groups
     LEFT JOIN palette ON cell_groups.g IS NOT DISTINCT FROM palette.g)`;
   const colors = densityColorCounts(true);
@@ -100,24 +107,30 @@ function groupedDensity(p: PlotInput, ctes: string) {
     })
     .groupby("index");
   const marks = positionedCells(cells, p.columns, p.rows, Object.keys(colors));
-  return plotQuery(ctes, p, String(marks), { separateStats: true });
+  return { ctes, marks: String(marks) };
 }
 
 function scatterMarks(p: PlotInput, ctes: string, mode: "density" | "points" | "snapshot") {
+  const marks: string[] = [];
+  const grouped = mode === "snapshot" && p.integerGroup ? groupedDensity(p, true) : null;
   if (p.color) {
-    ctes += paletteCTEs();
+    ctes += grouped?.ctes ?? paletteCTEs();
     if (mode !== "points")
       ctes += `, density_input AS (
-      SELECT visible.*, color_id FROM visible LEFT JOIN palette ON visible.g IS NOT DISTINCT FROM palette.g)`;
+      SELECT visible.*, color_id FROM visible LEFT JOIN palette ON visible.g IS NOT DISTINCT FROM palette.g
+      ${grouped ? "WHERE NOT group_cells" : ""})`;
   }
-  const marks: string[] = [];
   if (mode !== "density") {
     const ord = p.xKind === "category" ? "ord" : "row_number() OVER () AS ord";
     marks.push(`SELECT ${ord}, nx, ny, vx AS x_min, vy AS y_min, CAST(source_x AS VARCHAR) AS label_x,
-      CAST(source_y AS VARCHAR) AS label_y, g, 0 AS run, 0::DOUBLE AS y0 FROM visible${mode === "snapshot" ? " WHERE NOT large" : ""}`);
+      CAST(source_y AS VARCHAR) AS label_y, g::VARCHAR AS g, 0 AS run, 0::DOUBLE AS y0 FROM visible${mode === "snapshot" ? " WHERE NOT large" : ""}`);
   }
   if (mode !== "points") marks.push(String(densityMarks(p.columns, p.rows, p.color, mode === "snapshot")));
-  return plotQuery(ctes, p, marks.join(" UNION ALL BY NAME "), { separateStats: mode !== "snapshot" });
+  if (grouped) marks.push(grouped.marks);
+  return plotQuery(ctes, p, marks.join(" UNION ALL BY NAME "), {
+    separateStats: mode !== "snapshot",
+    stats: grouped ? " EXCLUDE (group_cells)" : "",
+  });
 }
 
 // Read the result view once even for volatile expressions, sampling and saved limits.
@@ -128,13 +141,24 @@ function snapshotPlot(p: PlotInput) {
   const rawX = categorical
     ? `CAST(${p.rawX} AS VARCHAR) AS label_x, row_number() OVER () AS ord`
     : `${p.rawX} AS source_x`;
-  const ctes = `WITH raw AS MATERIALIZED (SELECT ${rawX}, ${p.rawY} AS source_y, ${p.group} AS g FROM (${p.source}) s),
+  // Bound (cell, color) groups using the existing stats pass. Account for NULL
+  // and widen before subtraction so signed and unsigned 64-bit extremes are safe.
+  const groupCells = p.integerGroup
+    ? `, valid > ${pointBudget} AND coalesce(max(g)::HUGEINT - min(g)::HUGEINT + 2, 1)
+        <= least(valid // 16, 2000000) // ${p.rows * p.columns} AS group_cells`
+    : "";
+  const stats = observationStats(
+    `(SELECT vx, vy, g, ${p.eligible} AS eligible FROM observations)`,
+    categorical,
+    groupCells
+  );
+  const ctes = `WITH raw AS MATERIALIZED (SELECT ${rawX}, ${p.rawY} AS source_y, ${p.integerGroup ?? p.group} AS g FROM (${p.source}) s),
     ${categorical ? `${categoryIDs},` : ""}
     observations AS NOT MATERIALIZED (SELECT raw.*, ${categorical ? "raw.label_x AS source_x," : ""} ${x} AS vx,
       TRY_CAST(source_y AS DOUBLE) AS vy FROM raw ${categorical ? categoryJoin : ""}),
-    stats AS (${observationStats(`(SELECT vx, vy, ${p.eligible} AS eligible FROM observations)`, categorical)}),
+    stats AS (${stats}),
     visible AS NOT MATERIALIZED (SELECT observations.*, ${coordinates(p, "vy")}, valid > ${pointBudget} AS large
-      FROM observations CROSS JOIN stats WHERE ${p.eligible})`;
+      ${p.integerGroup ? ", group_cells" : ""} FROM observations CROSS JOIN stats WHERE ${p.eligible})`;
   return scatterMarks(p, ctes, "snapshot");
 }
 
@@ -295,7 +319,8 @@ export async function scatterPlot(
     colorField &&
     (await canGroupDensity(query, physical.source, stamp, p, Number(stats.valid), colorField))
   ) {
-    plot = groupedDensity(p, ctes);
+    const grouped = groupedDensity(p, false);
+    plot = plotQuery(ctes + grouped.ctes, p, grouped.marks, { separateStats: true });
   } else {
     plot = scatterMarks(p, ctes, mode);
   }

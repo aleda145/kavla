@@ -124,6 +124,7 @@ export function scatterSource(editor: Editor, chart: ChartShape) {
     id: query.id,
     name,
     sql: resultSQL + rowLimit,
+    rowCount: lastRunStats.rowCount,
     revision: JSON.stringify([query.id, lastRunStats, query.meta.nativeQueryRevision, limit]),
     schema: query.props.outputSchema ?? [],
   };
