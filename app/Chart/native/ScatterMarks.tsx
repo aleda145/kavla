@@ -1,4 +1,6 @@
 import { memo, useEffect, useId, useMemo, useRef } from "react";
+import { canvasRatio, drawCanvas } from "./canvas";
+import { createScatterPainter } from "./scatter-canvas";
 import type { Point, ScatterBounds } from "./selection";
 import type { chartGeometry } from "./geometry";
 import type { ScatterPlan } from "./planner";
@@ -42,80 +44,35 @@ export const ScatterMarks = memo(function ScatterMarks({
   const canvas = useRef<HTMLCanvasElement>(null);
   const clipId = useId();
   const maximum = useMemo(() => marks.reduce((max, mark) => Math.max(max, mark.count), 1), [marks]);
-  const color = useMemo(() => densityScale(maximum), [maximum]);
-  const selectedColor = useMemo(() => densityScale(maximum, true), [maximum]);
   const point = pointStyle(marks.length);
   const clipPadding = point.radius + (plan.mode === "points" ? point.stroke / 2 : 0);
+  const ratio = renderer === "canvas" ? canvasRatio(pixelRatio) : 1;
+  const paint = useMemo(
+    () => (renderer === "canvas" ? createScatterPainter(marks, geometry, plan, maximum, colors, ratio) : null),
+    [renderer, marks, geometry, plan, maximum, colors, ratio]
+  );
   useEffect(() => {
-    if (renderer !== "canvas" || !canvas.current) return;
-    const dpr = Math.min(4, (window.devicePixelRatio || 1) * Math.max(1, pixelRatio));
-    const node = canvas.current;
-    node.width = Math.ceil(width * dpr);
-    node.height = Math.ceil(height * dpr);
-    const ctx = node.getContext("2d");
-    if (!ctx) throw new Error("Canvas 2D is unavailable.");
-    ctx.scale(dpr, dpr);
-    ctx.clearRect(0, 0, width, height);
-    const { plot } = geometry;
-    ctx.beginPath();
-    ctx.rect(
-      plot.left - clipPadding,
-      plot.top - clipPadding,
-      plot.width + clipPadding * 2,
-      plot.height + clipPadding * 2
-    );
-    ctx.clip();
-    for (const mark of marks) {
-      const p = geometry.fromAnalytical(mark);
-      const selected = highlighted?.has(mark);
-      if (plan.mode === "density") {
-        ctx.globalAlpha = previewing && !selected ? 0.25 : 1;
-        ctx.fillStyle = (selected ? selectedColor : color)(mark.count);
-        const cellWidth = plot.width / plan.columns,
-          cellHeight = plot.height / plan.rows;
-        const left = Math.round((p.x - cellWidth / 2) * dpr) / dpr;
-        const top = Math.round((p.y - cellHeight / 2) * dpr) / dpr;
-        const right = Math.round((p.x + cellWidth / 2) * dpr) / dpr;
-        const bottom = Math.round((p.y + cellHeight / 2) * dpr) / dpr;
-        if (colors?.size && mark.groups) {
-          ctx.globalAlpha *= densityOpacity(mark.count, maximum);
-          let start = left;
-          for (const group of mark.groups) {
-            const end = start + ((right - left) * Number(group.count)) / mark.count;
-            ctx.fillStyle = selected ? "#fde047" : groupColor(group.key, colors);
-            ctx.fillRect(start, top, end - start, bottom - top);
-            start = end;
-          }
-        } else ctx.fillRect(left, top, right - left, bottom - top);
-      } else {
-        ctx.fillStyle = selected ? "#fde047" : groupColor(mark.group, colors);
-        ctx.globalAlpha = highlighted && !selected ? 0.3 : 1;
-        ctx.strokeStyle = "#000";
-        ctx.lineWidth = point.stroke;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, point.radius, 0, 2 * Math.PI);
-        ctx.fill();
-        ctx.stroke();
-      }
-    }
-  }, [
-    marks,
-    geometry,
-    plan,
-    highlighted,
-    previewing,
-    width,
-    height,
-    renderer,
-    pixelRatio,
-    colors,
-    maximum,
-    color,
-    selectedColor,
-    clipPadding,
-    point.radius,
-    point.stroke,
-  ]);
+    if (!paint || !canvas.current) return;
+    drawCanvas(canvas.current, width, height, ratio, (ctx) => {
+      const { plot } = geometry;
+      ctx.beginPath();
+      ctx.rect(
+        plot.left - clipPadding,
+        plot.top - clipPadding,
+        plot.width + clipPadding * 2,
+        plot.height + clipPadding * 2
+      );
+      ctx.clip();
+      paint(ctx, highlighted, previewing);
+    });
+  }, [paint, geometry, highlighted, previewing, width, height, ratio, clipPadding]);
+  const svgColors = useMemo(
+    () =>
+      renderer === "svg" && plan.mode === "density"
+        ? { normal: densityScale(maximum), selected: densityScale(maximum, true) }
+        : null,
+    [renderer, plan.mode, maximum]
+  );
   if (renderer === "canvas")
     return <canvas ref={canvas} style={{ position: "absolute", inset: 0, width, height, pointerEvents: "none" }} />;
   return (
@@ -156,7 +113,7 @@ export const ScatterMarks = memo(function ScatterMarks({
               </g>
             );
           }
-          return plan.mode === "density" ? (
+          return svgColors ? (
             <rect
               key={i}
               shapeRendering="crispEdges"
@@ -165,7 +122,7 @@ export const ScatterMarks = memo(function ScatterMarks({
               y={p.y - geometry.plot.height / plan.rows / 2}
               width={geometry.plot.width / plan.columns}
               height={geometry.plot.height / plan.rows}
-              fill={(selected ? selectedColor : color)(mark.count)}
+              fill={(selected ? svgColors.selected : svgColors.normal)(mark.count)}
             />
           ) : (
             <circle
