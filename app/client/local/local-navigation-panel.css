@@ -1,7 +1,6 @@
 .kavla-navigation-panel {
   position: absolute;
   left: 0;
-  bottom: 0;
   z-index: var(--layer-panels);
   display: flex;
   flex-direction: column;
@@ -20,13 +19,34 @@
   box-shadow: none;
 }
 
-.kavla-navigation-file-size {
+.kavla-navigation-label {
+  display: flex;
+  align-items: center;
   align-self: flex-start;
+  height: 24px;
+  padding: 0 8px;
+  font-family: Inter, sans-serif;
+  font-size: 10px;
+  font-weight: 850;
+  color: #000;
+  user-select: none;
   border: 2px solid #000;
   border-left: 0;
   border-bottom: 0;
   border-radius: 0 8px 0 0;
   box-shadow: none;
+}
+
+.kavla-navigation-fps {
+  position: absolute;
+  left: 0;
+  bottom: 100%;
+  border-bottom: 2px solid #000;
+  border-bottom-right-radius: 8px;
+}
+
+.kavla-navigation-fps:not(:only-child) {
+  bottom: calc(100% - 2px);
 }
 
 .kavla-navigation-panel .tlui-navigation-panel::before {

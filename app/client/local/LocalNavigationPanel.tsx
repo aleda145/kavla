@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { DefaultNavigationPanel, PORTRAIT_BREAKPOINT, useBreakpoint } from "tldraw";
+import { DefaultNavigationPanel, PORTRAIT_BREAKPOINT, useBreakpoint, useEditor, useValue } from "tldraw";
+import { canvasFpsReading } from "../../DuckDBStats/CanvasFrameStats";
 import { LocalAssetsDialog } from "./LocalAssetsDialog";
 import "./local-navigation-panel.css";
 
@@ -13,31 +14,48 @@ function formatCompactFileSize(fileSize: number): string {
   return `${Number((megabytes / 1024).toPrecision(3))} GB`;
 }
 
+function CanvasFpsCounter() {
+  const editor = useEditor();
+  const reading = useValue(
+    "Canvas FPS counter",
+    () => (editor.getInstanceState().isDebugMode ? canvasFpsReading.get() : null),
+    [editor]
+  );
+  if (!reading) return null;
+
+  return (
+    <span
+      className="kavla-navigation-label kavla-navigation-fps bg-white whitespace-nowrap tabular-nums"
+      aria-label={`Canvas frame rate and longest frame interval: ${reading}`}
+    >
+      {reading}
+    </span>
+  );
+}
+
 export function LocalNavigationPanel({ fileSize }: { fileSize: number | null }) {
-  const breakpoint = useBreakpoint();
+  const showNavigation = useBreakpoint() >= PORTRAIT_BREAKPOINT.MOBILE;
   const [assetsOpen, setAssetsOpen] = useState(false);
 
   return (
     <>
-      {breakpoint >= PORTRAIT_BREAKPOINT.MOBILE && (
-        <div className="kavla-navigation-panel">
-          {fileSize !== null && (
-            <button
-              type="button"
-              aria-label={`View canvas assets. Saved Kavla file size: ${formatCompactFileSize(fileSize)}`}
-              aria-haspopup="dialog"
-              aria-expanded={assetsOpen}
-              onClick={() => setAssetsOpen(true)}
-              className="kavla-navigation-file-size pointer-events-auto h-6 cursor-pointer select-none bg-white px-2 text-black hover:bg-slate-200 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-black"
-              style={{ fontFamily: "Inter, sans-serif", fontSize: 10, fontWeight: 850 }}
-              title="Saved canvas size · View and manage assets"
-            >
-              {formatCompactFileSize(fileSize)}
-            </button>
-          )}
-          <DefaultNavigationPanel />
-        </div>
-      )}
+      <div className="kavla-navigation-panel" style={{ bottom: showNavigation ? 0 : "100%" }}>
+        <CanvasFpsCounter />
+        {showNavigation && fileSize !== null && (
+          <button
+            type="button"
+            aria-label={`View canvas assets. Saved Kavla file size: ${formatCompactFileSize(fileSize)}`}
+            aria-haspopup="dialog"
+            aria-expanded={assetsOpen}
+            onClick={() => setAssetsOpen(true)}
+            className="kavla-navigation-label pointer-events-auto cursor-pointer bg-white hover:bg-slate-200 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-black"
+            title="Saved canvas size · View and manage assets"
+          >
+            {formatCompactFileSize(fileSize)}
+          </button>
+        )}
+        {showNavigation && <DefaultNavigationPanel />}
+      </div>
       {assetsOpen && <LocalAssetsDialog onClose={() => setAssetsOpen(false)} />}
     </>
   );
