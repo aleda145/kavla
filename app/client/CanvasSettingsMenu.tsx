@@ -35,6 +35,7 @@ function CanvasFpsCounter() {
 
 export function CanvasSettingsMenu() {
   const editor = useEditor();
+  const isDebugMode = useValue("isDebugMode", () => editor.getInstanceState().isDebugMode, [editor]);
   const [showFps, setShowFps] = useState(() => localStorage.getItem("kavla.showFps") === "true");
   const { canLayout, canFit } = useValue("Layout selection availability", () => getLayoutActionAvailability(editor), [
     editor,
@@ -70,24 +71,26 @@ export function CanvasSettingsMenu() {
             </TldrawUiMenuGroup>
             <TldrawUiMenuGroup id="settings">
               <JustIconsMenuItem />
-              <TldrawUiDropdownMenuCheckboxItem
-                title="Show FPS counter"
-                checked={showFps}
-                onSelect={() => {
-                  localStorage.setItem("kavla.showFps", String(!showFps));
-                  setShowFps(!showFps);
-                }}
-              >
-                <span className="tlui-button__label">Show FPS counter</span>
-              </TldrawUiDropdownMenuCheckboxItem>
               <TldrawUiMenuActionItem actionId="layout-kavla-nodes" disabled={!canLayout} />
               <TldrawUiMenuActionItem actionId="fit-query-nodes" disabled={!canFit} />
               <ToggleDebugModeItem />
+              {isDebugMode && (
+                <TldrawUiDropdownMenuCheckboxItem
+                  title="Show FPS counter"
+                  checked={showFps}
+                  onSelect={() => {
+                    localStorage.setItem("kavla.showFps", String(!showFps));
+                    setShowFps(!showFps);
+                  }}
+                >
+                  <span className="tlui-button__label">Show FPS counter</span>
+                </TldrawUiDropdownMenuCheckboxItem>
+              )}
             </TldrawUiMenuGroup>
           </TldrawUiMenuContextProvider>
         </TldrawUiDropdownMenuContent>
       </TldrawUiDropdownMenuRoot>
-      {showFps && <CanvasFpsCounter />}
+      {isDebugMode && showFps && <CanvasFpsCounter />}
     </>
   );
 }
