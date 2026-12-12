@@ -182,6 +182,29 @@ async function withResultView<T>(
   }
 }
 
+// Visibility gates dispatch. Only changed inputs or unmounting invalidate an in-flight request.
+function useChartRequest(visible: boolean, start: (signal: AbortSignal) => Promise<void> | undefined) {
+  const pending = useRef<{ controller: AbortController; done: Promise<void> } | null>(null);
+  useEffect(() => {
+    return () => {
+      pending.current?.controller.abort();
+      pending.current = null;
+    };
+  }, [start]);
+
+  useEffect(() => {
+    if (!visible || pending.current) return;
+    const controller = new AbortController();
+    const done = start(controller.signal);
+    if (!done) return;
+    pending.current = { controller, done };
+    void done.finally(() => {
+      if (!controller.signal.aborted) pending.current = null;
+    });
+  }, [visible, start]);
+  return pending;
+}
+
 export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape: ChartShape; resizing: boolean }) {
   const actionBarWidth = useJustIcons() ? iconBarWidth : 128;
   const { coordinator, chartCache } = useVisualizationSession();
@@ -351,7 +374,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     () => editor.menus.getOpenMenus().some((menu) => menu.startsWith(pickerId + "-")),
     [editor, pickerId]
   );
-  const pendingPlot = useRef<Promise<void> | null>(null);
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [loadingPlot, setLoadingPlot] = useState(false);
@@ -406,53 +428,47 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const currentPlot = loaded?.chartCache === chartCache && loaded.revision === requestKey ? loaded.data : null;
   const plotReady = Boolean(currentPlot && loaded?.queryWidth === queryWidth && loaded.queryHeight === queryHeight);
 
-  useEffect(() => {
-    setError(null);
-    if (!visible) {
-      setLoadingPlot(false);
-      return;
-    }
-    if (!source || !hasAxes) {
-      setLoadingPlot(false);
-      setLoaded(null);
-      return;
-    }
-    if (resizing || plotReady) {
-      setLoadingPlot(false);
-      return;
-    }
-    const controller = new AbortController();
-    const { signal } = controller;
-    const query: ChartQuery = (sql) => coordinator.queryPlot(sql, signal);
-    setLoadingPlot(true);
-    pendingPlot.current = (async () => {
-      const scatterTable =
-        kind === "scatter" && shape.props.limit === null ? savedScatterTable(editor, source.id) : undefined;
-      const load = () =>
-        loadChartData(query, { ...source, scatterTable }, shape.props, {
-          chartCache,
-          xLog,
-          yLog,
-          width: queryWidth,
-          height: queryHeight,
+  const loadPlot = useCallback(
+    (signal: AbortSignal) => {
+      setError(null);
+      if (!source || !hasAxes) {
+        setLoadingPlot(false);
+        setLoaded(null);
+        return;
+      }
+      if (resizing || plotReady) {
+        setLoadingPlot(false);
+        return;
+      }
+      const query: ChartQuery = (sql) => coordinator.queryPlot(sql, signal);
+      setLoadingPlot(true);
+      return (async () => {
+        const scatterTable =
+          kind === "scatter" && shape.props.limit === null ? savedScatterTable(editor, source.id) : undefined;
+        const load = () =>
+          loadChartData(query, { ...source, scatterTable }, shape.props, {
+            chartCache,
+            xLog,
+            yLog,
+            width: queryWidth,
+            height: queryHeight,
+          });
+        const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => !signal.aborted);
+        if (!signal.aborted) setLoaded({ data: result, revision: requestKey, chartCache, queryWidth, queryHeight });
+      })()
+        .catch((error) => {
+          if (!signal.aborted) {
+            setError(error instanceof Error ? error : new Error(message(error)));
+            setLoaded(null);
+          }
+        })
+        .finally(() => {
+          if (!signal.aborted) setLoadingPlot(false);
         });
-      const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => !signal.aborted);
-      if (!signal.aborted) setLoaded({ data: result, revision: requestKey, chartCache, queryWidth, queryHeight });
-    })()
-      .catch((error) => {
-        if (!signal.aborted) {
-          setError(error instanceof Error ? error : new Error(message(error)));
-          setLoaded(null);
-        }
-      })
-      .finally(() => {
-        if (!signal.aborted) setLoadingPlot(false);
-      });
-    return () => {
-      controller.abort();
-      pendingPlot.current = null;
-    };
-  }, [coordinator, chartCache, requestKey, resizing, queryWidth, queryHeight, visible, plotReady]);
+    },
+    [coordinator, chartCache, requestKey, resizing, queryWidth, queryHeight, plotReady]
+  );
+  const pendingPlot = useChartRequest(visible, loadPlot);
 
   const { runRemoteQuery } = data;
   const [columnStats, setColumnStats] = useState<{
@@ -463,56 +479,57 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const columnLabels =
     columnStats && columnStats.source === source && columnStats.coordinator === coordinator ? columnStats.labels : null;
   const [columnStatsError, setColumnStatsError] = useState<string | null>(null);
-  useEffect(() => {
-    setColumnStatsError(null);
-    if (!pickerOpen || !visible || resizing || !source?.schema.length || columnLabels) return;
-    const controller = new AbortController();
-    const { signal } = controller;
-    // The plot effect above installs its promise before this effect runs. Wait for
-    // all stages, including marks, before using the same worker for menu labels.
-    const loadLabels = async () => {
-      await pendingPlot.current;
-      if (signal.aborted) return;
-      const counts = source.schema.map(({ name }, i) => `count(*) - count(s.${identifier(name)}) AS n${i}`);
-      const sql = `/* kavla-null-counts ${encodeURIComponent(source.revision)} */
+  const loadColumnStats = useCallback(
+    (signal: AbortSignal) => {
+      setColumnStatsError(null);
+      if (!pickerOpen || resizing || !source?.schema.length || columnLabels) return;
+      // The plot effect above installs its promise before this effect runs. Wait for
+      // all stages, including marks, before using the same worker for menu labels.
+      const loadLabels = async () => {
+        await pendingPlot.current?.done;
+        if (signal.aborted) return;
+        const counts = source.schema.map(({ name }, i) => `count(*) - count(s.${identifier(name)}) AS n${i}`);
+        const sql = `/* kavla-null-counts ${encodeURIComponent(source.revision)} */
       SELECT count(*) AS total, ${counts.join(", ")} FROM (${source.sql}) s`;
-      const table = await withResultView(
-        () => coordinator.queryPlot(sql, signal),
-        source.id,
-        editor,
-        runRemoteQuery,
-        () => !signal.aborted
-      );
-      if (signal.aborted) return;
-      const row = table.toArray()[0];
-      const labels = new Map<string, string>();
-      source.schema.forEach(({ name }, i) => {
-        const count = Number(row[`n${i}`]);
-        if (count === 0) return;
-        const total = Number(row.total);
-        const rounded = Math.round((100 * count) / total);
-        const percent = rounded === 0 ? "<1" : rounded === 100 && count < total ? ">99" : String(rounded);
-        labels.set(name, `${name} (${percent}% NULL)`);
+        const table = await withResultView(
+          () => coordinator.queryPlot(sql, signal),
+          source.id,
+          editor,
+          runRemoteQuery,
+          () => !signal.aborted
+        );
+        if (signal.aborted) return;
+        const row = table.toArray()[0];
+        const labels = new Map<string, string>();
+        source.schema.forEach(({ name }, i) => {
+          const count = Number(row[`n${i}`]);
+          if (count === 0) return;
+          const total = Number(row.total);
+          const rounded = Math.round((100 * count) / total);
+          const percent = rounded === 0 ? "<1" : rounded === 100 && count < total ? ">99" : String(rounded);
+          labels.set(name, `${name} (${percent}% NULL)`);
+        });
+        setColumnStats({ source, coordinator, labels });
+      };
+      return loadLabels().catch((error) => {
+        if (!signal.aborted) setColumnStatsError(message(error));
       });
-      setColumnStats({ source, coordinator, labels });
-    };
-    void loadLabels().catch((error) => {
-      if (!signal.aborted) setColumnStatsError(message(error));
-    });
-    return () => controller.abort();
-  }, [
-    coordinator,
-    requestKey,
-    resizing,
-    queryWidth,
-    queryHeight,
-    source,
-    visible,
-    editor,
-    runRemoteQuery,
-    pickerOpen,
-    columnLabels,
-  ]);
+    },
+    [
+      coordinator,
+      requestKey,
+      resizing,
+      queryWidth,
+      queryHeight,
+      source,
+      pendingPlot,
+      editor,
+      runRemoteQuery,
+      pickerOpen,
+      columnLabels,
+    ]
+  );
+  useChartRequest(visible, loadColumnStats);
 
   const colorColumn = shape.props.color;
   const savedGroupColors = shape.meta.nativeGroupColors;
@@ -1018,49 +1035,46 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (readyForDrawings) return registerChartLasso(editor, shape.id, (drawing, mode) => targetDrawing(drawing, mode));
   }, [editor, shape.id, readyForDrawings, width, height]);
 
-  useEffect(() => {
-    if (!source || !selectionCurrent || !selectionInputSQL || !visible) return;
-    if (canCountMarks || exactCount !== null) {
-      setSelectionError(null);
-      return;
-    }
-    const controller = new AbortController();
-    let current = true;
-    // Omitted observations and partially selected legacy bins require an exact source count.
-    const load = () =>
-      coordinator.query(selectionCountSQL(selectionInputSQL, regions), {
-        cache: false,
-        priority: Priority.High,
-        signal: controller.signal,
-      });
-    void withResultView(load, source.id, editor, runRemoteQuery, () => !controller.signal.aborted).then(
-      (table) => {
-        if (current) {
-          setQueriedCount({ chartCache, source, regions, rows: Number(table.toArray()[0].count) });
-          setSelectionError(null);
-        }
-      },
-      (error) => {
-        if (current) setSelectionError(message(error));
+  const loadSelectionCount = useCallback(
+    (signal: AbortSignal) => {
+      if (!source || !selectionCurrent || !selectionInputSQL) return;
+      if (canCountMarks || exactCount !== null) {
+        setSelectionError(null);
+        return;
       }
-    );
-    return () => {
-      current = false;
-      controller.abort();
-    };
-  }, [
-    coordinator,
-    editor,
-    runRemoteQuery,
-    source,
-    regions,
-    selectionInputSQL,
-    selectionCurrent,
-    canCountMarks,
-    chartCache,
-    exactCount,
-    visible,
-  ]);
+      // Omitted observations and partially selected legacy bins require an exact source count.
+      const load = () =>
+        coordinator.query(selectionCountSQL(selectionInputSQL, regions), {
+          cache: false,
+          priority: Priority.High,
+          signal,
+        });
+      return withResultView(load, source.id, editor, runRemoteQuery, () => !signal.aborted).then(
+        (table) => {
+          if (!signal.aborted) {
+            setQueriedCount({ chartCache, source, regions, rows: Number(table.toArray()[0].count) });
+            setSelectionError(null);
+          }
+        },
+        (error) => {
+          if (!signal.aborted) setSelectionError(message(error));
+        }
+      );
+    },
+    [
+      coordinator,
+      editor,
+      runRemoteQuery,
+      source,
+      regions,
+      selectionInputSQL,
+      selectionCurrent,
+      canCountMarks,
+      chartCache,
+      exactCount,
+    ]
+  );
+  useChartRequest(visible, loadSelectionCount);
 
   const branchController = useRef<AbortController | null>(null);
   useEffect(() => () => branchController.current?.abort(), []);
