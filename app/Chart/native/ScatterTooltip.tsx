@@ -256,7 +256,6 @@ export const ScatterTooltip = memo(function ScatterTooltip({
               {mark.groups.length > 5 && <p>+{mark.groups.length - 5} more groups</p>}
             </div>
           )}
-          {plan.mode === "density" && <p>Axis ranges · approximate bounds</p>}
         </div>,
         doc.fullscreenElement ?? doc.body
       )}
