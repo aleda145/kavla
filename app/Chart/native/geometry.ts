@@ -65,11 +65,17 @@ export function chartHighlights(data: ChartData, regions: ChartSelection[], quer
     return { outlines, marks };
   }
   const brushes = candidates.map((area) => ({ hit: markHitTest(area), groupName: area.groupName }));
-  const matches = data.marks.filter((mark) => {
+  // Capture membership in plot order during the hit test for incremental canvas updates.
+  const mask = data.kind === "scatter" && queryOption === null ? new Uint8Array(data.marks.length) : undefined;
+  const marks = new Set<Mark>();
+  for (let i = 0; i < data.marks.length; i++) {
+    const mark = data.marks[i];
     const brush = brushes.find(({ hit }) => hit(mark));
-    return brush !== undefined && (cluster === null || brush.groupName === cluster);
-  });
-  return { outlines, marks: new Set(matches) };
+    if (!brush || (cluster !== null && brush.groupName !== cluster)) continue;
+    marks.add(mark);
+    if (mask) mask[i] = 1;
+  }
+  return { outlines, marks, mask };
 }
 
 export function drawingToPlotPoints(

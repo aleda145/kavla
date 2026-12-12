@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { parseArgs } from "node:util";
-import { createGroupColors } from "./appearance.ts";
+import { createGroupColors, pointStyle } from "./appearance.ts";
 import { measureDrawingQueries } from "./benchmark-subscriptions.ts";
 import { measureTaxiPlot, taxiBars, verifyTaxiSelection } from "./benchmark-taxi.ts";
 import type { ChartData } from "./chart-data.ts";
@@ -197,12 +197,14 @@ function measure({ name, data, vertices, radius = 0.32, invertedHole, color, rel
           ...selectionRegion(data, geometry, area.polygon, color ?? null, area.inverted, area.holes),
         };
       }
-      const selected = chartHighlights(data, [area]).marks!;
+      const { marks: selectedMarks, mask } = chartHighlights(data, [area]);
+      const selected = selectedMarks!;
       let rows = 0;
       for (const mark of selected) rows += mark.count;
       elapsed = performance.now() - start;
       if (area.series?.kind === "bar") hash.update(JSON.stringify(area.series.keys));
       for (let j = 0; j < data.marks.length; j++) membership[j] = Number(selected.has(data.marks[j]));
+      if (data.kind === "scatter") assert.deepEqual(mask, membership);
       hash.update(membership);
       hash.update(String(rows));
     }
@@ -251,11 +253,13 @@ function measureCanvas(mode: string, data: ChartData) {
   const geometry = chartGeometry(1018, 608, data.x, data.y, plan.mode === "points");
   const colors = createGroupColors(data.groups, mode === "colored" ? "payment_type" : null, null);
   const maximum = marks.reduce((max, mark) => Math.max(max, mark.count), 1);
-  const prepare = () => createScatterPainter(marks, geometry, plan, maximum, colors, 1.5);
+  const dpr = 1.5;
+  const prepare = () => createScatterPainter(marks, geometry, plan, maximum, colors, dpr);
   const selections = offsets.map((offset) => {
     const hit = ringHitTest(shortTrips(128, offset), true);
     return new Set(marks.filter(hit));
   });
+  let fills = 0;
   const hash = createHash("sha256");
   let checksum = 0;
   const ctx = {
@@ -263,13 +267,18 @@ function measureCanvas(mode: string, data: ChartData) {
     fillStyle: "",
     strokeStyle: "",
     lineWidth: 1,
+    rect() {},
+    clip() {},
+    clearRect() {},
     beginPath() {},
     fill() {},
     stroke() {},
     arc(x: number, y: number, r: number) {
+      fills++;
       checksum += (x + y + r) * this.globalAlpha + this.fillStyle.length;
     },
     fillRect(x: number, y: number, w: number, h: number) {
+      fills++;
       checksum += (x + y + w + h) * this.globalAlpha + this.fillStyle.length;
     },
   };
@@ -303,9 +312,95 @@ function measureCanvas(mode: string, data: ChartData) {
     }
   }
   assert.ok(Number.isFinite(checksum) && checksum > 0);
+  const frames = selections.map((selected) => ({
+    selected,
+    mask: Uint8Array.from(marks, (mark) => Number(selected.has(mark))),
+  }));
+  const drag: number[] = [];
+  fills = 0;
+  for (let i = 0; i < samples + frames.length * 5; i++) {
+    const frame = frames[i % frames.length];
+    const previous = frames[(i + frames.length - 1) % frames.length];
+    if (i === frames.length * 5) fills = 0;
+    const start = performance.now();
+    paint(ctx, frame.selected, false, { previous: previous.mask, current: frame.mask });
+    const elapsed = performance.now() - start;
+    if (i >= frames.length * 5) drag.push(elapsed);
+  }
+  console.log(`Taxi ${mode} drag, ${fills / samples} fills per frame`);
+  const dragHash = createHash("sha256");
+  type Rect = [number, number, number, number];
+  const clears: Rect[] = [];
+  const clips: Rect[] = [];
+  const commands: string[] = [];
+  const dragRecorder = {
+    ...ctx,
+    clearRect(...bounds: Rect) {
+      clears.push(bounds);
+    },
+    rect(...bounds: Rect) {
+      clips.push(bounds);
+    },
+    fillRect(x: number, y: number, w: number, h: number) {
+      commands.push(JSON.stringify([x, y, w, h, this.fillStyle, this.globalAlpha]));
+    },
+    arc(x: number, y: number, r: number) {
+      commands.push(JSON.stringify([x, y, r, this.fillStyle, this.globalAlpha]));
+    },
+  };
+  // Compare incremental commands to the corresponding part of the full drawing.
+  // Every changed point must fit in the clip, including its stroke.
+  for (const [i, { selected, mask }] of frames.entries()) {
+    const previous = frames[(i + frames.length - 1) % frames.length].mask;
+    commands.length = 0;
+    paint(dragRecorder, selected, false);
+    const full = commands.splice(0);
+    for (const command of full) dragHash.update(command);
+    clears.length = clips.length = 0;
+    paint(dragRecorder, selected, false, { previous, current: mask });
+    const expected: string[] = [];
+    if (plan.mode === "points") {
+      assert.equal(clears.length, 1);
+      assert.deepEqual(clears[0], clips[0]);
+      const [left, top, width, height] = clears[0];
+      const { radius, stroke } = pointStyle(marks.length);
+      const pad = radius + stroke / 2 + 1 / dpr;
+      marks.forEach((mark, j) => {
+        const { x, y } = geometry.fromAnalytical(mark);
+        if (previous[j] !== mask[j]) {
+          assert.ok(x - pad >= left && x + pad <= left + width);
+          assert.ok(y - pad >= top && y + pad <= top + height);
+        }
+        if (x + pad >= left && x - pad <= left + width && y + pad >= top && y - pad <= top + height)
+          expected.push(full[j]);
+      });
+    } else {
+      let offset = 0;
+      const erased: Rect[] = [];
+      const snap = (value: number) => Math.round(value * dpr) / dpr;
+      const dx = geometry.plot.width / plan.columns / 2;
+      const dy = geometry.plot.height / plan.rows / 2;
+      marks.forEach((mark, j) => {
+        const count = mark.groups?.length ?? 1;
+        if (previous[j] !== mask[j]) {
+          expected.push(...full.slice(offset, offset + count));
+          if (mark.groups) {
+            const { x, y } = geometry.fromAnalytical(mark);
+            const left = snap(x - dx),
+              top = snap(y - dy);
+            erased.push([left, top, snap(x + dx) - left, snap(y + dy) - top]);
+          }
+        }
+        offset += count;
+      });
+      assert.deepEqual(clears, erased);
+    }
+    assert.deepEqual(commands, expected);
+  }
   return [
     summarize(`First draw, ${mode}`, marks.length, 0, first, output),
     summarize(`Redraw, ${mode}`, marks.length, 128, redraw, output),
+    summarize(`Drag, ${mode}`, marks.length, 128, drag, dragHash.digest("hex")),
   ];
 }
 
@@ -328,6 +423,7 @@ console.log(environment);
 const loads = [];
 const cacheHits = [];
 const canvas = [];
+const drags = [];
 let taxiDensity: ChartData | undefined;
 if (values.taxi) {
   scenarios.push({
@@ -343,7 +439,9 @@ if (values.taxi) {
     const output = JSON.stringify({ ...data, plan: { ...data.plan, sql: "" } });
     loads.push(summarize(`Arrow, ${mode}`, data.marks.length, 0, timings, output));
     cacheHits.push(summarize(`Cached, ${mode}`, data.marks.length, 0, cachedTimings, output));
-    canvas.push(...measureCanvas(mode, data));
+    const [first, redraw, drag] = measureCanvas(mode, data);
+    canvas.push(first, redraw);
+    drags.push(drag);
     if (mode === "density") {
       taxiDensity = data;
       console.log(`Yellow taxi, October 2025: ${data.valid} trips in ${data.marks.length} occupied cells`);
@@ -369,6 +467,7 @@ for (const editQuery of [false, true]) {
   const { timings, output, shapes } = measureDrawingQueries(samples, editQuery);
   results.push(summarize(editQuery ? "Linked query edit" : "Unrelated drawing", shapes, 0, timings, output));
 }
+results.push(...drags);
 if (baseline) {
   const fixture = ({ name, marks, vertices }: ReturnType<typeof measure>) => ({ name, marks, vertices });
   assert.deepEqual(baseline.results.map(fixture), results.map(fixture), "Benchmark cases changed");

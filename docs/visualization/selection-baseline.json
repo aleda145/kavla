@@ -292,6 +292,30 @@
       "median": 0.4864105000001473,
       "p95": 0.5145739999998113,
       "signature": "fc08ad31e61bd979bb79c5fcba02873320cfa1eb8f72e527850c85806eba5282"
+    },
+    {
+      "name": "Drag, density",
+      "marks": 28113,
+      "vertices": 128,
+      "median": 0.47123899999996866,
+      "p95": 0.5679230000000643,
+      "signature": "072e1cdf6cc7fa352855604f509f3e845c5b3f0f7afae17fc7670b031bd0ff74"
+    },
+    {
+      "name": "Drag, colored",
+      "marks": 28113,
+      "vertices": 128,
+      "median": 1.2491950000000998,
+      "p95": 1.6213550000002215,
+      "signature": "017c24acbdf6ee582465037d3f7b4e0f2d902af2316392c0340b2f69fd8d64e6"
+    },
+    {
+      "name": "Drag, points",
+      "marks": 10000,
+      "vertices": 128,
+      "median": 0.3592269999999189,
+      "p95": 0.5062269999998534,
+      "signature": "911e8c3fca2040dce923f0d5d62fc16cf8d42102edab975197105e5600865829"
     }
   ]
 }
