@@ -16,7 +16,7 @@ const source = `SELECT trip_distance, total_amount, payment_type FROM read_parqu
   WHERE trip_distance > 0 AND trip_distance <= 20 AND total_amount > 0 AND total_amount <= 120`;
 const barSource = `SELECT PULocationID, payment_type FROM read_parquet(${quoteSqlString(file)})`;
 
-function duckdb(sql: string): Record<string, unknown>[] {
+function duckdb<T = Record<string, unknown>[]>(sql: string): T {
   const output = execFileSync("duckdb", ["-batch", "-bail", "-json", ":memory:", "-c", sql], {
     stdio: ["ignore", "pipe", "inherit"],
     encoding: "utf8",
@@ -27,7 +27,7 @@ function duckdb(sql: string): Record<string, unknown>[] {
 
 type TaxiPlot = "density" | "colored" | "points";
 
-function taxiPlot(query: ChartQuery, mode: TaxiPlot | "bars", chartCache?: ChartDataCache) {
+function taxiPlot(query: ChartQuery, mode: TaxiPlot | "bars" | "line", chartCache?: ChartDataCache) {
   const bars = mode === "bars";
   const x = bars ? "PULocationID" : "trip_distance";
   const y = bars ? null : "total_amount";
@@ -35,7 +35,9 @@ function taxiPlot(query: ChartQuery, mode: TaxiPlot | "bars", chartCache?: Chart
     ? barSource + " ORDER BY PULocationID, payment_type"
     : mode === "points"
       ? source + " ORDER BY file_row_number LIMIT 10000"
-      : source;
+      : mode === "line"
+        ? source + " ORDER BY file_row_number"
+        : source;
   return loadChartData(
     query,
     {
@@ -51,7 +53,7 @@ function taxiPlot(query: ChartQuery, mode: TaxiPlot | "bars", chartCache?: Chart
       y,
       name: "Yellow taxi fares",
       sourceShapeId: null,
-      chartType: bars ? "bar" : "scatter",
+      chartType: bars ? "bar" : mode === "line" ? "line" : "scatter",
       color: bars || mode === "colored" ? "payment_type" : null,
       yAxisScale: "default",
       isStacked: bars,
@@ -77,6 +79,26 @@ export async function taxiBars() {
     data.total
   );
   return data;
+}
+
+export function taxiLine() {
+  return taxiPlot(async (sql) => decodeIPC(taxiArrow(String(sql))), "line");
+}
+
+export const sqlSamples = 5;
+
+// Use DuckDB's own elapsed time so process startup and JSON transfer stay outside the sample.
+export function measureTaxiSQL(data: ChartData) {
+  const timings: number[] = [];
+  for (let i = 0; i < sqlSamples; i++) {
+    const profile = duckdb<{ query?: { total_time: number }; latency?: number }>(
+      `SET threads=12; SET memory_limit='3.1GiB'; EXPLAIN (ANALYZE, FORMAT JSON) ${data.plan.sql}`
+    );
+    const seconds = profile.query?.total_time ?? profile.latency;
+    assert.ok(seconds && Number.isFinite(seconds), "Expected a DuckDB JSON profile with elapsed time");
+    timings.push(seconds * 1000);
+  }
+  return timings;
 }
 
 // The standalone DuckDB CLI returns JSON. Encode it once during setup, then measure

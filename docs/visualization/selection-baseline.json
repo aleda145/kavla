@@ -2,7 +2,8 @@
   "environment": {
     "node": "v22.12.0",
     "cpu": "12th Gen Intel(R) Core(TM) i7-1255U",
-    "samples": 20
+    "samples": 20,
+    "sqlSamples": 5
   },
   "results": [
     {
@@ -316,6 +317,38 @@
       "median": 0.3592269999999189,
       "p95": 0.5062269999998534,
       "signature": "911e8c3fca2040dce923f0d5d62fc16cf8d42102edab975197105e5600865829"
+    },
+    {
+      "name": "DuckDB, stacked bars",
+      "marks": 1169,
+      "vertices": 0,
+      "median": 342.154809,
+      "p95": 348.617927,
+      "signature": "dbcdbe81c9137e66440950c2710ff5a96c88023e11c70a05c42b6199467ea50a"
+    },
+    {
+      "name": "DuckDB, density",
+      "marks": 28113,
+      "vertices": 0,
+      "median": 157.16950599999998,
+      "p95": 170.137407,
+      "signature": "bce01ec21a13c6109084f5b7fa52486263b156a7e9de3c012b7d94a6210bf5ba"
+    },
+    {
+      "name": "DuckDB, colored",
+      "marks": 28113,
+      "vertices": 0,
+      "median": 229.012142,
+      "p95": 249.13154400000002,
+      "signature": "9e696fec374a468bdf28eef0a89b81324ebf5044bb779a00809270302d122fb6"
+    },
+    {
+      "name": "DuckDB, line",
+      "marks": 3687,
+      "vertices": 0,
+      "median": 1435.3520230000001,
+      "p95": 1473.729251,
+      "signature": "dda4d9c574c32015646ba0b7f59fd939a8d3bb7f5d301be47a4a4f29837e0807"
     }
   ]
 }

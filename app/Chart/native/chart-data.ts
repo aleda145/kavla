@@ -64,7 +64,13 @@ export function xKindFor(field: string, type: string, kind: ChartKind): XKind {
 
 export async function loadChartData(
   query: ChartQuery,
-  source: { sql: string; revision?: string; scatterTable?: ScatterTable; schema: { name: string; type: string }[] },
+  source: {
+    sql: string;
+    revision?: string;
+    rowCount?: number;
+    scatterTable?: ScatterTable;
+    schema: { name: string; type: string }[];
+  },
   props: ChartShape["props"],
   options: { xLog: boolean; yLog: boolean; width: number; height: number; chartCache?: ChartDataCache }
 ): Promise<ChartData> {
@@ -79,7 +85,9 @@ export async function loadChartData(
     if (!source.schema.some((column) => column.name === field))
       throw new ChartConfigurationError(`Column “${field}” is no longer available. Choose a new column.`);
   }
-  const xKind = xKindFor(props.x, source.schema.find((c) => c.name === props.x)!.type, kind as ChartKind);
+  const xType = source.schema.find((c) => c.name === props.x)!.type;
+  const colorField = source.schema.find((c) => c.name === props.color);
+  const xKind = xKindFor(props.x, xType, kind as ChartKind);
   const stacked = Boolean(props.color && props.isStacked && kind === "bar");
   const xLog = options.xLog && xKind === "number",
     yLog = options.yLog && kind !== "bar";
@@ -89,19 +97,25 @@ export async function loadChartData(
   const rawX = `s.${identifier(props.x)}`,
     rawY = countRows ? "1" : `s.${identifier(yField)}`;
   const valueX = chartValueSQL(rawX, xKind === "time" ? "time" : "number");
-  const group = props.color ? `CAST(s.${identifier(props.color)} AS VARCHAR)` : "NULL::VARCHAR";
+  const rawGroup = props.color ? `s.${identifier(props.color)}` : undefined;
+  const integer = /^U?(TINYINT|SMALLINT|INTEGER|BIGINT)$/i;
   const eligible = `isfinite(vx) AND isfinite(vy)${xLog ? " AND vx > 0" : ""}${yLog ? " AND vy > 0" : ""}`;
   const columns = Math.max(1, Math.min(256, Math.floor(options.width / 4)));
   const rows = Math.max(1, Math.min(256, Math.floor(options.height / 4)));
+  // The recorded row count is only a planning hint. The SQL checks the current snapshot.
+  const smallScatter =
+    kind === "scatter" && Math.min(source.rowCount ?? Infinity, props.limit ?? Infinity) <= pointBudget;
   const includeZero = !yLog && yBaseline(props) === "zero";
   // Mosaic caches by SQL. The bounds query is independent of plot dimensions and color.
   const stamp = source.revision === undefined ? "" : `/* kavla-view ${encodeURIComponent(source.revision)} */\n`;
   const input: PlotInput = {
     source: `${stamp}SELECT * FROM (${source.sql})${limit}`,
     rawX,
+    integerX: integer.test(xType),
     rawY,
     valueX,
-    group,
+    group: rawGroup ? `CAST(${rawGroup} AS VARCHAR)` : "NULL::VARCHAR",
+    integerGroup: !smallScatter && colorField && integer.test(colorField.type) ? rawGroup : undefined,
     color: Boolean(props.color),
     xKind,
     xLog,
@@ -122,7 +136,7 @@ export async function loadChartData(
       props.limit === null ? source.scatterTable : undefined,
       stamp,
       { x: props.x, y: yField },
-      source.schema.find((column) => column.name === props.color)
+      colorField
     ));
   } else {
     if (kind === "bar") {
