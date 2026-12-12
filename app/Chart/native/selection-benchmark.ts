@@ -5,6 +5,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { parseArgs } from "node:util";
 import { createGroupColors } from "./appearance.ts";
+import { measureDrawingQueries } from "./benchmark-subscriptions.ts";
 import { measureTaxiPlot, taxiBars, verifyTaxiSelection } from "./benchmark-taxi.ts";
 import type { ChartData } from "./chart-data.ts";
 import { chartGeometry, chartHighlights, selectionRegion } from "./geometry.ts";
@@ -364,6 +365,10 @@ const results = [
   measureRefresh("Refresh, large", large),
 ];
 if (taxiDensity) results.push(measureRefresh("Taxi, refresh", taxiDensity));
+for (const editQuery of [false, true]) {
+  const { timings, output, shapes } = measureDrawingQueries(samples, editQuery);
+  results.push(summarize(editQuery ? "Linked query edit" : "Unrelated drawing", shapes, 0, timings, output));
+}
 if (baseline) {
   const fixture = ({ name, marks, vertices }: ReturnType<typeof measure>) => ({ name, marks, vertices });
   assert.deepEqual(baseline.results.map(fixture), results.map(fixture), "Benchmark cases changed");

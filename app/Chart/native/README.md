@@ -44,7 +44,7 @@ The right-hand action bar contains the chart types, Options, and Query. With one
 
 Standard charts have no ECharts render path. `legacy-widget-charts.ts` is a dynamically imported compatibility module for saved Lens programs that reference ECharts. Removing that module or the ECharts packages would break those saved programs. Normal startup, standard charts, and Lens programs without ECharts references do not import it. Historical benchmark fixtures still compare with the previous renderer.
 
-## Selection, Arrow and canvas benchmarks
+## Selection, Arrow, canvas and subscription benchmarks
 
 Run `make benchmark` at the repository root to compare synthetic and taxi selections with the [saved baseline](../../../docs/visualization/selection-baseline.json). It needs Node 22.12 or later, the installed app dependencies, the `duckdb` executable on PATH and `data/yellow_taxi_2025-10.parquet`. No Kavla server is needed. For synthetic cases alone, run `npm run bench:selection` from `app/`.
 
@@ -71,6 +71,8 @@ The three Arrow cases measure 20 loads from Mosaic's decoded table cache, includ
 The three Cached cases repeat the same loads with the processed chart cache enabled. Each load must return the original chart object. Their baseline was measured after direct column access landed and before processed chart caching. Both sets of timings include planning and the Mosaic lookup.
 
 The First draw and Redraw cases use the same three taxi plots at a pixel ratio of 1.5. First draw includes preparing the scatter painter and drawing without a selection. Redraw reuses that painter with five precomputed lasso selections. A lightweight Node context receives the drawing commands, so these numbers measure JavaScript work and exclude browser painting, canvas allocation and React. Outside the timer, the benchmark fingerprints the rectangles and circles in order, including their geometry, colors and opacity. The saved timings and fingerprints come from the original drawing loop before caching colors and coordinates.
+
+Unrelated drawing and Linked query edit measure the chart footer subscriptions on a synthetic page with 20 charts, 20 linked queries and 960 drawings. The marks column gives the total shape count for these two cases. Each chart has a linked query and no remaining selection. The benchmark uses tldraw signals and the chart's query lookup with a small editor stub. It times publishing a new page snapshot and updating subscriptions, excluding React and browser rendering. Moving an unrelated drawing should notify no footers. Switching one query between reading selected rows and a constant should notify only its chart. The baseline measured the previous combined selection and group lookup, which notified all 20 subscribers on every update.
 
 The benchmark fails if repeating a position changes the selected marks, row count or release boxes. Comparison mode also checks those results against the saved run. A speedup above 1x means a lower median time.
 
