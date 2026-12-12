@@ -1,11 +1,34 @@
 import { line } from "d3";
 import { memo, useEffect, useId, useMemo, useRef } from "react";
 import { groupColor, type GroupColors } from "./appearance";
-import { canvasRatio, drawCanvas } from "./canvas";
+import { canvasRatio, clipCanvas, drawCanvas } from "./canvas";
 import type { Point } from "./selection";
 import { barRectangles, type chartGeometry } from "./geometry";
 import type { ChartData } from "./chart-data";
 import type { Mark } from "./ScatterMarks";
+
+function drawSymbols(
+  ctx: CanvasRenderingContext2D,
+  run: { marks: Mark[]; points: Point[]; color: string },
+  selected: ReadonlySet<Mark> | null,
+  showAll: boolean,
+  previewing: boolean
+) {
+  if (!showAll && !selected?.size) return;
+  for (let i = 0; i < run.marks.length; i++) {
+    const active = selected?.has(run.marks[i]);
+    if (!showAll && !active) continue;
+    ctx.globalAlpha = previewing && !active ? 0.25 : 1;
+    const p = run.points[i];
+    ctx.beginPath();
+    ctx.arc(p.x, p.y, 3.5, 0, 2 * Math.PI);
+    ctx.fillStyle = active ? "#fde047" : run.color;
+    ctx.fill();
+    ctx.strokeStyle = "#000";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
+}
 
 export const SeriesMarks = memo(function SeriesMarks({
   data,
@@ -60,46 +83,86 @@ export const SeriesMarks = memo(function SeriesMarks({
   const lineOpacity = previewing && selected?.size !== data.marks.length ? 0.25 : 1;
   const { frame } = geometry;
   const ratio = renderer === "canvas" ? canvasRatio(pixelRatio) : 1;
+  // A single continuous line always sits below its selected symbols. Multiple
+  // runs need their original interleaving of strokes and symbols.
+  const overlay = useRef<HTMLCanvasElement>(null);
+  const separateSymbols = !symbols && runs.length === 1;
+  const baseSelection = separateSymbols ? null : selected;
+  const lastBars = useRef<{ fills: string[]; ratio: number; mask: Uint8Array } | null>(null);
   useEffect(() => {
-    if (renderer !== "canvas" || !canvas.current) return;
-    drawCanvas(canvas.current, width, height, ratio, (ctx) => {
-      ctx.beginPath();
-      ctx.rect(frame.left, frame.top, frame.width, frame.height);
-      ctx.clip();
-      for (let i = 0; i < bars.length; i++) {
-        const bar = bars[i];
-        const active = selected?.has(bar.mark);
-        ctx.globalAlpha = previewing && !active ? 0.25 : 1;
-        ctx.fillStyle = active ? "#fde047" : barFills[i];
-        ctx.fillRect(bar.x, bar.y, bar.width, bar.height);
-      }
-      for (const run of runs) {
-        ctx.globalAlpha = lineOpacity;
-        ctx.strokeStyle = run.color;
-        ctx.lineWidth = 3.5;
-        ctx.lineJoin = "round";
-        ctx.lineCap = "round";
-        ctx.stroke(run.canvasPath());
-        const showAll = symbols || run.marks.length === 1;
-        if (!showAll && !selected?.size) continue;
-        for (let i = 0; i < run.marks.length; i++) {
-          const active = selected?.has(run.marks[i]);
-          if (!showAll && !active) continue;
-          ctx.globalAlpha = previewing && !active ? 0.25 : 1;
-          const p = run.points[i];
-          ctx.beginPath();
-          ctx.arc(p.x, p.y, 3.5, 0, 2 * Math.PI);
-          ctx.fillStyle = active ? "#fde047" : run.color;
-          ctx.fill();
-          ctx.strokeStyle = "#000";
-          ctx.lineWidth = 1.5;
-          ctx.stroke();
+    if (renderer !== "canvas" || !canvas.current) {
+      lastBars.current = null;
+      return;
+    }
+    const previous = lastBars.current;
+    const retain = previous?.fills === barFills && previous.ratio === ratio && !previewing && !!baseSelection;
+    const mask = retain ? previous.mask : new Uint8Array(bars.length);
+    drawCanvas(
+      canvas.current,
+      width,
+      height,
+      ratio,
+      (ctx, retained) => {
+        let left = -Infinity,
+          right = Infinity;
+        if (retained && baseSelection) {
+          // Adjacent subpixel bars and stacked segments can share pixels.
+          left = Infinity;
+          right = -Infinity;
+          for (let i = 0; i < bars.length; i++) {
+            const bar = bars[i];
+            const active = Number(baseSelection.has(bar.mark));
+            if (mask[i] === active) continue;
+            mask[i] = active;
+            left = Math.min(left, bar.x);
+            right = Math.max(right, bar.x + bar.width);
+          }
+          if (left > right) return;
+          left = Math.floor(left * ratio) / ratio;
+          right = Math.ceil(right * ratio) / ratio;
+          ctx.clearRect(left, 0, right - left, height);
+          clipCanvas(ctx, left, 0, right - left, height);
         }
-      }
+        clipCanvas(ctx, frame.left, frame.top, frame.width, frame.height);
+        for (let i = 0; i < bars.length; i++) {
+          const bar = bars[i];
+          if (bar.x + bar.width < left || bar.x > right) continue;
+          if (!retained) mask[i] = Number(baseSelection?.has(bar.mark) ?? false);
+          const active = mask[i];
+          ctx.globalAlpha = previewing && !active ? 0.25 : 1;
+          ctx.fillStyle = active ? "#fde047" : barFills[i];
+          ctx.fillRect(bar.x, bar.y, bar.width, bar.height);
+        }
+        for (const run of runs) {
+          ctx.globalAlpha = lineOpacity;
+          ctx.strokeStyle = run.color;
+          ctx.lineWidth = 3.5;
+          ctx.lineJoin = "round";
+          ctx.lineCap = "round";
+          ctx.stroke(run.canvasPath());
+          drawSymbols(ctx, run, baseSelection, symbols || run.marks.length === 1, previewing);
+        }
+      },
+      retain
+    );
+    lastBars.current = bars.length && baseSelection && !previewing ? { fills: barFills, ratio, mask } : null;
+  }, [renderer, width, height, ratio, frame, bars, barFills, runs, symbols, baseSelection, previewing, lineOpacity]);
+  useEffect(() => {
+    if (!overlay.current || !selected?.size) return;
+    drawCanvas(overlay.current, width, height, ratio, (ctx) => {
+      clipCanvas(ctx, frame.left, frame.top, frame.width, frame.height);
+      drawSymbols(ctx, runs[0], selected, false, previewing);
     });
-  }, [renderer, width, height, ratio, frame, bars, barFills, runs, symbols, selected, previewing, lineOpacity]);
-  if (renderer === "canvas")
-    return <canvas ref={canvas} style={{ position: "absolute", inset: 0, width, height, pointerEvents: "none" }} />;
+  }, [renderer, width, height, ratio, frame, runs, selected, previewing]);
+  if (renderer === "canvas") {
+    const style = { position: "absolute", inset: 0, width, height, pointerEvents: "none" } as const;
+    return (
+      <>
+        <canvas ref={canvas} style={style} />
+        {separateSymbols && Boolean(selected?.size) && <canvas ref={overlay} style={style} />}
+      </>
+    );
+  }
   return (
     <svg width={width} height={height} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
       <defs>

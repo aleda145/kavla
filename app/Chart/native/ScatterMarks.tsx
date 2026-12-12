@@ -23,6 +23,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   geometry,
   plan,
   highlighted,
+  mask,
   previewing = false,
   width,
   height,
@@ -34,6 +35,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   geometry: ReturnType<typeof chartGeometry>;
   plan: ScatterPlan;
   highlighted: ReadonlySet<Mark> | null;
+  mask?: Uint8Array;
   previewing?: boolean;
   width: number;
   height: number;
@@ -51,21 +53,30 @@ export const ScatterMarks = memo(function ScatterMarks({
     () => (renderer === "canvas" ? createScatterPainter(marks, geometry, plan, maximum, colors, ratio) : null),
     [renderer, marks, geometry, plan, maximum, colors, ratio]
   );
+  const last = useRef<{ canvas: HTMLCanvasElement; paint: typeof paint; mask: Uint8Array } | null>(null);
   useEffect(() => {
-    if (!paint || !canvas.current) return;
-    drawCanvas(canvas.current, width, height, ratio, (ctx) => {
-      const { plot } = geometry;
-      ctx.beginPath();
-      ctx.rect(
-        plot.left - clipPadding,
-        plot.top - clipPadding,
-        plot.width + clipPadding * 2,
-        plot.height + clipPadding * 2
-      );
-      ctx.clip();
-      paint(ctx, highlighted, previewing);
-    });
-  }, [paint, geometry, highlighted, previewing, width, height, ratio, clipPadding]);
+    if (!paint || !canvas.current) {
+      last.current = null;
+      return;
+    }
+    const node = canvas.current;
+    const previous = last.current;
+    const changes =
+      mask && !previewing && previous?.canvas === node && previous.paint === paint
+        ? { previous: previous.mask, current: mask }
+        : undefined;
+    drawCanvas(
+      node,
+      width,
+      height,
+      ratio,
+      (ctx, retained) => {
+        paint(ctx, highlighted, previewing, retained ? changes : undefined);
+      },
+      Boolean(changes)
+    );
+    last.current = mask && !previewing ? { canvas: node, paint, mask } : null;
+  }, [paint, highlighted, mask, previewing, width, height, ratio]);
   const svgColors = useMemo(
     () =>
       renderer === "svg" && plan.mode === "density"

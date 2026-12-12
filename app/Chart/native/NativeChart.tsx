@@ -1436,6 +1436,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                     geometry={geometry}
                     plan={currentPlot.plan}
                     highlighted={highlights?.marks ?? null}
+                    mask={highlights?.mask}
                     previewing={previewKey !== null}
                     width={width}
                     height={height}

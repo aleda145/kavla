@@ -1,13 +1,31 @@
 import { densityScale, densityOpacity, pointStyle, groupColor, type GroupColors } from "./appearance.ts";
+import { clipCanvas } from "./canvas.ts";
 import type { chartGeometry } from "./geometry";
 import type { ScatterPlan } from "./planner";
 import type { Mark } from "./ScatterMarks";
 
 type ScatterContext = Pick<
   CanvasRenderingContext2D,
-  "globalAlpha" | "fillStyle" | "strokeStyle" | "lineWidth" | "fillRect" | "beginPath" | "arc" | "fill" | "stroke"
+  | "globalAlpha"
+  | "fillStyle"
+  | "strokeStyle"
+  | "lineWidth"
+  | "fillRect"
+  | "beginPath"
+  | "arc"
+  | "fill"
+  | "stroke"
+  | "clearRect"
+  | "rect"
+  | "clip"
 >;
-type ScatterPainter = (ctx: ScatterContext, highlighted: ReadonlySet<Mark> | null, previewing: boolean) => void;
+type Changes = { previous: Uint8Array; current: Uint8Array };
+type ScatterPainter = (
+  ctx: ScatterContext,
+  highlighted: ReadonlySet<Mark> | null,
+  previewing: boolean,
+  changes?: Changes
+) => void;
 
 export function createScatterPainter(
   marks: Mark[],
@@ -17,8 +35,13 @@ export function createScatterPainter(
   colors: GroupColors | undefined,
   dpr: number
 ): ScatterPainter {
+  const { plot } = geometry;
+  const point = pointStyle(marks.length);
+  const padding = point.radius + (plan.mode === "points" ? point.stroke / 2 : 0);
+  function clipPlot(ctx: ScatterContext) {
+    clipCanvas(ctx, plot.left - padding, plot.top - padding, plot.width + 2 * padding, plot.height + 2 * padding);
+  }
   if (plan.mode === "points") {
-    const point = pointStyle(marks.length);
     const points = new Float64Array(marks.length * 2);
     const fills = colors?.size ? marks.map((mark) => groupColor(mark.group, colors)) : null;
     const defaultFill = groupColor(undefined);
@@ -27,15 +50,44 @@ export function createScatterPainter(
       points[2 * i] = x;
       points[2 * i + 1] = y;
     }
-    return (ctx, highlighted) => {
+    return (ctx, highlighted, _previewing, changes) => {
+      // Repaint overlapping points in source order. The clip prevents unchanged
+      // portions of translucent circles from darkening with each drag event.
+      const pad = padding + 1 / dpr;
+      let left = Infinity,
+        top = Infinity,
+        right = -Infinity,
+        bottom = -Infinity;
+      if (changes) {
+        for (let i = 0; i < marks.length; i++) {
+          if (changes.current[i] === changes.previous[i]) continue;
+          const x = points[2 * i],
+            y = points[2 * i + 1];
+          left = Math.min(left, x);
+          right = Math.max(right, x);
+          top = Math.min(top, y);
+          bottom = Math.max(bottom, y);
+        }
+        if (left > right) return;
+        left = Math.floor((left - pad) * dpr) / dpr;
+        right = Math.ceil((right + pad) * dpr) / dpr;
+        top = Math.floor((top - pad) * dpr) / dpr;
+        bottom = Math.ceil((bottom + pad) * dpr) / dpr;
+        ctx.clearRect(left, top, right - left, bottom - top);
+        clipCanvas(ctx, left, top, right - left, bottom - top);
+      }
+      clipPlot(ctx);
       ctx.strokeStyle = "#000";
       ctx.lineWidth = point.stroke;
       for (let i = 0; i < marks.length; i++) {
-        const selected = highlighted?.has(marks[i]);
+        const x = points[2 * i],
+          y = points[2 * i + 1];
+        if (changes && (x + pad < left || x - pad > right || y + pad < top || y - pad > bottom)) continue;
+        const selected = changes ? changes.current[i] : highlighted?.has(marks[i]);
         ctx.fillStyle = selected ? "#fde047" : (fills?.[i] ?? defaultFill);
         ctx.globalAlpha = highlighted && !selected ? 0.3 : 1;
         ctx.beginPath();
-        ctx.arc(points[2 * i], points[2 * i + 1], point.radius, 0, 2 * Math.PI);
+        ctx.arc(x, y, point.radius, 0, 2 * Math.PI);
         ctx.fill();
         ctx.stroke();
       }
@@ -45,6 +97,17 @@ export function createScatterPainter(
   const halfWidth = geometry.plot.width / plan.columns / 2;
   const halfHeight = geometry.plot.height / plan.rows / 2;
   const snap = (value: number) => Math.round(value * dpr) / dpr;
+  // At a half-pixel tie, rounding the two sides of a shared edge independently
+  // can produce a one-pixel overlap. Preserve the full draw order on those grids.
+  function overlaps(count: number, center: (i: number) => number, half: number) {
+    for (let i = 1; i < count; i++) {
+      if (snap(center(i - 1) + half) > snap(center(i) - half)) return true;
+    }
+    return false;
+  }
+  const overlapping =
+    overlaps(plan.columns, (i) => plot.left + ((i + 0.5) / plan.columns) * plot.width, halfWidth) ||
+    overlaps(plan.rows, (i) => plot.top + (1 - (plan.rows - i - 0.5) / plan.rows) * plot.height, halfHeight);
   const color = densityScale(maximum);
   const selectedColor = densityScale(maximum, true);
   const palette = new Map<number, { fill: string; selected: string }>();
@@ -61,13 +124,14 @@ export function createScatterPainter(
     rects[4 * i + 2] = snap(x + halfWidth) - left;
     rects[4 * i + 3] = snap(y + halfHeight) - top;
     if (colors?.size && mark.groups) {
+      const from = stripeEnds.length;
       let end = left;
       for (const group of mark.groups) {
         end += (rects[4 * i + 2] * group.count) / mark.count;
         stripeEnds.push(end);
         stripeFills.push(groupColor(group.key, colors));
       }
-      return { opacity: densityOpacity(mark.count, maximum), until: stripeEnds.length };
+      return { opacity: densityOpacity(mark.count, maximum), from, until: stripeEnds.length };
     }
     let style = palette.get(mark.count);
     if (!style) {
@@ -77,11 +141,15 @@ export function createScatterPainter(
     return style;
   });
 
-  return (ctx, highlighted, previewing) => {
-    let stripe = 0;
+  return (ctx, highlighted, previewing, changes) => {
+    if (changes && overlapping) {
+      ctx.clearRect(plot.left - 1, plot.top - 1, plot.width + 2, plot.height + 2);
+      changes = undefined;
+    }
+    clipPlot(ctx);
     for (let i = 0; i < marks.length; i++) {
-      const mark = marks[i];
-      const selected = highlighted?.has(mark);
+      if (changes && changes.current[i] === changes.previous[i]) continue;
+      const selected = changes ? changes.current[i] : highlighted?.has(marks[i]);
       const alpha = previewing && !selected ? 0.25 : 1;
       const left = rects[4 * i];
       const top = rects[4 * i + 1];
@@ -89,9 +157,10 @@ export function createScatterPainter(
       const height = rects[4 * i + 3];
       const style = styles[i];
       if ("opacity" in style) {
+        if (changes) ctx.clearRect(left, top, width, height);
         ctx.globalAlpha = alpha * style.opacity;
         let start = left;
-        for (; stripe < style.until; stripe++) {
+        for (let stripe = style.from; stripe < style.until; stripe++) {
           const end = stripeEnds[stripe];
           ctx.fillStyle = selected ? "#fde047" : stripeFills[stripe];
           ctx.fillRect(start, top, end - start, height);
