@@ -86,6 +86,46 @@
       "signature": "36f01a889a2d1401ab270859f4dbcd9fd13bedcd26e2dc7d36296bff81d0d881"
     },
     {
+      "name": "Bars, small",
+      "marks": 500,
+      "vertices": 128,
+      "median": 4.372148500000094,
+      "p95": 4.616565999999693,
+      "signature": "0f3efa160d3a5e9ce04f0c2064cfdf1ac295a93e71909145c748601098e101a1"
+    },
+    {
+      "name": "Bars, limit",
+      "marks": 10000,
+      "vertices": 128,
+      "median": 88.78387100000009,
+      "p95": 97.60920499999975,
+      "signature": "d97059ce00f6ecfd82ea444ce2ec53758ee2bdabb744f721a7de41cd99dcae65"
+    },
+    {
+      "name": "Bars, grouped",
+      "marks": 10000,
+      "vertices": 128,
+      "median": 91.8646260000005,
+      "p95": 97.21733999999924,
+      "signature": "905555290587d338681b20bd768504ff2b5a0639fa688bde54f3439d158f28bf"
+    },
+    {
+      "name": "Bars, signed stacks",
+      "marks": 10000,
+      "vertices": 128,
+      "median": 116.61165400000027,
+      "p95": 130.43307599999935,
+      "signature": "eb5ec675c5f0798e8383205ce5ba42a73d7fe88e040270b001c0d4c53f473b08"
+    },
+    {
+      "name": "Taxi, stacked bars",
+      "marks": 1169,
+      "vertices": 128,
+      "median": 13.318386499999178,
+      "p95": 16.16233199999988,
+      "signature": "206447b501d4275ad0fda73f16b04a7734cca8c4335a73465cf886c395641056"
+    },
+    {
       "name": "Taxi, short trips",
       "marks": 28113,
       "vertices": 128,

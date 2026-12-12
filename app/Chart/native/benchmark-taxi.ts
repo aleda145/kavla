@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 import { tableFromArrays, tableToIPC } from "apache-arrow";
+import { decodeIPC } from "@uwdata/mosaic-core";
 import { quoteSqlString } from "../../src/duckdb/sql.ts";
 import { loadChartData, type ChartData, type ChartDataCache, type ChartQuery } from "./chart-data.ts";
 import { createVisualizationSession } from "./coordinator.ts";
@@ -13,6 +14,7 @@ const file = fileURLToPath(new URL("../../../data/yellow_taxi_2025-10.parquet", 
 // Keep the main fare distribution visible despite extreme distance and charge outliers.
 const source = `SELECT trip_distance, total_amount, payment_type FROM read_parquet(${quoteSqlString(file)}, file_row_number=true)
   WHERE trip_distance > 0 AND trip_distance <= 20 AND total_amount > 0 AND total_amount <= 120`;
+const barSource = `SELECT PULocationID, payment_type FROM read_parquet(${quoteSqlString(file)})`;
 
 function duckdb(sql: string): Record<string, unknown>[] {
   const output = execFileSync("duckdb", ["-batch", "-bail", "-json", ":memory:", "-c", sql], {
@@ -25,17 +27,22 @@ function duckdb(sql: string): Record<string, unknown>[] {
 
 type TaxiPlot = "density" | "colored" | "points";
 
-function taxiPlot(query: ChartQuery, mode: TaxiPlot, chartCache?: ChartDataCache) {
-  const x = "trip_distance";
-  const y = "total_amount";
-  const sql = mode === "points" ? source + " ORDER BY file_row_number LIMIT 10000" : source;
+function taxiPlot(query: ChartQuery, mode: TaxiPlot | "bars", chartCache?: ChartDataCache) {
+  const bars = mode === "bars";
+  const x = bars ? "PULocationID" : "trip_distance";
+  const y = bars ? null : "total_amount";
+  const sql = bars
+    ? barSource + " ORDER BY PULocationID, payment_type"
+    : mode === "points"
+      ? source + " ORDER BY file_row_number LIMIT 10000"
+      : source;
   return loadChartData(
     query,
     {
       sql,
       schema: [
-        { name: x, type: "DOUBLE" },
-        { name: y, type: "DOUBLE" },
+        { name: x, type: bars ? "INTEGER" : "DOUBLE" },
+        ...(bars ? [] : [{ name: "total_amount", type: "DOUBLE" }]),
         { name: "payment_type", type: "BIGINT" },
       ],
     },
@@ -44,11 +51,11 @@ function taxiPlot(query: ChartQuery, mode: TaxiPlot, chartCache?: ChartDataCache
       y,
       name: "Yellow taxi fares",
       sourceShapeId: null,
-      chartType: "scatter",
-      color: mode === "colored" ? "payment_type" : null,
+      chartType: bars ? "bar" : "scatter",
+      color: bars || mode === "colored" ? "payment_type" : null,
       yAxisScale: "default",
-      isStacked: false,
-      barAggregation: "none",
+      isStacked: bars,
+      barAggregation: bars ? "count" : "none",
       limit: null,
       w: 1082,
       h: 750,
@@ -57,15 +64,28 @@ function taxiPlot(query: ChartQuery, mode: TaxiPlot, chartCache?: ChartDataCache
   );
 }
 
+function taxiArrow(sql: string) {
+  const rows = duckdb(`SELECT * FROM (${sql}) ORDER BY part, ord, ny, nx`);
+  const columns = Object.fromEntries(Object.keys(rows[0]).map((key) => [key, rows.map((row) => row[key])]));
+  return tableToIPC(tableFromArrays(columns), "stream");
+}
+
+export async function taxiBars() {
+  const data = await taxiPlot(async (sql) => decodeIPC(taxiArrow(String(sql))), "bars");
+  assert.equal(
+    data.marks.reduce((sum, mark) => sum + mark.count, 0),
+    data.total
+  );
+  return data;
+}
+
 // The standalone DuckDB CLI returns JSON. Encode it once during setup, then measure
 // the same decoded Mosaic cache hit and chart conversion used in NativeChart.
 export async function measureTaxiPlot(mode: TaxiPlot, samples: number) {
   let queries = 0;
   const session = createVisualizationSession(async (sql) => {
     queries++;
-    const rows = duckdb(`SELECT * FROM (${sql}) ORDER BY part, ord, ny, nx`);
-    const columns = Object.fromEntries(Object.keys(rows[0]).map((key) => [key, rows.map((row) => row[key])]));
-    return tableToIPC(tableFromArrays(columns), "stream");
+    return taxiArrow(sql);
   });
   try {
     const signal = new AbortController().signal;
@@ -98,12 +118,17 @@ export async function measureTaxiPlot(mode: TaxiPlot, samples: number) {
 
 // Check the linked query once, outside the timed drag and release loops.
 export function verifyTaxiSelection(data: ChartData, area: ChartSelection) {
-  const boxes = scatterEnclosure(data.marks, area);
-  const sql = selectionSQL(source, { ...area, series: { kind: "scatter", xKind: "number", boxes } });
+  const sql =
+    data.kind === "bar"
+      ? selectionSQL(barSource, area)
+      : selectionSQL(source, {
+          ...area,
+          series: { kind: "scatter", xKind: "number", boxes: scatterEnclosure(data.marks, area) },
+        });
   const [result] = duckdb(`SELECT count(*) AS trips FROM (${sql})`);
   let highlighted = 0;
   for (const mark of chartHighlights(data, [area]).marks!) highlighted += mark.count;
-  assert.ok(highlighted > 0 && highlighted < data.valid);
+  assert.ok(highlighted > 0 && highlighted < data.total);
   assert.equal(Number(result.trips), highlighted, "Taxi SQL and highlighted trip counts differ");
-  console.log(`Taxi lasso matched ${highlighted} trips in both the chart and DuckDB`);
+  console.log(`Taxi ${data.kind} lasso matched ${highlighted} trips in both the chart and DuckDB`);
 }
