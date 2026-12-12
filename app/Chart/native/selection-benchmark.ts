@@ -4,12 +4,14 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { parseArgs } from "node:util";
+import { createGroupColors } from "./appearance.ts";
 import { measureTaxiPlot, taxiBars, verifyTaxiSelection } from "./benchmark-taxi.ts";
 import type { ChartData } from "./chart-data.ts";
 import { chartGeometry, chartHighlights, selectionRegion } from "./geometry.ts";
+import { createScatterPainter } from "./scatter-canvas.ts";
 import { scatterEnclosure } from "./scatter-enclosure.ts";
 import type { Mark } from "./ScatterMarks.tsx";
-import type { ChartSelection, Point } from "./selection.ts";
+import { ringHitTest, type ChartSelection, type Point } from "./selection.ts";
 
 const { values } = parseArgs({
   options: { save: { type: "string" }, compare: { type: "string" }, taxi: { type: "boolean" } },
@@ -214,6 +216,70 @@ function measure({ name, data, vertices, radius = 0.32, invertedHole, color, rel
   return summarize(name, data.marks.length, vertices, timings, signatures.join(""));
 }
 
+// Record the actual canvas commands separately so hashing isn't part of the redraw time.
+function measureCanvas(mode: string, data: ChartData) {
+  const { marks, plan } = data;
+  const geometry = chartGeometry(1018, 608, data.x, data.y, plan.mode === "points");
+  const colors = createGroupColors(data.groups, mode === "colored" ? "payment_type" : null, null);
+  const maximum = marks.reduce((max, mark) => Math.max(max, mark.count), 1);
+  const prepare = () => createScatterPainter(marks, geometry, plan, maximum, colors, 1.5);
+  const selections = offsets.map((offset) => {
+    const hit = ringHitTest(shortTrips(128, offset), true);
+    return new Set(marks.filter(hit));
+  });
+  const hash = createHash("sha256");
+  let checksum = 0;
+  const ctx = {
+    globalAlpha: 1,
+    fillStyle: "",
+    strokeStyle: "",
+    lineWidth: 1,
+    beginPath() {},
+    fill() {},
+    stroke() {},
+    arc(x: number, y: number, r: number) {
+      checksum += (x + y + r) * this.globalAlpha + this.fillStyle.length;
+    },
+    fillRect(x: number, y: number, w: number, h: number) {
+      checksum += (x + y + w + h) * this.globalAlpha + this.fillStyle.length;
+    },
+  };
+  const recorder = {
+    ...ctx,
+    fillRect(x: number, y: number, w: number, h: number) {
+      hash.update(JSON.stringify([x, y, w, h, this.fillStyle, this.globalAlpha]));
+    },
+    arc(x: number, y: number, r: number, start: number, end: number) {
+      hash.update(
+        JSON.stringify([x, y, r, start, end, this.fillStyle, this.globalAlpha, this.strokeStyle, this.lineWidth])
+      );
+    },
+  };
+  const paint = prepare();
+  paint(recorder, null, false);
+  for (const selection of selections) paint(recorder, selection, true);
+  const output = hash.digest("hex");
+  const first: number[] = [];
+  const redraw: number[] = [];
+  for (let i = 0; i < samples + offsets.length; i++) {
+    const selection = selections[i % offsets.length];
+    const start = performance.now();
+    prepare()(ctx, null, false);
+    const middle = performance.now();
+    paint(ctx, selection, true);
+    const end = performance.now();
+    if (i >= offsets.length) {
+      first.push(middle - start);
+      redraw.push(end - middle);
+    }
+  }
+  assert.ok(Number.isFinite(checksum) && checksum > 0);
+  return [
+    summarize(`First draw, ${mode}`, marks.length, 0, first, output),
+    summarize(`Redraw, ${mode}`, marks.length, 128, redraw, output),
+  ];
+}
+
 function summarize(name: string, marks: number, vertices: number, timings: number[], output: string) {
   timings.sort((a, b) => a - b);
   return {
@@ -232,6 +298,7 @@ const baseline: Report | undefined = values.compare ? JSON.parse(readFileSync(va
 console.log(environment);
 const loads = [];
 const cacheHits = [];
+const canvas = [];
 if (values.taxi) {
   scenarios.push({
     name: "Taxi, stacked bars",
@@ -246,6 +313,7 @@ if (values.taxi) {
     const output = JSON.stringify({ ...data, plan: { ...data.plan, sql: "" } });
     loads.push(summarize(`Arrow, ${mode}`, data.marks.length, 0, timings, output));
     cacheHits.push(summarize(`Cached, ${mode}`, data.marks.length, 0, cachedTimings, output));
+    canvas.push(...measureCanvas(mode, data));
     if (mode === "density") {
       console.log(`Yellow taxi, October 2025: ${data.valid} trips in ${data.marks.length} occupied cells`);
       scenarios.push(
@@ -256,7 +324,7 @@ if (values.taxi) {
     }
   }
 }
-const results = [...scenarios.map(measure), ...loads, ...cacheHits];
+const results = [...scenarios.map(measure), ...loads, ...cacheHits, ...canvas];
 if (baseline) {
   const fixture = ({ name, marks, vertices }: ReturnType<typeof measure>) => ({ name, marks, vertices });
   assert.deepEqual(baseline.results.map(fixture), results.map(fixture), "Benchmark cases changed");

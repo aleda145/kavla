@@ -1,6 +1,8 @@
 import { line } from "d3";
 import { memo, useEffect, useId, useMemo, useRef } from "react";
 import { groupColor, type GroupColors } from "./appearance";
+import { canvasRatio, drawCanvas } from "./canvas";
+import type { Point } from "./selection";
 import { barRectangles, type chartGeometry } from "./geometry";
 import type { ChartData } from "./chart-data";
 import type { Mark } from "./ScatterMarks";
@@ -29,6 +31,7 @@ export const SeriesMarks = memo(function SeriesMarks({
   const id = useId(),
     canvas = useRef<HTMLCanvasElement>(null);
   const bars = useMemo(() => barRectangles(data, geometry), [data, geometry]);
+  const barFills = useMemo(() => bars.map((bar) => groupColor(bar.mark.group, colors)), [bars, colors]);
   const runs = useMemo(() => {
     if (data.kind === "bar") return [];
     const groups = new Map<string, Mark[]>();
@@ -37,74 +40,64 @@ export const SeriesMarks = memo(function SeriesMarks({
       if (!groups.has(key)) groups.set(key, []);
       groups.get(key)!.push(mark);
     }
-    const stroke = line<Mark>()
-      .x((p) => geometry.fromAnalytical(p).x)
-      .y((p) => geometry.fromAnalytical(p).y);
-    return [...groups.values()].map((marks) => ({
-      marks,
-      line: stroke(marks) ?? "",
-      color: groupColor(marks[0].group, colors),
-    }));
+    const stroke = line<Point>()
+      .x((p) => p.x)
+      .y((p) => p.y);
+    return [...groups.values()].map((marks) => {
+      const points = marks.map(geometry.fromAnalytical);
+      const line = stroke(points) ?? "";
+      let path: Path2D | undefined;
+      return {
+        marks,
+        points,
+        line,
+        canvasPath: () => (path ??= new Path2D(line)),
+        color: groupColor(marks[0].group, colors),
+      };
+    });
   }, [data, geometry, colors]);
   const symbols = data.marks.length <= 200;
   const lineOpacity = previewing && selected?.size !== data.marks.length ? 0.25 : 1;
   const { frame } = geometry;
+  const ratio = renderer === "canvas" ? canvasRatio(pixelRatio) : 1;
   useEffect(() => {
     if (renderer !== "canvas" || !canvas.current) return;
-    const ratio = Math.min(4, (window.devicePixelRatio || 1) * Math.max(1, pixelRatio));
-    canvas.current.width = Math.ceil(width * ratio);
-    canvas.current.height = Math.ceil(height * ratio);
-    const ctx = canvas.current.getContext("2d");
-    if (!ctx) throw new Error("Canvas 2D is unavailable.");
-    ctx.scale(ratio, ratio);
-    ctx.beginPath();
-    ctx.rect(frame.left, frame.top, frame.width, frame.height);
-    ctx.clip();
-    if (data.kind === "bar") {
-      for (const bar of bars) {
-        ctx.globalAlpha = previewing && !selected?.has(bar.mark) ? 0.25 : 1;
-        ctx.fillStyle = selected?.has(bar.mark) ? "#fde047" : groupColor(bar.mark.group, colors);
+    drawCanvas(canvas.current, width, height, ratio, (ctx) => {
+      ctx.beginPath();
+      ctx.rect(frame.left, frame.top, frame.width, frame.height);
+      ctx.clip();
+      for (let i = 0; i < bars.length; i++) {
+        const bar = bars[i];
+        const active = selected?.has(bar.mark);
+        ctx.globalAlpha = previewing && !active ? 0.25 : 1;
+        ctx.fillStyle = active ? "#fde047" : barFills[i];
         ctx.fillRect(bar.x, bar.y, bar.width, bar.height);
       }
-      return;
-    }
-    for (const run of runs) {
-      ctx.globalAlpha = lineOpacity;
-      ctx.strokeStyle = run.color;
-      ctx.lineWidth = 3.5;
-      ctx.lineJoin = "round";
-      ctx.lineCap = "round";
-      ctx.stroke(new Path2D(run.line));
-      if (!symbols && run.marks.length > 1 && !selected?.size) continue;
-      for (const mark of run.marks) {
-        if (!symbols && run.marks.length > 1 && !selected?.has(mark)) continue;
-        ctx.globalAlpha = previewing && !selected?.has(mark) ? 0.25 : 1;
-        const p = geometry.fromAnalytical(mark);
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, 3.5, 0, 2 * Math.PI);
-        ctx.fillStyle = selected?.has(mark) ? "#fde047" : run.color;
-        ctx.fill();
-        ctx.strokeStyle = "#000";
-        ctx.lineWidth = 1.5;
-        ctx.stroke();
+      for (const run of runs) {
+        ctx.globalAlpha = lineOpacity;
+        ctx.strokeStyle = run.color;
+        ctx.lineWidth = 3.5;
+        ctx.lineJoin = "round";
+        ctx.lineCap = "round";
+        ctx.stroke(run.canvasPath());
+        const showAll = symbols || run.marks.length === 1;
+        if (!showAll && !selected?.size) continue;
+        for (let i = 0; i < run.marks.length; i++) {
+          const active = selected?.has(run.marks[i]);
+          if (!showAll && !active) continue;
+          ctx.globalAlpha = previewing && !active ? 0.25 : 1;
+          const p = run.points[i];
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, 3.5, 0, 2 * Math.PI);
+          ctx.fillStyle = active ? "#fde047" : run.color;
+          ctx.fill();
+          ctx.strokeStyle = "#000";
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+        }
       }
-    }
-  }, [
-    renderer,
-    width,
-    height,
-    pixelRatio,
-    geometry,
-    frame,
-    data,
-    colors,
-    bars,
-    runs,
-    symbols,
-    selected,
-    previewing,
-    lineOpacity,
-  ]);
+    });
+  }, [renderer, width, height, ratio, frame, bars, barFills, runs, symbols, selected, previewing, lineOpacity]);
   if (renderer === "canvas")
     return <canvas ref={canvas} style={{ position: "absolute", inset: 0, width, height, pointerEvents: "none" }} />;
   return (
@@ -124,7 +117,7 @@ export const SeriesMarks = memo(function SeriesMarks({
                 width={bar.width}
                 height={bar.height}
                 opacity={previewing && !selected?.has(bar.mark) ? 0.25 : 1}
-                fill={selected?.has(bar.mark) ? "#fde047" : groupColor(bar.mark.group, colors)}
+                fill={selected?.has(bar.mark) ? "#fde047" : barFills[i]}
               />
             ))
           : runs.map((run, i) => (
@@ -141,7 +134,7 @@ export const SeriesMarks = memo(function SeriesMarks({
                 {(symbols || run.marks.length === 1 || Boolean(selected?.size)) &&
                   run.marks.map((mark, j) => {
                     if (!symbols && run.marks.length > 1 && !selected?.has(mark)) return null;
-                    const p = geometry.fromAnalytical(mark);
+                    const p = run.points[j];
                     return (
                       <circle
                         key={j}

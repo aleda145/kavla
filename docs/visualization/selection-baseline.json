@@ -196,6 +196,54 @@
       "median": 3.512939499999902,
       "p95": 5.05181599999969,
       "signature": "ecb79bde6c8e51551e8e73146f521ef2398eaea62b6d657da465b1f3ce5bde5d"
+    },
+    {
+      "name": "First draw, density",
+      "marks": 28113,
+      "vertices": 0,
+      "median": 4.61215900000002,
+      "p95": 5.03531299999986,
+      "signature": "e35f1fca1df9f631f61c719e4f7d0d043348c0aeb71fd55fce7cea09ea118a1e"
+    },
+    {
+      "name": "Redraw, density",
+      "marks": 28113,
+      "vertices": 128,
+      "median": 4.776654000000008,
+      "p95": 5.389190000000099,
+      "signature": "e35f1fca1df9f631f61c719e4f7d0d043348c0aeb71fd55fce7cea09ea118a1e"
+    },
+    {
+      "name": "First draw, colored",
+      "marks": 28113,
+      "vertices": 0,
+      "median": 6.715679500000078,
+      "p95": 7.428126000000248,
+      "signature": "a25c7f254d18bed42d662a2ba0233415736f37487fcb243be5223a74f77a4636"
+    },
+    {
+      "name": "Redraw, colored",
+      "marks": 28113,
+      "vertices": 128,
+      "median": 6.951338000000078,
+      "p95": 7.251412999999957,
+      "signature": "a25c7f254d18bed42d662a2ba0233415736f37487fcb243be5223a74f77a4636"
+    },
+    {
+      "name": "First draw, points",
+      "marks": 10000,
+      "vertices": 0,
+      "median": 0.23903850000010607,
+      "p95": 0.2596720000001369,
+      "signature": "0633c206482e7c88c3a925edc97904551f6ff27d0613b36e2ab5f0ce60e84f2e"
+    },
+    {
+      "name": "Redraw, points",
+      "marks": 10000,
+      "vertices": 128,
+      "median": 0.39712199999985387,
+      "p95": 0.4504629999996723,
+      "signature": "0633c206482e7c88c3a925edc97904551f6ff27d0613b36e2ab5f0ce60e84f2e"
     }
   ]
 }
