@@ -1,17 +1,18 @@
 import type { Editor, TLShapeId } from "tldraw";
-import { tokenizeSQL } from "../Knob/knobSQL";
+import { tokenizeSQL } from "../Knob/knobSQL.ts";
 import {
   clusteredRowsSQL,
   identifier,
   readSelection,
   selectionSQL,
   type ChartSelection,
-} from "../Chart/native/selection";
-import { quoteSqlString, stripTrailingSemicolons } from "../src/duckdb/sql";
+} from "../Chart/native/selection.ts";
+import { quoteSqlString, stripTrailingSemicolons } from "../src/duckdb/sql.ts";
 import type { ChartShape } from "../Chart/chart-shape-types";
-import { chartAreaValue, readChartSelections } from "../Chart/native/chart-selection";
-import { extractTableNames } from "../util/parseSql";
+import { chartAreaValue, readChartSelections } from "../Chart/native/chart-selection.ts";
+import { extractTableNames } from "../util/parseSql.ts";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
+import { sqlPageShapes } from "./sqlPageShapes.ts";
 
 export type ChartRowsRelation =
   | { name: string; kind: "selection"; drawingId?: string }
@@ -76,18 +77,24 @@ export function selectedAreaChartId(query?: SQLTextAreaShape): TLShapeId | undef
 }
 
 export function queriesForSelectedArea(editor: Editor, chartId: TLShapeId) {
-  return editor.getCurrentPageShapes().filter((shape): shape is SQLTextAreaShape => {
+  return sqlPageShapes(editor).filter((shape): shape is SQLTextAreaShape => {
     if (shape.type !== "sql-text-area") return false;
     const bound = selectedAreaChartId(shape as SQLTextAreaShape);
     return bound === chartId;
   });
 }
 
+export function drawingQueryId(editor: Editor, chartId: TLShapeId, kind: "selection" | "clustered") {
+  return queriesForSelectedArea(editor, chartId).find((query) =>
+    getSelectedAreaSource(editor, query.props.text, query)?.bindings.some((row) => row.kind === kind)
+  )?.id;
+}
+
 export function getSelectedAreaSource(editor: Editor, sql: string, query?: SQLTextAreaShape) {
   if (!query || !sql.includes("_")) return null;
   let chartId = selectedAreaChartId(query);
   const saved = savedRelation(query);
-  const shapes = editor.getCurrentPageShapes();
+  const shapes = sqlPageShapes(editor);
   const charts = shapes.filter((shape): shape is ChartShape => shape.type === "chart-shape");
   const candidates = chartId
     ? charts.filter((chart) => chart.id === chartId)

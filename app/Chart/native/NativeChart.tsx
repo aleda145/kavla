@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import {
   HTMLContainer,
   getDefaultColorTheme,
+  react,
   STROKE_SIZES,
   useToasts,
   useValue,
@@ -109,12 +110,7 @@ import {
   type ChartSelection,
   type Point,
 } from "./selection";
-import {
-  chartRowsRelations,
-  getSelectedAreaSource,
-  queriesForSelectedArea,
-  type ChartRowsRelation,
-} from "../../SQLTextArea/selected-area";
+import { chartRowsRelations, drawingQueryId, type ChartRowsRelation } from "../../SQLTextArea/selected-area";
 import { chartSelectionInput, hasChartQueryDrafts, savedScatterTable, scatterSource } from "./source";
 import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
 import { ScatterMarks } from "./ScatterMarks";
@@ -233,18 +229,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const chartRows = useMemo(() => chartRowsRelations(shape.props.name, regions), [shape.props.name, regions]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [labelEditor, setLabelEditor] = useState<{ drawingId: string; initialValue: string } | null>(null);
-  const { exploredId, groupedId } = useValue(
-    "chart drawing queries",
-    () => {
-      const queries = queriesForSelectedArea(editor, shape.id);
-      const uses = (query: SQLTextAreaShape, kind: ChartRowsRelation["kind"]) =>
-        getSelectedAreaSource(editor, query.props.text, query)?.bindings.some((row) => row.kind === kind);
-      return {
-        exploredId: queries.find((query) => uses(query, "selection"))?.id,
-        groupedId: queries.find((query) => uses(query, "clustered"))?.id,
-      };
-    },
-    [editor, shape.id]
+  // The footer only needs a query lookup when its last drawing has been removed.
+  const checkExplored = visible && canSelect && !firstRegion;
+  const exploredId = useValue(
+    "chart drawing query",
+    () => (checkExplored ? drawingQueryId(editor, shape.id, "selection") : undefined),
+    [editor, shape.id, checkExplored]
   );
   const sliceMenu = useRef<HTMLDivElement>(null);
   const [pendingSlice, setPendingSlice] = useState<PendingSlice | null>(null);
@@ -273,8 +263,15 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     },
     [editor, shape.id, pendingSlice]
   );
-  const currentTool = useValue("chart outline tool", () => editor.getCurrentToolId(), [editor]);
-  const capturing = (currentTool === "draw" || currentTool === "geo" || currentTool === "line") && canSelect;
+  const capturing = useValue(
+    "chart outline tool",
+    () => {
+      if (!canSelect || !visible) return false;
+      const tool = editor.getCurrentToolId();
+      return tool === "draw" || tool === "geo" || tool === "line";
+    },
+    [editor, canSelect, visible]
+  );
   const controlsHeight = compact ? 0 : 28 + (shape.props.color ? 24 : 0);
   const [exporting, setExporting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -282,7 +279,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const settingsId = useId();
   const settingsRef = useRef<HTMLDivElement>(null);
   const settingsButton = useRef<HTMLButtonElement>(null);
-  const zoomLevel = useValue("native scatter zoom", () => editor.getZoomLevel(), [editor]);
   const debugMode = useValue("chart debug mode", () => editor.getInstanceState().isDebugMode, [editor]);
   useLayoutEffect(() => {
     if (!settingsOpen) return;
@@ -345,11 +341,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   // Plan for the widest plot so toggling toolbar labels only reprojects the existing marks.
   const queryWidth = Math.max(1, innerWidth - iconBarWidth - 90);
   const queryHeight = Math.max(1, height - 64);
-  const [pixelRatio, setPixelRatio] = useState(zoomLevel);
-  useEffect(() => {
-    const timer = setTimeout(() => setPixelRatio(zoomLevel), 150);
-    return () => clearTimeout(timer);
-  }, [zoomLevel]);
   const pickerId = useId();
   const pickerOpen = useValue(
     "chart column picker open",
@@ -514,8 +505,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     () => createGroupColors(groups ?? [], colorColumn, savedGroupColors),
     [groups, colorColumn, savedGroupColors]
   );
-  const canEditColors = useValue(
-    "chart colors editable",
+  const canEditChart = useValue(
+    "chart editable",
     () => !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(shape.id),
     [editor, shape.id]
   );
@@ -546,11 +537,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     () => Boolean(source && !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(source.id)),
     [editor, source]
   );
-  const canGroupBars = useValue(
-    "bar chart editable",
-    () => Boolean(canEditSource && !editor.isShapeOrAncestorLocked(shape.id)),
-    [editor, canEditSource, shape.id]
-  );
+  const canGroupBars = canEditSource && canEditChart;
   async function groupBars(mode: GroupBarsBy) {
     try {
       await createBarQuery(editor, data, shape, mode, new AbortController().signal);
@@ -660,13 +647,13 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const placed = useMemo(() => (selectionCurrent ? regions : []), [selectionCurrent, regions]);
   const canMove = useValue(
     "move chart selection",
-    () => editor.isIn("select.idle") && !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(shape.id),
-    [editor, shape.id]
+    () => canEditChart && placed.length > 0 && editor.isIn("select.idle"),
+    [editor, canEditChart, placed.length]
   );
   const chartRotation = useValue(
     "chart drawing cursor angle",
-    () => editor.getShapePageTransform(shape.id).rotation(),
-    [editor, shape.id]
+    () => (canMove ? editor.getShapePageTransform(shape.id).rotation() : 0),
+    [editor, shape.id, canMove]
   );
   function updateDrawing(next: ChartSelection, profile?: DrawingDragProfile) {
     if (
@@ -754,7 +741,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const localCount = counted?.rows ?? null;
   const count = localCount ?? queriedCount;
   const debugBounds = useMemo(() => {
-    if (!debugMode || currentPlot?.kind !== "scatter") return;
+    if (!visible || !debugMode || currentPlot?.kind !== "scatter") return;
     return displayed.flatMap((area) => {
       const boxes =
         area === drag.draft || area === hoveredSelection
@@ -762,14 +749,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           : area.series?.kind === "scatter" && area.series.boxes;
       return boxes && boxes.length ? [{ drawingId: area.drawingId, boxes }] : [];
     });
-  }, [debugMode, currentPlot, displayed, drag.draft, hoveredSelection]);
+  }, [visible, debugMode, currentPlot, displayed, drag.draft, hoveredSelection]);
   const focused =
     (canMove || capturing) && !slice && !settingsOpen ? displayed.find((r) => r.drawingId === focusedId) : undefined;
-  const canRename =
-    canSelect &&
-    !slice &&
-    !settingsOpen &&
-    (canMove || (capturing && !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(shape.id)));
+  const canRename = canSelect && !slice && !settingsOpen && (canMove || (capturing && canEditChart));
 
   useEffect(() => {
     if (!focusedId) return;
@@ -1071,6 +1054,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     return { id, text };
   }
   async function openGroupedRows() {
+    const groupedId = drawingQueryId(editor, shape.id, "clustered");
     if (groupedId && editor.getShape(groupedId)) {
       editor.select(groupedId);
       editor.zoomToSelection({ animation: { duration: 250 } });
@@ -1091,10 +1075,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const failure = sourceInfo.error ?? (source && error ? chartFailure(error) : null);
   const hasQueryDrafts = useValue(
     "chart source drafts",
-    () => Boolean(source?.id && hasChartQueryDrafts(editor, source.id)),
-    [editor, source?.id]
+    () => Boolean(visible && selectionCurrent && source?.id && hasChartQueryDrafts(editor, source.id)),
+    [editor, visible, selectionCurrent, source?.id]
   );
-  const canQuerySelection = selectionCurrent && !drag.draft && !hasQueryDrafts;
+  const canQuerySelection = visible && selectionCurrent && !drag.draft && !hasQueryDrafts;
   const queryHint = canQuerySelection
     ? "Create a query from selected rows"
     : hasQueryDrafts && selectionCurrent
@@ -1137,11 +1121,11 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const previewKey = hoveredQuery && queryOptions.some((option) => option.key === hoveredQuery) ? hoveredQuery : null;
   const highlightRegions = previewKey ? regions : displayed;
   const preview = useMemo(() => {
-    if (!currentPlot || (counted && !previewKey && highlightRegions === countAreas)) return null;
+    if (!visible || !currentPlot || (counted && !previewKey && highlightRegions === countAreas)) return null;
     const start = dragProfile ? performance.now() : 0;
     const highlights = chartHighlights(currentPlot, highlightRegions, previewKey);
     return { highlights, highlightMs: dragProfile ? performance.now() - start : 0 };
-  }, [currentPlot, highlightRegions, previewKey, counted, countAreas, dragProfile]);
+  }, [visible, currentPlot, highlightRegions, previewKey, counted, countAreas, dragProfile]);
   const highlights = preview?.highlights ?? counted?.highlights;
   // React can batch pointer moves or retry a render. Sample each committed draft once.
   useLayoutEffect(() => {
@@ -1168,6 +1152,23 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }, [currentPlot]);
   const renderer =
     shape.meta.nativeRenderer === "svg" ? "svg" : shape.meta.nativeRenderer === "canvas" ? "canvas" : autoRenderer;
+  // Only selection handles and debug marks need live, screen-sized dimensions.
+  const liveZoom = visible && Boolean((focused && canMove) || debugBounds?.length);
+  const zoomLevel = useValue("drawing zoom", () => (liveZoom ? editor.getZoomLevel() : 1), [editor, liveZoom]);
+  const [pixelRatio, setPixelRatio] = useState(() => Math.max(1, editor.getZoomLevel()));
+  useEffect(() => {
+    if (!visible || renderer !== "canvas") return;
+    let timer: ReturnType<typeof setTimeout>;
+    const stop = react("settled chart zoom", () => {
+      const zoom = Math.max(1, editor.getZoomLevel());
+      clearTimeout(timer);
+      timer = setTimeout(() => setPixelRatio(zoom), 150);
+    });
+    return () => {
+      clearTimeout(timer);
+      stop();
+    };
+  }, [editor, visible, renderer]);
   const maximum = useMemo(
     () => currentPlot?.marks.reduce((max, mark) => Math.max(max, mark.count), 1) ?? 1,
     [currentPlot]
@@ -1233,7 +1234,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (groupName === groupDrawing.groupName) return;
     editor.markHistoryStoppingPoint("name chart group");
     editor.run(() => {
-      if (groupName && !groupedId) createDrawingQuery(chartRows.clustered, false);
+      if (groupName && !drawingQueryId(editor, shape.id, "clustered")) createDrawingQuery(chartRows.clustered, false);
       // Updating the page schedules the linked query and its dependents, including on undo.
       setChartArea(
         editor,
@@ -1543,7 +1544,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                       <button
                         type="button"
                         className="kavla-scatter__button"
-                        disabled={editor.getIsReadonly() || editor.isShapeOrAncestorLocked(shape.id)}
+                        disabled={!canEditChart}
                         onKeyDown={(event) => event.stopPropagation()}
                         onClick={() => updateProps({ color: null })}
                       >
@@ -1657,7 +1658,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 <ChartColorLegend
                   column={colorColumn}
                   colors={colors}
-                  onColorChange={canEditColors ? changeGroupColor : undefined}
+                  onColorChange={canEditChart ? changeGroupColor : undefined}
                 />
               )}
             </div>

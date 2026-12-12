@@ -276,6 +276,22 @@
       "median": 48.11198350000086,
       "p95": 58.938208999999915,
       "signature": "73f883c4bc18f6c5a5c5e084b0d5d53636d2e2597dac542ce1da1c2a15393a93"
+    },
+    {
+      "name": "Unrelated drawing",
+      "marks": 1000,
+      "vertices": 0,
+      "median": 0.4895615000000362,
+      "p95": 0.5932240000001912,
+      "signature": "fd95ac9b956cefb81d820a252cf547d1a2a73546ac4a386a4b053c8fd2429c35"
+    },
+    {
+      "name": "Linked query edit",
+      "marks": 1000,
+      "vertices": 0,
+      "median": 0.4864105000001473,
+      "p95": 0.5145739999998113,
+      "signature": "fc08ad31e61bd979bb79c5fcba02873320cfa1eb8f72e527850c85806eba5282"
     }
   ]
 }

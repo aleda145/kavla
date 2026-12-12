@@ -53,11 +53,15 @@ export const ScatterTooltip = memo(function ScatterTooltip({
   colors: GroupColors;
   children?: ReactNode;
 }) {
-  const enabled = useValue("scatter hover enabled", () => editor.isIn("select.idle"), [editor]);
+  // Keep tracking empty plot space too. Zooming can move a mark under a stationary pointer.
+  const [tracking, setTracking] = useState(false);
   const view = useValue(
     "scatter hover view",
-    () => JSON.stringify([editor.getCamera(), editor.getViewportScreenBounds(), editor.getShapePageTransform(shapeId)]),
-    [editor, shapeId]
+    () => {
+      if (!tracking || !editor.isIn("select.idle") || !editor.getShape(shapeId)) return null;
+      return [editor.getCamera(), editor.getViewportScreenBounds(), editor.getShapePageTransform(shapeId)];
+    },
+    [editor, shapeId, tracking]
   );
   // Points use a spatial index; density bins have a direct grid lookup. Neither
   // renderer needs DOM hit testing or a query on each pointer movement.
@@ -100,7 +104,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
 
   const findMark = useCallback(
     (pointer: Point | null) => {
-      if (!enabled || !pointer || !editor.getShape(shapeId)) return null;
+      if (!pointer || !editor.isIn("select.idle") || !editor.getShape(shapeId)) return null;
       const local = editor.getPointInShapeSpace(shapeId, editor.screenToPage(pointer));
       const point = { x: local.x - plotOffset.x, y: local.y - plotOffset.y };
       const analytical = geometry.toAnalytical(point);
@@ -124,7 +128,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
       }
       return next ?? null;
     },
-    [editor, shapeId, enabled, plotOffset.x, plotOffset.y, geometry, data, barsBySlot, slots, plan, index, marks]
+    [editor, shapeId, plotOffset.x, plotOffset.y, geometry, data, barsBySlot, slots, plan, index, marks]
   );
 
   useLayoutEffect(() => {
@@ -133,12 +137,14 @@ export const ScatterTooltip = memo(function ScatterTooltip({
 
   function clearHover() {
     lastPointer.current = null;
+    setTracking(false);
     setMark(null);
   }
 
   function move(event: PointerEvent<HTMLDivElement>) {
     if (event.buttons !== 0 || event.pointerType === "touch") return clearHover();
     const pointer = { x: event.clientX, y: event.clientY };
+    if (!lastPointer.current) setTracking(true);
     lastPointer.current = pointer;
     setMark(findMark(pointer));
   }

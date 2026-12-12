@@ -1,7 +1,8 @@
 import type { Editor } from "tldraw";
 import type { KnobShape } from "./knob-types";
-import { quoteSqlString } from "../src/duckdb/sql";
-import { formatKnobTime } from "./knobTime";
+import { quoteSqlString } from "../src/duckdb/sql.ts";
+import { formatKnobTime } from "./knobTime.ts";
+import { sqlPageShapes } from "../SQLTextArea/sqlPageShapes.ts";
 
 type KnobSQLToken = {
   text: string;
@@ -102,11 +103,10 @@ export function getKnobNames(sql: string): string[] {
 
 export function getSQLKnobs(editor: Editor, sql: string): KnobShape[] {
   const names = new Set(getKnobNames(sql));
-  return editor
-    .getCurrentPageShapes()
-    .filter(
-      (shape): shape is KnobShape => shape.type === "knob" && names.has((shape as KnobShape).props.name.toUpperCase())
-    );
+  if (!names.size) return [];
+  return sqlPageShapes(editor).filter(
+    (shape): shape is KnobShape => shape.type === "knob" && names.has((shape as KnobShape).props.name.toUpperCase())
+  );
 }
 
 function resolveAllCategories(sql: string, knobs: KnobShape[]): string {

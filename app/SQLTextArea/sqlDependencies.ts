@@ -4,6 +4,7 @@ import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
 import { extractTableNames } from "../util/parseSql.ts";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { getSelectedAreaSource } from "./selected-area";
+import { sqlPageShapes } from "./sqlPageShapes.ts";
 
 export type SQLDependencyShape = SQLTextAreaShape | DataSourceShape;
 
@@ -25,9 +26,9 @@ export function getOrderedDependenciesForSQL(
 } {
   const orderedDependencies: SQLDependencyShape[] = [];
   const visited = new Set<TLShapeId>();
-  const shapes = editor
-    .getCurrentPageShapes()
-    .filter((shape): shape is SQLDependencyShape => shape.type === "sql-text-area" || shape.type === "data-source");
+  const shapes = sqlPageShapes(editor).filter(
+    (shape): shape is SQLDependencyShape => shape.type === "sql-text-area" || shape.type === "data-source"
+  );
   const resolveInputs = (sql: string, context?: SQLTextAreaShape) => {
     const area = getSelectedAreaSource(editor, sql, context);
     const inputs = extractTableNames(sql)
