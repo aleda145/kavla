@@ -175,11 +175,11 @@ export function LocalServerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const getSourceSchema = useCallback<LocalServerContextType["getSourceSchema"]>(
-    (payload) => postJSON("/api/cli/source-schema", payload),
+    (payload, signal) => postJSON("/api/cli/source-schema", payload, signal),
     []
   );
   const getSourceStats = useCallback<LocalServerContextType["getSourceStats"]>(
-    (payload) => postJSON("/api/cli/source-stats", payload),
+    (payload, signal) => postJSON("/api/cli/source-stats", payload, signal),
     []
   );
   const prepareSourceDownload = useCallback<LocalServerContextType["prepareSourceDownload"]>(

@@ -46,6 +46,7 @@ import { KnobUtil } from "../../Knob/KnobUtil";
 import { getUniqueKnobName } from "../../Knob/createKnobs";
 import { CanvasFrameStats } from "../../DuckDBStats/CanvasFrameStats";
 import { KnobRuntime } from "../../Knob/KnobRuntime";
+import { SourceRefreshRuntime } from "../../DataSource/SourceRefreshRuntime";
 import source from "../../util/source.svg";
 import sql from "../../util/sql.svg";
 import { SourceTextAreaTool } from "../../DataSource/DataSourceTool";
@@ -752,6 +753,7 @@ function SessionLifecycle({ session }: { session: KavlaLocalSession | null }) {
   return (
     <>
       <LocalCanvasMount
+        refreshEnabled={!isNavigating && !showLoadingOverlay && !loadError && connection.status === "ready"}
         documentFileSize={documentFileSize}
         isDocumentDirty={isDocumentDirty}
         isDocumentSaving={isDocumentSaving}
@@ -824,6 +826,7 @@ function SessionLifecycle({ session }: { session: KavlaLocalSession | null }) {
 }
 
 function LocalCanvasMount({
+  refreshEnabled,
   documentFileSize,
   isDocumentDirty,
   isDocumentSaving,
@@ -834,6 +837,7 @@ function LocalCanvasMount({
   onSaveDocument,
   session,
 }: {
+  refreshEnabled: boolean;
   documentFileSize: number | null;
   isDocumentDirty: boolean;
   isDocumentSaving: boolean;
@@ -873,6 +877,7 @@ function LocalCanvasMount({
         >
           <CanvasFrameStats documentId={session?.documentId} />
           <KnobRuntime />
+          {refreshEnabled && <SourceRefreshRuntime />}
         </Tldraw>
       </VisualizationProvider>
     </AgentChatLayout>

@@ -59,8 +59,11 @@ export interface LocalServerContextType {
   updateSourceName: (payload: { prevName: string; nextName: string }) => void;
   deleteShapes: (ids: TLShapeId[]) => void;
   getSourceTables: (payload: { sourceName: string }) => Promise<{ tables: string[] }>;
-  getSourceSchema: (payload: { tableRef: string }) => Promise<{ columns: { name: string; type: string }[] }>;
-  getSourceStats: (payload: { tableRef: string }) => Promise<{ rowCount: number }>;
+  getSourceSchema: (
+    payload: { tableRef: string },
+    signal?: AbortSignal
+  ) => Promise<{ columns: { name: string; type: string }[] }>;
+  getSourceStats: (payload: { tableRef: string }, signal?: AbortSignal) => Promise<{ rowCount: number }>;
   prepareSourceDownload: (payload: {
     tableRef: string;
     format: "csv" | "parquet" | "json";

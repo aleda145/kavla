@@ -14,13 +14,19 @@ export async function executeSQLShape(
   id: TLShapeId,
   sql: string,
   signal: AbortSignal,
-  options: { createMissingKnobs?: boolean; includeSampleRows?: boolean; history?: "ignore" } = {}
+  options: {
+    createMissingKnobs?: boolean;
+    includeSampleRows?: boolean;
+    history?: "ignore";
+    sourceRefresh?: boolean;
+  } = {}
 ): Promise<SQLShapeRunResult> {
   signal.throwIfAborted();
   const shape = editor.getShape<SQLTextAreaShape>(id);
   if (!shape || shape.type !== "sql-text-area") throw new Error("The query shape is unavailable.");
   if (shape.props.isRunning) throw new Error("This query is already running.");
-  const write = (fn: () => void) => editor.run(fn, { history: options.history });
+  const history = options.sourceRefresh ? "ignore" : options.history;
+  const write = (fn: () => void) => editor.run(fn, { history });
   const update = (patch: Pick<TLShapePartial<SQLTextAreaShape>, "props" | "meta">) =>
     write(() => editor.updateShape<SQLTextAreaShape>({ id, type: "sql-text-area", ...patch }));
   if (options.createMissingKnobs !== false) write(() => ensureQueryKnobs(editor, shape, sql));
@@ -39,8 +45,13 @@ export async function executeSQLShape(
   dispatchSQLShapeRunStarted(id, sql);
   const cancelRemote = () => data.cancelRemoteQuery(id, shape.props.name);
   signal.addEventListener("abort", cancelRemote, { once: true });
-  const ensureResultTable = () => {
+  const getCurrentRun = () => {
+    if (editor.isDisposed) return;
     const current = editor.getShape<SQLTextAreaShape>(id);
+    return current?.props.queryStartTime === started ? current : undefined;
+  };
+  const ensureResultTable = () => {
+    const current = getCurrentRun();
     if (
       current?.props.showTable &&
       (!current.props.linkedTableId || !editor.getShape(current.props.linkedTableId as TLShapeId))
@@ -70,8 +81,8 @@ export async function executeSQLShape(
       onFirstPage: ensureResultTable,
     });
     signal.throwIfAborted();
-    const current = editor.getShape<SQLTextAreaShape>(id);
-    if (!current) throw new Error("The query shape was removed.");
+    const current = getCurrentRun();
+    if (!current) throw new Error("The query was removed or replaced while it was running.");
     if (current.props.text !== sql)
       throw new Error("The query was edited while it was running; run the edited query again.");
     update({
@@ -80,7 +91,12 @@ export async function executeSQLShape(
         outputSchema: output.schema,
         columnStats: null,
         stale: false,
-        lastRunStats: { executionTime: Date.now() - started, rowCount: output.rowCount, runnerName },
+        lastRunStats: {
+          ...(output.scan ? { scan: output.scan } : {}),
+          executionTime: Date.now() - started,
+          rowCount: output.rowCount,
+          runnerName,
+        },
       },
     });
     ensureResultTable();
@@ -88,10 +104,18 @@ export async function executeSQLShape(
   } catch (error) {
     const message = signal.aborted ? "Query cancelled" : error instanceof Error ? error.message : String(error);
     result = { success: false, error: message };
-    if (editor.getShape(id)) update({ props: { error: signal.aborted ? null : message, isDirty: true } });
+    const current = getCurrentRun();
+    if (current) {
+      update({
+        props: {
+          error: signal.aborted ? null : message,
+          isDirty: !options.sourceRefresh || current.props.isDirty || current.props.text !== sql,
+        },
+      });
+    }
   } finally {
     signal.removeEventListener("abort", cancelRemote);
-    if (editor.getShape(id)) update({ props: { isRunning: false, queryStartTime: null, runnerName: null } });
+    if (getCurrentRun()) update({ props: { isRunning: false, queryStartTime: null, runnerName: null } });
   }
   dispatchSQLShapeRunFinished(id, result);
   signal.throwIfAborted();
