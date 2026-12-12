@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { atom, useEditor } from "tldraw";
+import { atom, useEditor, useValue } from "tldraw";
 import { canvasApiURL, editorToken } from "../client/canvasConnection";
 
 export const canvasFpsReading = atom("Canvas frame timing", "… FPS");
@@ -17,7 +17,10 @@ function emptySample() {
 
 export function CanvasFrameStats({ documentId }: { documentId?: string }) {
   const editor = useEditor();
+  const isDebugMode = useValue("isDebugMode", () => editor.getInstanceState().isDebugMode, [editor]);
   useEffect(() => {
+    if (!isDebugMode) return;
+
     let previous = 0;
     let sample = emptySample();
     let worstAt = 0;
@@ -111,7 +114,7 @@ export function CanvasFrameStats({ documentId }: { documentId?: string }) {
       request?.abort();
       canvasFpsReading.set("… FPS");
     };
-  }, [editor, documentId]);
+  }, [editor, documentId, isDebugMode]);
 
   return null;
 }
