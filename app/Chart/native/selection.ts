@@ -142,11 +142,11 @@ export function selectsPoint(point: Point, region: Pick<ChartSelection, "polygon
 
 // During a drag, thousands of marks share one outline. Index edges by the horizontal
 // bands they touch, including the boundary tolerance on either side of a band seam.
-function ringHitTest(polygon: Point[], includeBoundary: boolean) {
+export function ringHitTest(polygon: Point[], includeBoundary: boolean, minY = 0, height = 1) {
   type Edge = { a: Point; b: Point; tolerance: number };
   const count = Math.min(64, Math.max(1, polygon.length));
   const bands = Array.from({ length: count }, (): Edge[] => []);
-  const band = (y: number) => Math.max(0, Math.min(count - 1, Math.floor(y * count)));
+  const band = (y: number) => Math.max(0, Math.min(count - 1, Math.floor(((y - minY) / height) * count)));
   let left = Infinity,
     right = -Infinity,
     bottom = Infinity,

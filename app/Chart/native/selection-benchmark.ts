@@ -4,9 +4,9 @@ import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { cpus } from "node:os";
 import { parseArgs } from "node:util";
-import { measureTaxiPlot, verifyTaxiSelection } from "./benchmark-taxi.ts";
+import { measureTaxiPlot, taxiBars, verifyTaxiSelection } from "./benchmark-taxi.ts";
 import type { ChartData } from "./chart-data.ts";
-import { chartHighlights } from "./geometry.ts";
+import { chartGeometry, chartHighlights, selectionRegion } from "./geometry.ts";
 import { scatterEnclosure } from "./scatter-enclosure.ts";
 import type { Mark } from "./ScatterMarks.tsx";
 import type { ChartSelection, Point } from "./selection.ts";
@@ -59,6 +59,51 @@ function scatter(columns: number, rows: number, density: boolean): ChartData {
   };
 }
 
+function bars(slots: number, series = 1, stacked = false): ChartData {
+  const marks: Mark[] = [];
+  const groups = series === 1 ? [] : Array.from({ length: series }, (_, i) => String(i));
+  let total = 0;
+  for (let i = 0; i < slots; i++) {
+    let up = 0.5,
+      down = 0.5;
+    for (let j = 0; j < series; j++) {
+      const count = 1 + ((i + j) % 17);
+      total += count;
+      const value = ((i * 73 + j * 41) % 101) / 100;
+      const positive = j % 2 === 0;
+      const y0 = stacked ? (positive ? up : down) : 0;
+      const y = stacked ? y0 + (positive ? value : -value) / series : value;
+      if (positive) up = y;
+      else down = y;
+      marks.push({
+        x: (i + 0.5) / slots,
+        y,
+        y0,
+        count,
+        xValue: i === 0 ? null : String(i),
+        colorValue: groups[j] ?? null,
+      });
+    }
+  }
+  return {
+    kind: "bar",
+    x: { field: "category", type: "linear", domain: [-0.5, slots - 0.5] },
+    y: { field: "value", type: "linear", domain: [stacked ? -1 : 0, 1] },
+    xKind: "category",
+    plan: { mode: "points", columns: 232, rows: 136, sql: "" },
+    marks,
+    total,
+    valid: marks.length,
+    excluded: 0,
+    lineBacktracks: false,
+    categories: [],
+    groups,
+    stacked,
+    barAggregation: "sum",
+    reduced: false,
+  };
+}
+
 function ring(vertices: number, offset: number, radius: number): Point[] {
   return Array.from({ length: vertices }, (_, i) => {
     const angle = (2 * Math.PI * i) / vertices;
@@ -72,6 +117,7 @@ type Scenario = {
   vertices: number;
   radius?: number;
   invertedHole?: boolean;
+  color?: string;
   release?: boolean;
   outline?: (vertices: number, offset: number) => Point[];
   verify?: (data: ChartData, area: ChartSelection) => void;
@@ -90,6 +136,10 @@ const scenarios: Scenario[] = [
   { name: "Vertex limit", data: large, vertices: 512 },
   { name: "Release, typical", data: typical, vertices: 128, release: true },
   { name: "Release, large", data: large, vertices: 128, release: true },
+  { name: "Bars, small", data: bars(500), vertices: 128 },
+  { name: "Bars, limit", data: bars(10000), vertices: 128 },
+  { name: "Bars, grouped", data: bars(2500, 4), vertices: 128, color: "color" },
+  { name: "Bars, signed stacks", data: bars(2500, 4, true), vertices: 128, color: "color", invertedHole: true },
 ];
 
 // A slightly uneven, sloping outline follows the dense band of shorter trips.
@@ -104,17 +154,18 @@ function shortTrips(vertices: number, offset: number) {
   });
 }
 
-function measure({ name, data, vertices, radius = 0.32, invertedHole, release, outline, verify }: Scenario) {
+function measure({ name, data, vertices, radius = 0.32, invertedHole, color, release, outline, verify }: Scenario) {
   const timings: number[] = [];
   const signatures: string[] = [];
   const membership = new Uint8Array(data.marks.length);
+  const geometry = chartGeometry(1018, 608, data.x, data.y);
   // Give the first, sub-millisecond workload enough iterations for V8 to warm up.
   const warmup = offsets.length * (data.marks.length < 1000 ? 20 : 1);
   for (let i = 0; i < warmup + samples; i++) {
     const frame = i % offsets.length;
     const offset = offsets[frame];
     // A fresh outline includes the cost of building any edge index on each move.
-    const area: ChartSelection = {
+    let area: ChartSelection = {
       version: 2,
       series: { kind: "scatter", xKind: "number" },
       semantics: "observations",
@@ -129,7 +180,6 @@ function measure({ name, data, vertices, radius = 0.32, invertedHole, release, o
       polygon: outline ? outline(vertices, offset) : ring(vertices, offset, radius),
       ...(invertedHole && { inverted: true, holes: [ring(32, offset, 0.15)] }),
     };
-    if (i < offsets.length && offset === 0) verify?.(data, area);
     const hash = createHash("sha256");
     let elapsed: number;
     const start = performance.now();
@@ -138,14 +188,22 @@ function measure({ name, data, vertices, radius = 0.32, invertedHole, release, o
       elapsed = performance.now() - start;
       hash.update(JSON.stringify(boxes));
     } else {
+      if (data.kind === "bar") {
+        area = {
+          ...area,
+          ...selectionRegion(data, geometry, area.polygon, color ?? null, area.inverted, area.holes),
+        };
+      }
       const selected = chartHighlights(data, [area]).marks!;
       let rows = 0;
       for (const mark of selected) rows += mark.count;
       elapsed = performance.now() - start;
+      if (area.series?.kind === "bar") hash.update(JSON.stringify(area.series.keys));
       for (let j = 0; j < data.marks.length; j++) membership[j] = Number(selected.has(data.marks[j]));
       hash.update(membership);
       hash.update(String(rows));
     }
+    if (i < offsets.length && offset === 0) verify?.(data, area);
     const signature = hash.digest("hex");
     if (i < offsets.length) signatures.push(signature);
     else {
@@ -175,6 +233,13 @@ console.log(environment);
 const loads = [];
 const cacheHits = [];
 if (values.taxi) {
+  scenarios.push({
+    name: "Taxi, stacked bars",
+    data: await taxiBars(),
+    vertices: 128,
+    color: "payment_type",
+    verify: verifyTaxiSelection,
+  });
   for (const mode of ["density", "colored", "points"] as const) {
     const { data, timings, cachedTimings } = await measureTaxiPlot(mode, samples);
     // Exclude the machine-specific SQL path from the fingerprint.

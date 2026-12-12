@@ -5,6 +5,7 @@ import {
   normalize,
   selectsPoint,
   markHitTest,
+  ringHitTest,
   type Axis,
   type BarKey,
   type ChartSelection,
@@ -14,6 +15,22 @@ import {
 import type { Mark } from "./ScatterMarks";
 import type { ChartData } from "./chart-data";
 import { scatterEnclosure } from "./scatter-enclosure.ts";
+
+// Bar SQL produces one mark per category and original color, even for "Other".
+const barIndexes = new WeakMap<ChartData, Map<string | null, Map<string | null, Mark>>>();
+
+function barIndex(data: ChartData) {
+  const cached = barIndexes.get(data);
+  if (cached) return cached;
+  const index = new Map<string | null, Map<string | null, Mark>>();
+  for (const mark of data.marks) {
+    const color = mark.colorValue ?? null;
+    if (!index.has(color)) index.set(color, new Map());
+    index.get(color)!.set(mark.xValue ?? null, mark);
+  }
+  barIndexes.set(data, index);
+  return index;
+}
 
 export function chartHighlights(data: ChartData, regions: ChartSelection[], queryOption: string | null = null) {
   if (queryOption === "grouped") {
@@ -33,19 +50,19 @@ export function chartHighlights(data: ChartData, regions: ChartSelection[], quer
   // clustered_rows assigns an overlap to its first matching named area in draw order.
   const candidates = cluster === null ? areas : areas.filter((area) => area.groupName);
   if (data.kind === "bar") {
-    const owners = new Map<string, string | undefined>();
+    const index = barIndex(data);
+    const marks = new Set<Mark>();
+    const claimed = cluster === null ? null : new Set<Mark>();
     for (const { series, groupName } of candidates) {
       if (series?.kind !== "bar") continue;
-      for (const key of series.keys) {
-        const id = JSON.stringify(key);
-        if (!owners.has(id)) owners.set(id, groupName);
+      for (const [category, color] of series.keys) {
+        const mark = index.get(color)?.get(category);
+        if (!mark || claimed?.has(mark)) continue;
+        claimed?.add(mark);
+        if (cluster === null || groupName === cluster) marks.add(mark);
       }
     }
-    const matches = data.marks.filter((mark) => {
-      const id = JSON.stringify([mark.xValue, mark.colorValue]);
-      return cluster === null ? owners.has(id) : owners.get(id) === cluster;
-    });
-    return { outlines, marks: new Set(matches) };
+    return { outlines, marks };
   }
   const brushes = candidates.map((area) => ({ hit: markHitTest(area), groupName: area.groupName }));
   const matches = data.marks.filter((mark) => {
@@ -311,8 +328,19 @@ export function transformSelection(
 }
 
 export type BarRect = { mark: Mark; x: number; y: number; width: number; height: number };
+// Rendering, hover and drawing share one layout until the plot or data changes.
+const barLayouts = new WeakMap<ReturnType<typeof chartGeometry>, { data: ChartData; bars: BarRect[] }>();
+
 export function barRectangles(data: ChartData, geometry: ReturnType<typeof chartGeometry>): BarRect[] {
   if (data.kind !== "bar") return [];
+  const cached = barLayouts.get(geometry);
+  if (cached?.data === data) return cached.bars;
+  const bars = layoutBars(data, geometry);
+  barLayouts.set(geometry, { data, bars });
+  return bars;
+}
+
+function layoutBars(data: ChartData, geometry: ReturnType<typeof chartGeometry>): BarRect[] {
   const slots = data.x.domain[1] - data.x.domain[0];
   const bandwidth = (geometry.plot.width / slots) * 0.78;
   function rectangle(mark: Mark, index: number, seriesCount: number): BarRect {
@@ -344,6 +372,37 @@ export function barRectangles(data: ChartData, geometry: ReturnType<typeof chart
   return bars;
 }
 
+// Most bars are narrow. Only clip edges in the horizontal span of each bar.
+function barRing(ring: Point[], geometry: ReturnType<typeof chartGeometry>, includeBoundary: boolean) {
+  const { plot } = geometry;
+  const path = ring.map(geometry.fromAnalytical);
+  const contains = ringHitTest(path, includeBoundary, plot.top, plot.height);
+  const count = Math.max(1, Math.min(64, path.length));
+  const column = (x: number) => Math.max(0, Math.min(count - 1, Math.floor(((x - plot.left) / plot.width) * count)));
+  const columns = Array.from({ length: count }, (): number[] => []);
+  for (let i = 0; i < path.length; i++) {
+    const a = path[i],
+      b = path[(i + 1) % path.length];
+    const first = column(Math.min(a.x, b.x)),
+      last = column(Math.max(a.x, b.x));
+    for (let j = first; j <= last; j++) columns[j].push(i);
+  }
+  function crosses(min: Point, max: Point) {
+    const last = column(max.x);
+    for (let j = column(min.x); j <= last; j++) {
+      for (const i of columns[j]) {
+        const a = path[i],
+          b = path[(i + 1) % path.length];
+        if (Math.max(a.y, b.y) <= min.y || Math.min(a.y, b.y) >= max.y) continue;
+        if (Math.max(a.x, b.x) <= min.x || Math.min(a.x, b.x) >= max.x) continue;
+        if (clipSegment(a, b, min, max)) return true;
+      }
+    }
+    return false;
+  }
+  return { contains, crosses };
+}
+
 export function hitBarKeys(
   data: ChartData,
   geometry: ReturnType<typeof chartGeometry>,
@@ -351,8 +410,8 @@ export function hitBarKeys(
   inverted = false,
   holes?: Point[][]
 ): BarKey[] {
-  const path = [...polygon, polygon[0]].map(geometry.fromAnalytical);
-  const cutouts = holes?.map((ring) => [...ring, ring[0]].map(geometry.fromAnalytical));
+  const outer = barRing(polygon, geometry, true);
+  const cutouts = holes?.map((ring) => barRing(ring, geometry, false));
   const { plot } = geometry;
   const keys: BarKey[] = [];
   for (const bar of barRectangles(data, geometry)) {
@@ -365,8 +424,8 @@ export function hitBarKeys(
     const hit =
       max.x > min.x &&
       max.y > min.y &&
-      firstPlotEntry(path, true, min, max) !== null &&
-      !cutouts?.some((ring) => containsPoint(center, ring, false) && firstPlotEntry(ring, false, min, max) === null);
+      (outer.contains(center) || outer.crosses(min, max)) &&
+      !cutouts?.some((hole) => hole.contains(center) && !hole.crosses(min, max));
     if (hit !== inverted) keys.push([bar.mark.xValue ?? null, bar.mark.colorValue ?? null]);
   }
   return keys;
