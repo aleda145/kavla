@@ -3,7 +3,6 @@ import { createPortal } from "react-dom";
 import {
   HTMLContainer,
   getDefaultColorTheme,
-  react,
   STROKE_SIZES,
   useToasts,
   useValue,
@@ -93,11 +92,12 @@ import {
   xKindFor,
   yBaseline,
   type ChartData,
+  type ChartDataCache,
   type ChartKind,
   type ChartQuery,
   type ColorGroup,
 } from "./chart-data";
-import { SeriesMarks } from "./SeriesMarks";
+import { LazyChartPlot } from "./LazyChartPlot";
 import { restoreRemoteQueryView } from "../../SQLTextArea/restoreRemoteQueryView";
 import { exportNativeChart } from "./export-chart";
 import {
@@ -113,17 +113,21 @@ import {
 import { chartRowsRelations, drawingQueryId, type ChartRowsRelation } from "../../SQLTextArea/selected-area";
 import { chartSelectionInput, hasChartQueryDrafts, savedScatterTable, scatterSource } from "./source";
 import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
-import { ScatterMarks } from "./ScatterMarks";
 import { ScatterAxes } from "./ScatterAxes";
 import { scatterEnclosure } from "./scatter-enclosure";
-import { ScatterTooltip } from "./ScatterTooltip";
 import { useVisualizationSession } from "./VisualizationProvider";
 
 const headerHeight = 42;
 const axisBarHeight = 64;
 const iconBarWidth = 56;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-type Loaded = { data: ChartData; revision: string };
+type Loaded = {
+  data: ChartData;
+  revision: string;
+  chartCache: ChartDataCache;
+  queryWidth: number;
+  queryHeight: number;
+};
 
 const sideIcons = {
   Above: ArrowUp,
@@ -266,11 +270,11 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const capturing = useValue(
     "chart outline tool",
     () => {
-      if (!canSelect || !visible) return false;
+      if (!firstRegion || !canSelect || !visible) return false;
       const tool = editor.getCurrentToolId();
       return tool === "draw" || tool === "geo" || tool === "line";
     },
-    [editor, canSelect, visible]
+    [editor, firstRegion, canSelect, visible]
   );
   const controlsHeight = compact ? 0 : 28 + (shape.props.color ? 24 : 0);
   const [exporting, setExporting] = useState(false);
@@ -352,7 +356,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const [error, setError] = useState<Error | null>(null);
   const [loadingPlot, setLoadingPlot] = useState(false);
   const busy = source === null || loadingPlot;
-  const [queriedCount, setQueriedCount] = useState<number | null>(null);
+  const [queriedCount, setQueriedCount] = useState<{
+    chartCache: ChartDataCache;
+    source: NonNullable<typeof source>;
+    regions: ChartSelection[];
+    rows: number;
+  } | null>(null);
   const [selectionError, setSelectionError] = useState<string | null>(null);
   const setMeta = useCallback(
     (patch: Record<string, string | boolean | null>) => {
@@ -392,6 +401,11 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     yLog,
   ]);
 
+  // Keep the last plot during resize. Returning to the viewport can also reuse
+  // it after Mosaic has evicted its Arrow table, within the same session.
+  const currentPlot = loaded?.chartCache === chartCache && loaded.revision === requestKey ? loaded.data : null;
+  const plotReady = Boolean(currentPlot && loaded?.queryWidth === queryWidth && loaded.queryHeight === queryHeight);
+
   useEffect(() => {
     setError(null);
     if (!visible) {
@@ -403,7 +417,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       setLoaded(null);
       return;
     }
-    if (resizing) return;
+    if (resizing || plotReady) {
+      setLoadingPlot(false);
+      return;
+    }
     const controller = new AbortController();
     const { signal } = controller;
     const query: ChartQuery = (sql) => coordinator.queryPlot(sql, signal);
@@ -420,7 +437,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           height: queryHeight,
         });
       const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => !signal.aborted);
-      if (!signal.aborted) setLoaded({ data: result, revision: requestKey });
+      if (!signal.aborted) setLoaded({ data: result, revision: requestKey, chartCache, queryWidth, queryHeight });
     })()
       .catch((error) => {
         if (!signal.aborted) {
@@ -435,7 +452,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       controller.abort();
       pendingPlot.current = null;
     };
-  }, [coordinator, chartCache, requestKey, resizing, queryWidth, queryHeight, visible]);
+  }, [coordinator, chartCache, requestKey, resizing, queryWidth, queryHeight, visible, plotReady]);
 
   const { runRemoteQuery } = data;
   const [columnStats, setColumnStats] = useState<{
@@ -497,7 +514,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     columnLabels,
   ]);
 
-  const currentPlot = loaded?.revision === requestKey ? loaded.data : null;
   const colorColumn = shape.props.color;
   const savedGroupColors = shape.meta.nativeGroupColors;
   const groups = currentPlot?.groups;
@@ -652,8 +668,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   );
   const chartRotation = useValue(
     "chart drawing cursor angle",
-    () => (canMove ? editor.getShapePageTransform(shape.id).rotation() : 0),
-    [editor, shape.id, canMove]
+    () => (canMove && focusedId ? editor.getShapePageTransform(shape.id).rotation() : 0),
+    [editor, shape.id, canMove, focusedId]
   );
   function updateDrawing(next: ChartSelection, profile?: DrawingDragProfile) {
     if (
@@ -724,8 +740,9 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       (currentPlot.kind === "scatter" && regions.every((r) => r.series?.kind === "scatter" && r.series.boxes)));
   const countAreas = drag.draft ? displayed : placed;
   const dragProfile = debugMode && drag.draft ? drag.profile : undefined;
+  // Culling alone must preserve the painted selection and its membership mask.
   const counted = useMemo(() => {
-    if (!visible || !currentPlot || !selectionCurrent || !canCountMarks) return null;
+    if (!currentPlot || !selectionCurrent || !canCountMarks) return null;
     const start = dragProfile ? performance.now() : 0;
     const highlights = chartHighlights(currentPlot, countAreas);
     const afterHighlight = dragProfile ? performance.now() : 0;
@@ -737,9 +754,13 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       highlightMs: afterHighlight - start,
       countMs: dragProfile ? performance.now() - afterHighlight : null,
     };
-  }, [visible, currentPlot, selectionCurrent, canCountMarks, countAreas, dragProfile]);
+  }, [currentPlot, selectionCurrent, canCountMarks, countAreas, dragProfile]);
   const localCount = counted?.rows ?? null;
-  const count = localCount ?? queriedCount;
+  const exactCount =
+    queriedCount?.chartCache === chartCache && queriedCount.source === source && queriedCount.regions === regions
+      ? queriedCount.rows
+      : null;
+  const count = localCount ?? exactCount;
   const debugBounds = useMemo(() => {
     if (!visible || !debugMode || currentPlot?.kind !== "scatter") return;
     return displayed.flatMap((area) => {
@@ -998,9 +1019,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }, [editor, shape.id, readyForDrawings, width, height]);
 
   useEffect(() => {
-    setQueriedCount(null);
     if (!source || !selectionCurrent || !selectionInputSQL || !visible) return;
-    if (canCountMarks) {
+    if (canCountMarks || exactCount !== null) {
       setSelectionError(null);
       return;
     }
@@ -1016,7 +1036,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     void withResultView(load, source.id, editor, runRemoteQuery, () => !controller.signal.aborted).then(
       (table) => {
         if (current) {
-          setQueriedCount(Number(table.toArray()[0].count));
+          setQueriedCount({ chartCache, source, regions, rows: Number(table.toArray()[0].count) });
           setSelectionError(null);
         }
       },
@@ -1037,6 +1057,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     selectionInputSQL,
     selectionCurrent,
     canCountMarks,
+    chartCache,
+    exactCount,
     visible,
   ]);
 
@@ -1121,11 +1143,11 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const previewKey = hoveredQuery && queryOptions.some((option) => option.key === hoveredQuery) ? hoveredQuery : null;
   const highlightRegions = previewKey ? regions : displayed;
   const preview = useMemo(() => {
-    if (!visible || !currentPlot || (counted && !previewKey && highlightRegions === countAreas)) return null;
+    if (!currentPlot || (counted && !previewKey && highlightRegions === countAreas)) return null;
     const start = dragProfile ? performance.now() : 0;
     const highlights = chartHighlights(currentPlot, highlightRegions, previewKey);
     return { highlights, highlightMs: dragProfile ? performance.now() - start : 0 };
-  }, [visible, currentPlot, highlightRegions, previewKey, counted, countAreas, dragProfile]);
+  }, [currentPlot, highlightRegions, previewKey, counted, countAreas, dragProfile]);
   const highlights = preview?.highlights ?? counted?.highlights;
   // React can batch pointer moves or retry a render. Sample each committed draft once.
   useLayoutEffect(() => {
@@ -1155,20 +1177,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   // Only selection handles and debug marks need live, screen-sized dimensions.
   const liveZoom = visible && Boolean((focused && canMove) || debugBounds?.length);
   const zoomLevel = useValue("drawing zoom", () => (liveZoom ? editor.getZoomLevel() : 1), [editor, liveZoom]);
-  const [pixelRatio, setPixelRatio] = useState(() => Math.max(1, editor.getZoomLevel()));
-  useEffect(() => {
-    if (!visible || renderer !== "canvas") return;
-    let timer: ReturnType<typeof setTimeout>;
-    const stop = react("settled chart zoom", () => {
-      const zoom = Math.max(1, editor.getZoomLevel());
-      clearTimeout(timer);
-      timer = setTimeout(() => setPixelRatio(zoom), 150);
-    });
-    return () => {
-      clearTimeout(timer);
-      stop();
-    };
-  }, [editor, visible, renderer]);
   const maximum = useMemo(
     () => currentPlot?.marks.reduce((max, mark) => Math.max(max, mark.count), 1) ?? 1,
     [currentPlot]
@@ -1429,56 +1437,26 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         <div className="kavla-chart__content" style={{ width }}>
           <div style={{ position: "relative", width, height, overflow: "hidden" }} aria-busy={busy}>
             {geometry && currentPlot && currentPlot.valid > 0 && (
-              <>
-                {kind === "scatter" ? (
-                  <ScatterMarks
-                    marks={currentPlot.marks}
-                    geometry={geometry}
-                    plan={currentPlot.plan}
-                    highlighted={highlights?.marks ?? null}
-                    mask={highlights?.mask}
-                    previewing={previewKey !== null}
-                    width={width}
-                    height={height}
-                    renderer={renderer}
-                    pixelRatio={pixelRatio}
-                    colors={colors}
-                  />
-                ) : (
-                  <SeriesMarks
-                    data={currentPlot}
-                    colors={colors}
-                    highlighted={highlights?.marks ?? null}
-                    previewing={previewKey !== null}
-                    geometry={geometry}
-                    width={width}
-                    height={height}
-                    renderer={renderer}
-                    pixelRatio={pixelRatio}
-                  />
-                )}
-                {!settingsOpen && !slice ? (
-                  <ScatterTooltip
-                    editor={editor}
-                    shapeId={shape.id}
-                    marks={currentPlot.marks}
-                    geometry={geometry}
-                    plan={currentPlot.plan}
-                    width={width}
-                    height={height}
-                    avoid={focused?.inverted ? { left: 0, right: 1, bottom: 0, top: 1 } : bounds}
-                    plotOffset={{ x: 4, y: 4 + headerHeight }}
-                    xLabel={currentPlot.x.field}
-                    yLabel={chartYLabel(currentPlot)}
-                    data={currentPlot}
-                    colors={colors}
-                  >
-                    {axes}
-                  </ScatterTooltip>
-                ) : (
-                  axes
-                )}
-              </>
+              <LazyChartPlot
+                editor={editor}
+                shapeId={shape.id}
+                data={currentPlot}
+                geometry={geometry}
+                width={width}
+                height={height}
+                renderer={renderer}
+                colors={colors}
+                highlighted={highlights?.marks ?? null}
+                mask={highlights?.mask}
+                previewing={previewKey !== null}
+                visible={visible}
+                editing={resizing || settingsOpen || pickerOpen || Boolean(slice || focused || drag.draft)}
+                enableHover={!settingsOpen && !slice && !resizing}
+                avoid={focused?.inverted ? { left: 0, right: 1, bottom: 0, top: 1 } : bounds}
+                plotOffset={{ x: 4, y: 4 + headerHeight }}
+              >
+                {axes}
+              </LazyChartPlot>
             )}
             {focused && drawingActionsPosition && (
               <div
