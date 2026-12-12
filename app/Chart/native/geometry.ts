@@ -439,7 +439,8 @@ export function selectionRegion(
   color: string | null,
   inverted = false,
   holes?: Point[][],
-  useVisualMarks = false
+  useVisualMarks = false,
+  drawingId?: string
 ) {
   const region = { x: data.x, y: data.y, polygon, holes, ...(inverted ? { inverted } : {}) };
   let series: SeriesSelection;
@@ -459,7 +460,8 @@ export function selectionRegion(
       data.xKind === "category"
         ? { kind: data.kind, xKind: "category", categories: data.categories.map((category) => category.key) }
         : { kind: data.kind, xKind: data.xKind };
-    if (useVisualMarks && series.kind === "scatter") series.boxes = scatterEnclosure(data.marks, region);
+    if (useVisualMarks && series.kind === "scatter")
+      series.boxes = scatterEnclosure(data.marks, { ...region, drawingId });
   } else {
     throw new Error("This chart does not support selections.");
   }

@@ -244,6 +244,38 @@
       "median": 0.39712199999985387,
       "p95": 0.4504629999996723,
       "signature": "0633c206482e7c88c3a925edc97904551f6ff27d0613b36e2ab5f0ce60e84f2e"
+    },
+    {
+      "name": "Release, points",
+      "marks": 10000,
+      "vertices": 128,
+      "median": 6.394729000000098,
+      "p95": 6.93371500000012,
+      "signature": "8ba3f8f05dd8cf600e4f02836a5269abd1277130af40ea6770d86db0d6af224f"
+    },
+    {
+      "name": "Release, inverted",
+      "marks": 9375,
+      "vertices": 128,
+      "median": 8.98793650000016,
+      "p95": 19.187087999999676,
+      "signature": "34722f002776a0f19703be002133002246fdf8c8b466a887a29e84812ced9cf1"
+    },
+    {
+      "name": "Refresh, large",
+      "marks": 65536,
+      "vertices": 128,
+      "median": 121.51979050000045,
+      "p95": 146.79697400000077,
+      "signature": "58af0cab9c9a7d27bd2da8981acfc598bb2f2f140908e5178a2ec13b4b85c962"
+    },
+    {
+      "name": "Taxi, refresh",
+      "marks": 28113,
+      "vertices": 128,
+      "median": 48.11198350000086,
+      "p95": 58.938208999999915,
+      "signature": "73f883c4bc18f6c5a5c5e084b0d5d53636d2e2597dac542ce1da1c2a15393a93"
     }
   ]
 }

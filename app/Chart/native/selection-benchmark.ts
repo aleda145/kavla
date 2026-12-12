@@ -216,6 +216,34 @@ function measure({ name, data, vertices, radius = 0.32, invertedHole, color, rel
   return summarize(name, data.marks.length, vertices, timings, signatures.join(""));
 }
 
+// Refresh after a commit reparses the drawing metadata, so object identity changes.
+function measureRefresh(name: string, data: ChartData) {
+  const drawings = [
+    { drawingId: "a", polygon: ring(128, -0.15, 0.25) },
+    { drawingId: "b", polygon: ring(128, 0, 0.32), holes: [ring(32, 0, 0.15)] },
+    { drawingId: "c", polygon: ring(128, 0.15, 0.25), inverted: true },
+  ];
+  const geometry = chartGeometry(1018, 608, data.x, data.y);
+  const original = drawings.map(({ polygon, inverted, holes, drawingId }) => {
+    const { series } = selectionRegion(data, geometry, polygon, null, inverted, holes, true, drawingId);
+    assert.ok(series?.kind === "scatter" && series.boxes);
+    return series.boxes;
+  });
+  const expected = JSON.stringify(original);
+  const serialized = JSON.stringify(drawings);
+  const timings = [];
+  for (let i = 0; i < samples + 3; i++) {
+    const parsed: typeof drawings = JSON.parse(serialized);
+    const start = performance.now();
+    const boxes = parsed.map((area) => scatterEnclosure(data.marks, area));
+    const elapsed = performance.now() - start;
+    boxes.forEach((result, index) => assert.equal(result, original[index], "Expected reused drawing boxes"));
+    assert.equal(JSON.stringify(boxes), expected);
+    if (i >= 3) timings.push(elapsed);
+  }
+  return summarize(name, data.marks.length, 128, timings, expected);
+}
+
 // Record the actual canvas commands separately so hashing isn't part of the redraw time.
 function measureCanvas(mode: string, data: ChartData) {
   const { marks, plan } = data;
@@ -299,6 +327,7 @@ console.log(environment);
 const loads = [];
 const cacheHits = [];
 const canvas = [];
+let taxiDensity: ChartData | undefined;
 if (values.taxi) {
   scenarios.push({
     name: "Taxi, stacked bars",
@@ -315,6 +344,7 @@ if (values.taxi) {
     cacheHits.push(summarize(`Cached, ${mode}`, data.marks.length, 0, cachedTimings, output));
     canvas.push(...measureCanvas(mode, data));
     if (mode === "density") {
+      taxiDensity = data;
       console.log(`Yellow taxi, October 2025: ${data.valid} trips in ${data.marks.length} occupied cells`);
       scenarios.push(
         { name: "Taxi, short trips", data, vertices: 128, outline: shortTrips },
@@ -324,7 +354,16 @@ if (values.taxi) {
     }
   }
 }
-const results = [...scenarios.map(measure), ...loads, ...cacheHits, ...canvas];
+const results = [
+  ...scenarios.map(measure),
+  ...loads,
+  ...cacheHits,
+  ...canvas,
+  measure({ name: "Release, points", data: scatter(100, 100, false), vertices: 128, release: true }),
+  measure({ name: "Release, inverted", data: typical, vertices: 128, release: true, invertedHole: true }),
+  measureRefresh("Refresh, large", large),
+];
+if (taxiDensity) results.push(measureRefresh("Taxi, refresh", taxiDensity));
 if (baseline) {
   const fixture = ({ name, marks, vertices }: ReturnType<typeof measure>) => ({ name, marks, vertices });
   assert.deepEqual(baseline.results.map(fixture), results.map(fixture), "Benchmark cases changed");
