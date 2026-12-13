@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from "react";
 import type { PointerEvent, SyntheticEvent, WheelEvent } from "react";
 
 const HOLD_TO_SCROLL_DELAY_MS = 500;
@@ -39,12 +39,16 @@ const isElementScrollable = (element: HTMLElement) =>
 type TldrawScrollAreaOptions = {
   requireScrollable?: boolean;
   horizontalWheel?: boolean;
+  handleWheel?: (event: globalThis.WheelEvent) => boolean;
 };
 
 export function useTldrawScrollArea({
   requireScrollable = true,
   horizontalWheel = false,
+  handleWheel,
 }: TldrawScrollAreaOptions = {}) {
+  const customWheel = useEffectEvent((event: globalThis.WheelEvent) => handleWheel?.(event));
+  const custom = Boolean(handleWheel);
   const ref = useRef<HTMLElement | null>(null);
   const [element, setElement] = useState<HTMLElement | null>(null);
   const [indicator, setIndicator] = useState<TldrawScrollAreaIndicatorState>(HIDDEN_INDICATOR);
@@ -138,6 +142,12 @@ export function useTldrawScrollArea({
 
     const onWheel = (event: globalThis.WheelEvent) => {
       if (!canWheelScroll.current) return;
+      if (custom) {
+        if (!customWheel(event)) return;
+        event.preventDefault();
+        stopNativePropagation(event);
+        return;
+      }
       if (horizontalWheel) {
         if (event.ctrlKey || event.metaKey || element.scrollWidth <= element.clientWidth) return;
         if (Math.abs(event.deltaY) > Math.abs(event.deltaX)) {
@@ -152,8 +162,10 @@ export function useTldrawScrollArea({
     element.addEventListener("pointerenter", onPointerEnter);
     element.addEventListener("pointerleave", onPointerLeave);
     element.addEventListener("pointermove", onPointerMove);
-    element.addEventListener("touchstart", stopProp, { passive: false });
-    element.addEventListener("touchmove", stopProp, { passive: false });
+    if (!custom) {
+      element.addEventListener("touchstart", stopProp, { passive: false });
+      element.addEventListener("touchmove", stopProp, { passive: false });
+    }
     element.addEventListener("wheel", onWheel, { passive: false });
 
     return () => {
@@ -165,16 +177,17 @@ export function useTldrawScrollArea({
       element.removeEventListener("touchmove", stopProp);
       element.removeEventListener("wheel", onWheel);
     };
-  }, [clearHoverTimer, element, hideIndicator, horizontalWheel, requireScrollable, resetHold]);
+  }, [clearHoverTimer, custom, element, hideIndicator, horizontalWheel, requireScrollable, resetHold]);
 
   useEffect(() => {
+    if (custom) return;
     const handlePointerUp = () => {
       isPointerActive.current = false;
     };
 
     window.addEventListener("pointerup", handlePointerUp);
     return () => window.removeEventListener("pointerup", handlePointerUp);
-  }, []);
+  }, [custom]);
 
   return {
     ref: setRef,

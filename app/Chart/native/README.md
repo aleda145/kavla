@@ -4,6 +4,14 @@
 
 The right-hand action bar contains the chart types, Options, and Query. With one drawn area, clicking Query creates a linked SQL node for the selected rows. With multiple areas, hover or activate Query to choose all selected rows, an unnamed area by number, or a cluster by name. Each distinct cluster name appears once. Hovering or focusing an option highlights its plotted marks. The grouped query highlights all plotted marks and emphasizes the outlines of labeled areas. An individual area query follows its drawing as it changes and returns zero rows if the drawing is deleted. The bar follows the canvas Just icons preference. Charts update automatically when the upstream query finishes a successful run. X, Y, and Color remain visible across the bottom. For a linear Y axis, Options offers **Auto** and **Include zero**. Bar charts include zero by default. Charts honor previously saved log scales and row limits. New transformations and limits belong in the source SQL.
 
+## Navigating a plot
+
+With the Select tool, hover over a scatter or line plot with a numeric or time X axis for half a second. Once **Enable Zoom** fills, scroll to zoom around the pointer. Ctrl/Cmd-scroll stays with the canvas. Drag empty plot space to pan, click the percentage beside the legends at the bottom right to reset to 100%, or use **Zoom to drawing** on a selected outline. Lines keep a fixed Y axis. Bar charts and categorical axes retain canvas scrolling.
+
+The chart previews existing marks immediately. After 150 ms without movement, reduced plots request finer data through the document coordinator. Scatter bins cover the visible range and switch to points at 10,000 visible observations or fewer. Lines recalculate extrema per visible pixel and keep neighboring points for segments crossing the edges. **Stop** during refinement returns to the overview.
+
+Editable charts save the settled view in optional `meta.nativeZoom` alongside the source and axis identity. Drawings remain in full-chart coordinates. Zooming preserves their stored bounds, linked SQL and selected row count, including rows outside the view. A drawing made at higher resolution can split an overview bin, in which case the chart counts the original rows in DuckDB.
+
 ## Data and semantics
 
 - Mosaic Core uses the document's existing CLI DuckDB session through `/api/session/compute`. There is no browser database. The prepared result view provides the upstream SQL shape’s native or federated query route. A scatter plot over a verified pass-through DuckDB table can read that table directly. The view name follows the CLI's `_kavla_result_` plus first 16 SHA-256 bytes convention; changes to that backend convention must update `source.ts`.

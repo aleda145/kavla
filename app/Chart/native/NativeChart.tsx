@@ -25,6 +25,7 @@ import {
   Tag,
   Lasso,
   Play,
+  ZoomIn,
   ScatterChart,
   Settings2,
   Search,
@@ -101,6 +102,8 @@ import {
   type ColorGroup,
 } from "./chart-data";
 import { LazyChartPlot } from "./LazyChartPlot";
+import { fullView, projectDrawing, zoomAxes, zoomedPlot, zoomToDrawing, type ChartZoom } from "./chart-zoom";
+import { useChartZoom } from "./useChartZoom";
 import { restoreRemoteQueryView } from "../../SQLTextArea/restoreRemoteQueryView";
 import { exportNativeChart } from "./export-chart";
 import {
@@ -302,7 +305,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     },
     [editor, firstRegion, canSelect, visible]
   );
-  const controlsHeight = compact ? 0 : 28 + (shape.props.color ? 24 : 0);
+  const controlsHeight =
+    compact && (!hasAxes || xKind === "category") ? 0 : 28 + (!compact && shape.props.color ? 24 : 0);
   const [exporting, setExporting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [errorFooter, setErrorFooter] = useState<HTMLDivElement | null>(null);
@@ -429,8 +433,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
 
   // Keep the last plot during resize. Returning to the viewport can also reuse
   // it after Mosaic has evicted its Arrow table, within the same session.
-  const currentPlot = loaded?.chartCache === chartCache && loaded.revision === requestKey ? loaded.data : null;
-  const plotReady = Boolean(currentPlot && loaded?.queryWidth === queryWidth && loaded.queryHeight === queryHeight);
+  const fullPlot = loaded?.chartCache === chartCache && loaded.revision === requestKey ? loaded.data : null;
+  const plotReady = Boolean(fullPlot && loaded?.queryWidth === queryWidth && loaded.queryHeight === queryHeight);
 
   const loadPlot = useCallback(
     (signal: AbortSignal) => {
@@ -479,6 +483,49 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }
 
   const { runRemoteQuery } = data;
+  const { view, changeView, moving, enabled: zoomEnabled } = useChartZoom(editor, shape, fullPlot);
+  const zoomed = view.k > 1;
+  const zoomLabel = `${Math.round(view.k * 100)}%`;
+  const [detail, setDetail] = useState<{ full: ChartData; view: ChartZoom; data: ChartData } | null>(null);
+  const [refiningSince, setRefiningSince] = useState<number | null>(null);
+  const refined = detail && detail.full === fullPlot ? detail : null;
+  const needsDetail = Boolean(zoomed && fullPlot?.reduced && refined?.view !== view);
+  const refinementFailed = useEffectEvent((error: unknown) => {
+    addToast({ title: "Could not refine chart", description: message(error), severity: "error" });
+    changeView(fullView);
+  });
+  const refinePlot = useCallback(
+    (signal: AbortSignal) => {
+      if (!source || !fullPlot || !needsDetail || moving || resizing || !plotReady) return;
+      setRefiningSince(Date.now());
+      const load = () =>
+        loadChartData((sql) => coordinator.queryPlot(sql, signal), source, shape.props, {
+          chartCache,
+          xLog,
+          yLog,
+          width: queryWidth,
+          height: queryHeight,
+          viewport: { ...zoomAxes(fullPlot, view), groups: fullPlot.groups },
+        });
+      return withResultView(load, source.id, editor, runRemoteQuery, () => !signal.aborted)
+        .then((data) => {
+          if (!signal.aborted) setDetail({ full: fullPlot, view, data });
+        })
+        .catch((error) => {
+          if (!signal.aborted) refinementFailed(error);
+        })
+        .finally(() => {
+          if (!signal.aborted) setRefiningSince(null);
+        });
+    },
+    [fullPlot, view, needsDetail, moving, resizing, plotReady, coordinator, chartCache, queryWidth, queryHeight]
+  );
+  useEffect(() => setRefiningSince(null), [refinePlot]);
+  const pendingRefinement = useChartRequest(visible, refinePlot);
+  useEffect(() => {
+    if (!zoomed || !refined) setDetail(null);
+  }, [zoomed, refined]);
+  const currentPlot = useMemo(() => fullPlot && zoomedPlot(fullPlot, view, refined), [fullPlot, view, refined]);
   const [columnStats, setColumnStats] = useState<{
     source: NonNullable<typeof source>;
     coordinator: typeof coordinator;
@@ -495,6 +542,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       // all stages, including marks, before using the same worker for menu labels.
       const loadLabels = async () => {
         await pendingPlot.current?.done;
+        await pendingRefinement.current?.done;
         if (signal.aborted) return;
         const counts = source.schema.map(({ name }, i) => `count(*) - count(s.${identifier(name)}) AS n${i}`);
         const sql = `/* kavla-null-counts ${encodeURIComponent(source.revision)} */
@@ -531,6 +579,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       queryHeight,
       source,
       pendingPlot,
+      pendingRefinement,
       editor,
       runRemoteQuery,
       pickerOpen,
@@ -541,7 +590,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
 
   const colorColumn = shape.props.color;
   const savedGroupColors = shape.meta.nativeGroupColors;
-  const groups = currentPlot?.groups;
+  const groups = fullPlot?.groups;
   const colors = useMemo(
     () => createGroupColors(groups ?? [], colorColumn, savedGroupColors),
     [groups, colorColumn, savedGroupColors]
@@ -572,7 +621,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     });
   }
   const autoIncludesZero =
-    baseline === "auto" && currentPlot !== null && currentPlot.y.domain[0] <= 0 && currentPlot.y.domain[1] >= 0;
+    baseline === "auto" && fullPlot !== null && fullPlot.y.domain[0] <= 0 && fullPlot.y.domain[1] >= 0;
   const canEditSource = useValue(
     "chart source editable",
     () => Boolean(source && !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(source.id)),
@@ -609,12 +658,13 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       currentPlot.kind === "line" || (currentPlot.kind === "scatter" && currentPlot.plan.mode === "points");
     return chartGeometry(width, height, currentPlot.x, currentPlot.y, padMarks);
   }, [width, height, currentPlot]);
-  // Rebind to the current categories and scales when the plot changes.
+  // Rebind on a data or axis change. Zooming and rebinning must never rewrite
+  // an existing scatter drawing's source bounds or rerun its linked SQL.
   const refreshArea = useEffectEvent(() => {
     if (
       !canSelect ||
       !regions.length ||
-      !currentPlot ||
+      !fullPlot ||
       !geometry ||
       !source ||
       editor.getIsReadonly() ||
@@ -622,14 +672,26 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       chartAreaValue(editor, shape) !== areaValue
     )
       return;
-    const next = regions.map((area) => areaOnPlot(area, shape, currentPlot, geometry, source));
+    const next = regions.map((area) => {
+      if (
+        fullPlot.xKind !== "category" &&
+        matchesPlot(area) &&
+        area.sourceRevision === source.revision &&
+        area.x.type === fullPlot.x.type &&
+        area.y.type === fullPlot.y.type &&
+        area.x.domain.every((value, i) => value === fullPlot.x.domain[i]) &&
+        area.y.domain.every((value, i) => value === fullPlot.y.domain[i])
+      )
+        return area;
+      return areaOnPlot(area, shape, fullPlot, geometry, source);
+    });
     if (serializeSelections(next) !== areaValue) {
       editor.run(() => setChartArea(editor, shape.id, next), { history: "ignore" });
     }
   });
   useEffect(() => {
     refreshArea();
-  }, [currentPlot, geometry, canSelect, areaValue]);
+  }, [fullPlot, width, height, canSelect, areaValue]);
   function matchesPlot(area: ChartSelection) {
     if (
       !currentPlot ||
@@ -685,7 +747,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     return () => document.removeEventListener("pointerdown", dismissOutside, true);
   }, [slice]);
   const hoveredSelection = slice?.choices.find((choice) => choice.label === hoveredSide)?.selection;
-  const placed = useMemo(() => (selectionCurrent ? regions : []), [selectionCurrent, regions]);
+  const placed = useMemo(() => {
+    if (!selectionCurrent || !currentPlot) return [];
+    return zoomed ? regions.map((r) => projectDrawing(r, view, currentPlot)) : regions;
+  }, [selectionCurrent, regions, zoomed, view, currentPlot]);
   const canMove = useValue(
     "move chart selection",
     () => canEditChart && placed.length > 0 && editor.isIn("select.idle"),
@@ -696,6 +761,18 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     () => (canMove && focusedId ? editor.getShapePageTransform(shape.id).rotation() : 0),
     [editor, shape.id, canMove, focusedId]
   );
+  function bindDrawing(next: ChartSelection, useVisualMarks = true) {
+    if (!source || !currentPlot || !fullPlot || !geometry) throw new Error("No plot for drawing.");
+    if (
+      zoomed &&
+      (needsDetail || next.inverted || next.polygon.some((p) => p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1))
+    ) {
+      // The visible marks alone cannot describe a selection extending outside this view.
+      return areaOnPlot(projectDrawing(next, view, fullPlot, true), shape, fullPlot, geometry, source, false);
+    }
+    const bound = areaOnPlot(next, shape, currentPlot, geometry, source, useVisualMarks);
+    return projectDrawing(bound, view, fullPlot, true);
+  }
   function updateDrawing(next: ChartSelection, profile?: DrawingDragProfile) {
     if (
       !currentPlot ||
@@ -710,7 +787,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     setQueriedCount(null);
     setSelectionError(null);
     const planStart = profile ? performance.now() : 0;
-    const committed = areaOnPlot(next, shape, currentPlot, geometry, source, true);
+    const committed = bindDrawing(next);
     const planMs = profile ? performance.now() - planStart : 0;
     const updated = regions.map((r) => (r.drawingId === next.drawingId ? committed : r));
     setChartArea(editor, shape.id, updated);
@@ -758,18 +835,25 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }, [placed, hoveredSelection, drag.draft]);
   // Count each highlighted mark once, including all contributors to a bar or density cell.
   // A reduced line can still retain every observation when its runs are short.
-  const canCountMarks =
-    currentPlot &&
-    (!currentPlot.reduced ||
-      (currentPlot.kind === "line" && currentPlot.marks.length === currentPlot.valid) ||
-      (currentPlot.kind === "scatter" && regions.every((r) => r.series?.kind === "scatter" && r.series.boxes)));
-  const countAreas = drag.draft ? displayed : placed;
+  const canCountMarks = useMemo(() => {
+    if (!fullPlot || !selectionCurrent) return false;
+    if (!fullPlot.reduced) return true;
+    if (fullPlot.kind === "line") return fullPlot.marks.length === fullPlot.valid;
+    // A finer drawing may cut through an overview bin. Use the exact source count in that case.
+    return regions.every((region) => {
+      if (region.series?.kind !== "scatter" || !region.series.boxes) return false;
+      const saved = region.series.boxes;
+      const boxes = scatterEnclosure(fullPlot.marks, region);
+      return boxes.length === saved.length && boxes.every((box, i) => box.every((n, j) => n === saved[i][j]));
+    });
+  }, [fullPlot, selectionCurrent, regions]);
+  const countAreas = drag.draft ? displayed : regions;
   const dragProfile = debugMode && drag.draft ? drag.profile : undefined;
   // Culling alone must preserve the painted selection and its membership mask.
   const counted = useMemo(() => {
-    if (!currentPlot || !selectionCurrent || !canCountMarks) return null;
+    if (!fullPlot || !selectionCurrent || !canCountMarks || (zoomed && drag.draft)) return null;
     const start = dragProfile ? performance.now() : 0;
-    const highlights = chartHighlights(currentPlot, countAreas);
+    const highlights = chartHighlights(fullPlot, countAreas);
     const afterHighlight = dragProfile ? performance.now() : 0;
     let rows = 0;
     if (highlights.marks) for (const mark of highlights.marks) rows += mark.count;
@@ -779,7 +863,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       highlightMs: afterHighlight - start,
       countMs: dragProfile ? performance.now() - afterHighlight : null,
     };
-  }, [currentPlot, selectionCurrent, canCountMarks, countAreas, dragProfile]);
+  }, [fullPlot, selectionCurrent, canCountMarks, countAreas, dragProfile, zoomed, drag.draft]);
   const localCount = counted?.rows ?? null;
   const exactCount =
     queriedCount?.chartCache === chartCache && queriedCount.source === source && queriedCount.regions === regions
@@ -839,10 +923,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     const previous = readChartSelections(chartAreaValue(editor, shape), shape.id).filter(
       (r) => r.drawingId !== next.drawingId
     );
-    const areas = [
-      ...previous.map((r) => areaOnPlot(r, shape, currentPlot, geometry, source)),
-      areaOnPlot(next, shape, currentPlot, geometry, source, useVisualMarks),
-    ];
+    const areas = [...previous, bindDrawing(next, useVisualMarks)];
     // Automatic lasso capture joins the drawing gesture. A later side choice or
     // adoption of an existing drawing has its own undo boundary.
     if (separateHistory || drawings.length > 1) editor.markHistoryStoppingPoint("attach chart outline");
@@ -951,7 +1032,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (!loop && points.every((p) => Math.hypot(p.x - start.x, p.y - start.y) * editor.getZoomLevel() < 3)) return null;
     const loopEntry = loop ? firstPlotEntry(loop, true) : null;
     const entry = loop && loopEntry === null ? null : (firstPlotEntry(polygon, false) ?? loopEntry);
-    const legacy = regions.find((r) => r.drawingId === drawing.id && !r.outline && matchesPlot(r));
+    const legacy = placed.find((r) => r.drawingId === drawing.id && !r.outline && matchesPlot(r));
     if (entry === null) return null;
 
     const attach = () => {
@@ -1163,7 +1244,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     }
   }
   const previewKey = hoveredQuery && queryOptions.some((option) => option.key === hoveredQuery) ? hoveredQuery : null;
-  const highlightRegions = previewKey ? regions : displayed;
+  const highlightRegions = previewKey ? placed : displayed;
   const preview = useMemo(() => {
     if (!currentPlot || (counted && !previewKey && highlightRegions === countAreas)) return null;
     const start = dragProfile ? performance.now() : 0;
@@ -1183,7 +1264,14 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   let plotMessage: string | null = null;
   if (currentPlot?.total === 0) plotMessage = "No rows returned.";
   else if (currentPlot && !currentPlot.valid) plotMessage = "No rows can be plotted with these axes and scales.";
-  const plotControls = visible && plotStatus && (
+  else if (zoomed && !needsDetail && currentPlot?.marks.length === 0) plotMessage = "No points in view.";
+  function handlePlotAction() {
+    if (plotCancelled) setPlotStatus(null);
+    else if (refiningSince !== null) changeView(fullView);
+    else cancelPlot();
+  }
+  const startTime = plotStatus && !plotCancelled ? plotStatus.startTime : refiningSince;
+  const plotControls = visible && (plotCancelled || startTime !== null) && (
     <div
       className="kavla-chart__plot-controls"
       onPointerDown={stopControlPointerDown}
@@ -1191,11 +1279,19 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       onDoubleClick={(event) => event.stopPropagation()}
     >
       <span>
-        <span role="status">{plotCancelled ? "Plot cancelled" : currentPlot ? "Updating" : "Plotting"}</span>
-        {!plotCancelled && (
+        <span role="status">
+          {plotCancelled
+            ? "Plot cancelled"
+            : refiningSince !== null
+              ? "Refining"
+              : currentPlot
+                ? "Updating"
+                : "Plotting"}
+        </span>
+        {startTime !== null && (
           <>
             {" · "}
-            <ElapsedTime key={plotStatus.startTime} startTime={plotStatus.startTime} />
+            <ElapsedTime key={startTime} startTime={startTime} />
           </>
         )}
       </span>
@@ -1204,7 +1300,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         className="kavla-scatter__button"
         title={plotCancelled ? "Plot again" : "Cancel plot"}
         aria-label={plotCancelled ? "Plot again" : "Cancel plot"}
-        onClick={plotCancelled ? () => setPlotStatus(null) : cancelPlot}
+        onClick={handlePlotAction}
       >
         {plotCancelled ? <Play size={16} aria-hidden /> : <Square size={16} aria-hidden />}
         <span className="kavla-control-label">{plotCancelled ? "Plot again" : "Stop"}</span>
@@ -1240,10 +1336,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     .join(", ")})`;
   const numericColumns =
     source?.schema.filter((column) => isNumericColumn(column.type) || column.name === shape.props.y) ?? [];
-  const excluded = currentPlot?.excluded ?? 0;
-  let rowTooltip = currentPlot && `${currentPlot.total.toLocaleString()} rows`;
-  if (currentPlot && excluded > 0) {
-    const percent = (excluded / currentPlot.total).toLocaleString(undefined, {
+  const excluded = fullPlot?.excluded ?? 0;
+  let rowTooltip = fullPlot && `${fullPlot.total.toLocaleString()} rows`;
+  if (fullPlot && excluded > 0) {
+    const percent = (excluded / fullPlot.total).toLocaleString(undefined, {
       style: "percent",
       maximumFractionDigits: 1,
     });
@@ -1314,14 +1410,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       chartAreaValue(editor, shape) !== areaValue
     )
       return;
-    const inverted = areaOnPlot(
-      { ...focused, inverted: !focused.inverted },
-      shape,
-      currentPlot,
-      geometry,
-      source,
-      true
-    );
+    const inverted = bindDrawing({ ...focused, inverted: !focused.inverted });
     editor.markHistoryStoppingPoint("invert chart drawing");
     setChartArea(
       editor,
@@ -1350,14 +1439,15 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }
   // Anchor the choices to the same band that becomes the selected drawing on commit.
   const toolbarDrawing = focused ?? slice?.choices[0].selection;
+  const zoomDisabled = Boolean(slice || resizing || drag.draft);
   const bounds = toolbarDrawing && selectionBounds(toolbarDrawing.polygon);
   let drawingActionsPosition;
-  if (bounds && geometry) {
+  if (bounds && geometry && bounds.right >= 0 && bounds.left <= 1 && bounds.bottom <= 1 && bounds.top >= 0) {
     const corner = geometry.fromAnalytical({ x: bounds.right, y: bounds.top });
     const left = geometry.fromAnalytical({ x: bounds.left, y: bounds.top }).x;
     drawingActionsPosition = {
       x: corner.x + 44 <= width ? corner.x + 12 : Math.max(2, left - 40),
-      y: Math.max(14, Math.min(corner.y, height - (slice || groupDrawing ? 80 : 48))),
+      y: Math.max(14, Math.min(corner.y, height - (slice || groupDrawing ? (zoomEnabled ? 112 : 80) : 48))),
     };
   }
   const axes = geometry && currentPlot && (
@@ -1485,7 +1575,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       </div>
       <div className="kavla-chart__body" style={{ height: height + controlsHeight }}>
         <div className="kavla-chart__content" style={{ width }}>
-          <div style={{ position: "relative", width, height, overflow: "hidden" }} aria-busy={busy}>
+          <div style={{ position: "relative", width, height, overflow: "hidden" }} aria-busy={busy || needsDetail}>
             {geometry && currentPlot && currentPlot.valid > 0 && (
               <LazyChartPlot
                 editor={editor}
@@ -1501,7 +1591,9 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 previewing={previewKey !== null}
                 visible={visible}
                 editing={resizing || settingsOpen || pickerOpen || Boolean(slice || focused || drag.draft)}
-                enableHover={!settingsOpen && !slice && !resizing}
+                enableHover={!settingsOpen && !slice && !resizing && !needsDetail}
+                view={view}
+                onZoom={zoomEnabled && !settingsOpen && !zoomDisabled ? changeView : undefined}
                 avoid={focused?.inverted ? { left: 0, right: 1, bottom: 0, top: 1 } : bounds}
                 plotOffset={{ x: 4, y: 4 + headerHeight }}
               >
@@ -1555,6 +1647,20 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                     }
                     save={nameDrawing}
                   />
+                )}
+                {zoomEnabled && fullPlot && (
+                  <button
+                    type="button"
+                    className="kavla-scatter__button kavla-scatter__button--icon"
+                    aria-label="Zoom to drawing"
+                    title="Zoom to drawing"
+                    onClick={() => {
+                      const area = regions.find((r) => r.drawingId === focused.drawingId);
+                      if (area) changeView(zoomToDrawing(area, fullPlot.kind === "line"));
+                    }}
+                  >
+                    <ZoomIn size={14} aria-hidden />
+                  </button>
                 )}
               </div>
             )}
@@ -1633,17 +1739,17 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
               )
             )}
           </div>
-          {(!compact || ((firstRegion || exploredId) && canSelect)) && (
+          {(controlsHeight > 0 || ((firstRegion || exploredId) && canSelect)) && (
             <div
-              className={`kavla-scatter__footer${compact ? " kavla-chart__compact-footer" : ""}`}
-              style={{ height: compact ? undefined : controlsHeight }}
+              className={`kavla-scatter__footer${controlsHeight ? "" : " kavla-chart__compact-footer"}`}
+              style={{ height: controlsHeight || undefined }}
               onPointerDown={stopControlPointerDown}
             >
               <div className="kavla-scatter__status">
                 <span className="kavla-scatter__rows" title={rowTooltip ?? undefined}>
                   {currentPlot && (
                     <>
-                      <b>{currentPlot.total.toLocaleString()}</b> rows
+                      <b>{fullPlot?.total.toLocaleString()}</b> rows
                       {(firstRegion || exploredId) && canSelect && (
                         <span
                           className="kavla-scatter__selection"
@@ -1690,6 +1796,20 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                   colors={colors}
                   onColorChange={canEditChart ? changeGroupColor : undefined}
                 />
+              )}
+              {zoomEnabled && (
+                <button
+                  type="button"
+                  className="kavla-scatter__button kavla-chart__zoom-level"
+                  title="Reset zoom to 100%"
+                  aria-label={`Chart zoom ${zoomLabel}, reset to 100%`}
+                  disabled={zoomDisabled}
+                  onKeyDown={(event) => event.stopPropagation()}
+                  onDoubleClick={(event) => event.stopPropagation()}
+                  onClick={() => zoomed && changeView(fullView)}
+                >
+                  {zoomLabel}
+                </button>
               )}
             </div>
           )}
@@ -1887,14 +2007,14 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
             <div className="kavla-scatter__scales">
               <button
                 className="kavla-scatter__button"
-                disabled={!currentPlot || exporting}
+                disabled={!currentPlot || needsDetail || exporting}
                 onClick={() => void download("png")}
               >
                 Export PNG
               </button>
               <button
                 className="kavla-scatter__button"
-                disabled={!currentPlot || exporting}
+                disabled={!currentPlot || needsDetail || exporting}
                 onClick={() => void download("svg")}
               >
                 Export SVG

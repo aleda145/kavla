@@ -1,5 +1,8 @@
 import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
-import { atom, react, type Editor, type TLShapeId } from "tldraw";
+import { atom, react, useValue, type Editor, type TLShapeId } from "tldraw";
+import { useTldrawScrollArea } from "../../DataSource/useTldrawScrollArea";
+import { TldrawScrollAreaIndicator } from "../../DataSource/TldrawScrollAreaIndicator";
+import { chartZoom, zoomBy, type ChartZoom } from "./chart-zoom";
 import { ScatterMarks, type Mark } from "./ScatterMarks";
 import { ScatterTooltip } from "./ScatterTooltip";
 import { SeriesMarks } from "./SeriesMarks";
@@ -24,6 +27,8 @@ type Props = {
   editing: boolean;
   enableHover: boolean;
   plotOffset: Point;
+  view: ChartZoom;
+  onZoom?: (view: ChartZoom) => void;
   avoid?: ReturnType<typeof selectionBounds>;
   children: ReactNode;
 };
@@ -46,13 +51,51 @@ export function LazyChartPlot({
   editing,
   enableHover,
   plotOffset,
+  view,
+  onZoom,
   avoid,
   children,
 }: Props) {
   const [pointer] = useState(() => atom<Point | null>("chart hover pointer", null));
   const [hoverActive, setHoverActive] = useState(false);
   const hoverTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const canHover = visible && enableHover;
+  const canZoom = useValue("chart navigation", () => !!onZoom && visible && editor.getCurrentToolId() === "select", [
+    editor,
+    visible,
+    Boolean(onZoom),
+  ]);
+  const pan = useRef<{ start: Point; view: ChartZoom; pointerId: number } | null>(null);
+  const [panning, setPanning] = useState(false);
+  function position(event: { clientX: number; clientY: number }) {
+    const local = editor.getPointInShapeSpace(shapeId, editor.screenToPage({ x: event.clientX, y: event.clientY }));
+    return geometry.toAnalytical({ x: local.x - plotOffset.x, y: local.y - plotOffset.y });
+  }
+  const inside = ({ x, y }: Point) => x >= 0 && x <= 1 && y >= 0 && y <= 1;
+  const scroll = useTldrawScrollArea({
+    requireScrollable: false,
+    handleWheel(event) {
+      if (
+        !canZoom ||
+        !onZoom ||
+        pan.current ||
+        event.ctrlKey ||
+        event.metaKey ||
+        !event.deltaY ||
+        event.buttons ||
+        editor.inputs.isPanning ||
+        !editor.isIn("select.idle")
+      )
+        return false;
+      const point = position(event);
+      if (!inside(point)) return false;
+      const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
+      const delta = Math.min(300, Math.max(-300, event.deltaY * unit));
+      const next = zoomBy(view, Math.exp(-delta * 0.003), data.kind === "line", point);
+      if (next !== view) onZoom(next);
+      return true;
+    },
+  });
+  const canHover = visible && enableHover && !panning;
 
   useEffect(() => {
     if (!canHover) {
@@ -110,20 +153,61 @@ export function LazyChartPlot({
   const marksProps = { geometry, width, height, renderer, colors, highlighted, previewing, pixelRatio: zoom };
   return (
     <div
-      style={{ position: "absolute", inset: 0 }}
+      ref={canZoom ? scroll.ref : undefined}
+      style={{
+        position: "absolute",
+        inset: 0,
+        cursor: canZoom && view.k > 1 ? (panning ? "grabbing" : "grab") : undefined,
+      }}
+      onPointerDown={(event) => {
+        if (
+          !canZoom ||
+          !onZoom ||
+          view.k === 1 ||
+          event.button !== 0 ||
+          !event.isPrimary ||
+          editor.inputs.isPanning ||
+          !editor.isIn("select.idle")
+        )
+          return;
+        const start = position(event);
+        if (!inside(start)) return;
+        event.stopPropagation();
+        event.currentTarget.setPointerCapture(event.pointerId);
+        pan.current = { start, view, pointerId: event.pointerId };
+        setPanning(true);
+      }}
+      onPointerMove={(event) => {
+        if (!onZoom || event.pointerId !== pan.current?.pointerId) return;
+        event.stopPropagation();
+        const { start, view } = pan.current;
+        const point = position(event);
+        const x = view.x + (start.x - point.x) / view.k;
+        const y = view.y + (start.y - point.y) / view.k;
+        onZoom(chartZoom(x, y, view.k, data.kind === "line"));
+      }}
+      onPointerUp={(event) => {
+        if (event.pointerId === pan.current?.pointerId) event.stopPropagation();
+      }}
+      onLostPointerCapture={(event) => {
+        if (event.pointerId !== pan.current?.pointerId) return;
+        pan.current = null;
+        setPanning(false);
+      }}
       onPointerMoveCapture={move}
       onPointerUpCapture={move}
       onPointerLeave={clearHover}
       onPointerDownCapture={clearHover}
       onPointerCancel={clearHover}
     >
+      <TldrawScrollAreaIndicator indicator={scroll.indicator} action="Zoom" />
       {data.kind === "scatter" ? (
         <ScatterMarks {...marksProps} marks={data.marks} plan={data.plan} mask={mask} />
       ) : (
         <SeriesMarks {...marksProps} data={data} />
       )}
       {children}
-      {canHover && hoverActive && (
+      {canHover && hoverActive && !scroll.indicator.isVisible && (
         <ScatterTooltip
           pointer={pointer}
           editor={editor}

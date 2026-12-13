@@ -1,5 +1,5 @@
 import { Query, verbatim } from "@uwdata/mosaic-sql";
-import type { XKind } from "./chart-data.ts";
+import type { ChartData, XKind } from "./chart-data.ts";
 
 export type PlotInput = {
   source: string;
@@ -18,6 +18,7 @@ export type PlotInput = {
   width: number;
   columns: number;
   rows: number;
+  viewport?: Pick<ChartData, "x" | "y" | "groups">;
 };
 
 export const colorLimit = 8;
@@ -32,6 +33,13 @@ export function axisCoordinates(
   y: string,
   bounds = { xmin: "xmin", xmax: "xmax", ymin: "ymin", ymax: "ymax" }
 ) {
+  if (p.viewport) {
+    const [xmin, xmax] = p.viewport.x.domain;
+    const [ymin, ymax] = p.viewport.y.domain;
+    if (![xmin, xmax, ymin, ymax].every(Number.isFinite) || xmin >= xmax || ymin >= ymax)
+      throw new Error("Invalid zoom range.");
+    bounds = { xmin: String(xmin), xmax: String(xmax), ymin: String(ymin), ymax: String(ymax) };
+  }
   function coordinate(field: string, lo: string, hi: string, log: boolean) {
     const scale = (value: string) =>
       log ? `ln(CASE WHEN ${value} > 0 THEN ${value} END)` : `CAST((${value}) AS DOUBLE)`;
@@ -47,8 +55,8 @@ export function axisCoordinates(
   );
   const ny = coordinate(
     y,
-    p.includeZero ? `least(0, ${bounds.ymin})` : bounds.ymin,
-    p.includeZero ? `greatest(0, ${bounds.ymax})` : bounds.ymax,
+    p.includeZero && !p.viewport ? `least(0, ${bounds.ymin})` : bounds.ymin,
+    p.includeZero && !p.viewport ? `greatest(0, ${bounds.ymax})` : bounds.ymax,
     p.yLog
   );
   return { x, y: ny };
