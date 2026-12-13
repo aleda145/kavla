@@ -47,14 +47,14 @@ export function zoomedPlot(full: ChartData, view: ChartZoom, detail: { view: Cha
     a[axis] < b[axis] + 1 / b.k && b[axis] < a[axis] + 1 / a.k;
   const useDetail =
     detail && overlaps(view, detail.view, "x") && (full.kind === "line" || overlaps(view, detail.view, "y"));
-  const { marks, plan } =
+  const { marks, plan, inView } =
     detail?.view === view
       ? detail.data
       : useDetail
         ? previewZoom(detail.data, view, detail.view)
         : previewZoom(full, view);
   // Input totals, exclusions and legend identities describe the whole chart.
-  return { ...full, ...zoomAxes(full, view), marks, plan };
+  return { ...full, ...zoomAxes(full, view), marks, plan, inView };
 }
 
 // Reproject the last marks immediately while the new grid is being computed.
@@ -68,14 +68,17 @@ export function previewZoom(data: ChartData, view: ChartZoom, previous = fullVie
   const dx = density ? 0.5 / plan.columns : 0;
   const dy = density ? 0.5 / plan.rows : 0;
   const marks = [];
+  let visibleRows = 0;
   for (const mark of data.marks) {
     const x = (mark.x - left) * k;
     const y = (mark.y - bottom) * ky;
     // Keep line neighbors for segments that cross either edge.
     if (data.kind === "scatter" && (x < -dx || x > 1 + dx || y < -dy || y > 1 + dy)) continue;
+    if (x >= 0 && x <= 1 && y >= 0 && y <= 1) visibleRows += mark.count;
     marks.push({ ...mark, x, y });
   }
-  return { marks, plan };
+  // A previous detail query may only cover part of the new viewport.
+  return { marks, plan, inView: data.reduced || previous.k > 1 ? null : visibleRows };
 }
 
 // Saved outlines always use the full chart. Only the displayed copy moves with the viewport.

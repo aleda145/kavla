@@ -28,6 +28,8 @@ export type ChartData = {
   plan: ScatterPlan;
   total: number;
   valid: number;
+  // Source rows inside the axes. Unknown while previewing a reduced plot.
+  inView: number | null;
   lineBacktracks: boolean;
   excluded: number;
   kind: ChartKind;
@@ -312,6 +314,9 @@ export async function loadChartData(
     plan: { sql: String(plotQuery), mode: density ? "density" : "points", columns, rows },
     total,
     valid,
+    // Lines retain offscreen neighbors and omit intermediate points. Scatter
+    // already filters to the viewport before counting and binning.
+    inView: kind === "bar" ? marks.reduce((n, mark) => n + mark.count, 0) : Number(stats.in_window ?? valid),
     lineBacktracks,
     excluded,
     kind: kind as ChartKind,

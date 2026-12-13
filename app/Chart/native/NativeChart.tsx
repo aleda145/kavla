@@ -1336,8 +1336,19 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     .join(", ")})`;
   const numericColumns =
     source?.schema.filter((column) => isNumericColumn(column.type) || column.name === shape.props.y) ?? [];
+  const rowDetails: string[] = [];
+  if (currentPlot && zoomed) {
+    rowDetails.push(`${currentPlot.inView?.toLocaleString() ?? "…"} in view`);
+  }
+  if (canSelect && firstRegion) {
+    if (drag.draft && localCount === null) rowDetails.push(`${drag.action} selection…`);
+    else if (!selectionCurrent) rowDetails.push("Selection out of date");
+    else if (count === null) rowDetails.push("Counting…");
+    else if (count > 0) rowDetails.push(`${count.toLocaleString()} selected`);
+  }
+  const details = rowDetails.length ? ` (${rowDetails.join(", ")})` : "";
   const excluded = fullPlot?.excluded ?? 0;
-  let rowTooltip = fullPlot && `${fullPlot.total.toLocaleString()} rows`;
+  let rowTooltip = fullPlot && `${fullPlot.total.toLocaleString()} rows${details}`;
   if (fullPlot && excluded > 0) {
     const percent = (excluded / fullPlot.total).toLocaleString(undefined, {
       style: "percent",
@@ -1750,23 +1761,9 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                   {currentPlot && (
                     <>
                       <b>{fullPlot?.total.toLocaleString()}</b> rows
-                      {(firstRegion || exploredId) && canSelect && (
-                        <span
-                          className="kavla-scatter__selection"
-                          role="status"
-                          title="Source rows represented by the selection."
-                        >
-                          {" ("}
-                          {drag.draft && localCount === null
-                            ? `${drag.action} selection…`
-                            : !firstRegion
-                              ? "0 selected"
-                              : !selectionCurrent
-                                ? "Selection out of date"
-                                : count === null
-                                  ? "Counting…"
-                                  : `${count.toLocaleString()} selected`}
-                          {")"}
+                      {details && (
+                        <span className="kavla-scatter__selection" role="status">
+                          {details}
                         </span>
                       )}
                     </>
