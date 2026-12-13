@@ -261,7 +261,7 @@ export const ScatterAxes = memo(function ScatterAxes({
             .join(" ")}
         />
       ))}
-      {focused && handlersFor && nw && se && (
+      {focused && handlersFor && nw && se && nw.x <= se.x && nw.y <= se.y && (
         <g opacity={previewOutlines ? 0.15 : 1}>
           <DrawingHandles
             drawing={focused}

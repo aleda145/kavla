@@ -1,4 +1,4 @@
-import { group, scaleLinear, scaleLog, line, scaleBand } from "d3";
+import { group, scaleLinear, scaleLog, line, scaleBand, quadtree } from "d3";
 import {
   containsPoint,
   hasSelectableArea,
@@ -10,6 +10,7 @@ import {
   type BarKey,
   type ChartSelection,
   type Point,
+  type ScatterBounds,
   type SeriesSelection,
 } from "./selection.ts";
 import type { Mark } from "./ScatterMarks";
@@ -30,6 +31,45 @@ function barIndex(data: ChartData) {
   }
   barIndexes.set(data, index);
   return index;
+}
+
+// A rebinned cell can straddle two saved ranges with its midpoint in the gap.
+// Highlight overlapping cells. For individual points this is exact containment.
+function scatterHitTest(data: ChartData, boxes: ScatterBounds[]) {
+  const hit = (mark: Mark, [left, right, bottom, top]: ScatterBounds) => {
+    const [xmin, xmax, ymin, ymax] = mark.bounds!;
+    return xmax >= left && xmin <= right && ymax >= bottom && ymin <= top;
+  };
+  if (boxes.length <= 8) return (mark: Mark) => boxes.some((box) => hit(mark, box));
+
+  // The index holds cell centers. Include the half-cell around each search
+  // range, then check the actual data extrema to discard empty margins.
+  const density = data.plan.mode === "density";
+  const dx = density ? 0.5 / data.plan.columns : 0;
+  const dy = density ? 0.5 / data.plan.rows : 0;
+  const index = quadtree<Mark>()
+    .x((mark) => (density ? mark.x : normalize(mark.bounds![0], data.x)))
+    .y((mark) => (density ? mark.y : normalize(mark.bounds![2], data.y)))
+    .addAll(data.marks);
+  const selected = new Set<Mark>();
+  for (const box of boxes) {
+    const left = normalize(box[0], data.x) - dx,
+      right = normalize(box[1], data.x) + dx;
+    const bottom = normalize(box[2], data.y) - dy,
+      top = normalize(box[3], data.y) + dy;
+    index.visit((node, x0, y0, x1, y1) => {
+      if (x1 < left || x0 > right || y1 < bottom || y0 > top) return true;
+      if (!node.length) {
+        do {
+          if (hit(node.data, box)) selected.add(node.data);
+          if (!node.next) break;
+          node = node.next;
+        } while (true);
+      }
+      return false;
+    });
+  }
+  return (mark: Mark) => selected.has(mark);
 }
 
 export function chartHighlights(data: ChartData, regions: ChartSelection[], queryOption: string | null = null) {
@@ -64,7 +104,13 @@ export function chartHighlights(data: ChartData, regions: ChartSelection[], quer
     }
     return { outlines, marks };
   }
-  const brushes = candidates.map((area) => ({ hit: markHitTest(area), groupName: area.groupName }));
+  const brushes = candidates.map((area) => ({
+    hit:
+      area.series?.kind === "scatter" && area.series.boxes
+        ? scatterHitTest(data, area.series.boxes)
+        : markHitTest(area),
+    groupName: area.groupName,
+  }));
   // Capture membership in plot order during the hit test for incremental canvas updates.
   const mask = data.kind === "scatter" && queryOption === null ? new Uint8Array(data.marks.length) : undefined;
   const marks = new Set<Mark>();

@@ -17,9 +17,10 @@ const clamp = (value: number, min: number, max: number) => Math.min(Math.max(val
 
 type TldrawScrollAreaIndicatorProps = {
   indicator: TldrawScrollAreaIndicatorState;
+  action?: "Scroll" | "Zoom";
 };
 
-export function TldrawScrollAreaIndicator({ indicator }: TldrawScrollAreaIndicatorProps) {
+export function TldrawScrollAreaIndicator({ indicator, action = "Scroll" }: TldrawScrollAreaIndicatorProps) {
   const [isAnimating, setIsAnimating] = useState(false);
 
   useEffect(() => {
@@ -104,7 +105,7 @@ export function TldrawScrollAreaIndicator({ indicator }: TldrawScrollAreaIndicat
         }}
       >
         <span>Enable</span>
-        <span>Scroll</span>
+        <span>{action}</span>
       </div>
     </div>,
     document.body

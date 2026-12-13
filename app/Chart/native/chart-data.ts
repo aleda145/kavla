@@ -72,7 +72,14 @@ export async function loadChartData(
     schema: { name: string; type: string }[];
   },
   props: ChartShape["props"],
-  options: { xLog: boolean; yLog: boolean; width: number; height: number; chartCache?: ChartDataCache }
+  options: {
+    xLog: boolean;
+    yLog: boolean;
+    width: number;
+    height: number;
+    chartCache?: ChartDataCache;
+    viewport?: PlotInput["viewport"];
+  }
 ): Promise<ChartData> {
   const kind = props.chartType ?? "scatter";
   if (!["scatter", "line", "bar"].includes(kind))
@@ -115,7 +122,8 @@ export async function loadChartData(
     rawY,
     valueX,
     group: rawGroup ? `CAST(${rawGroup} AS VARCHAR)` : "NULL::VARCHAR",
-    integerGroup: !smallScatter && colorField && integer.test(colorField.type) ? rawGroup : undefined,
+    integerGroup:
+      !options.viewport && !smallScatter && colorField && integer.test(colorField.type) ? rawGroup : undefined,
     color: Boolean(props.color),
     xKind,
     xLog,
@@ -125,6 +133,7 @@ export async function loadChartData(
     width: options.width,
     columns,
     rows,
+    viewport: options.viewport,
   };
   let plotQuery: Query;
   let table: PlotTable;
@@ -159,7 +168,7 @@ export async function loadChartData(
   const valid = Number(stats.valid);
   const categoryCount = Number(stats.category_count);
   const density = kind === "scatter" && valid > pointBudget;
-  const x: Axis = {
+  const x: Axis = options.viewport?.x ?? {
     field: props.x,
     type: xLog ? "log" : "linear",
     domain:
@@ -173,7 +182,7 @@ export async function loadChartData(
             ? [1, 10]
             : [0, 1],
   };
-  const y: Axis = {
+  const y: Axis = options.viewport?.y ?? {
     field: yField,
     type: yLog ? "log" : "linear",
     domain: valid

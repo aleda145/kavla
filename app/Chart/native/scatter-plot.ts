@@ -114,7 +114,14 @@ function scatterMarks(p: PlotInput, ctes: string, mode: "density" | "points" | "
   const marks: string[] = [];
   const grouped = mode === "snapshot" && p.integerGroup ? groupedDensity(p, true) : null;
   if (p.color) {
-    ctes += grouped?.ctes ?? paletteCTEs();
+    // Keep the overview's color identities, including Other, when a rare group fills the viewport.
+    const palette = p.viewport?.groups.filter((g) => g !== undefined);
+    if (palette?.length) {
+      const values = palette.map((g, i) => `(${g === null ? "NULL::VARCHAR" : quoteSqlString(g)}, ${i + 1})`);
+      ctes += `, palette(g, color_id) AS (VALUES ${values.join(", ")})`;
+    } else {
+      ctes += grouped?.ctes ?? paletteCTEs();
+    }
     if (mode !== "points")
       ctes += `, density_input AS (
       SELECT visible.*, color_id FROM visible LEFT JOIN palette ON visible.g IS NOT DISTINCT FROM palette.g
@@ -152,7 +159,12 @@ function snapshotPlot(p: PlotInput) {
     categorical,
     groupCells
   );
-  const ctes = `WITH raw AS MATERIALIZED (SELECT ${rawX}, ${p.rawY} AS source_y, ${p.integerGroup ?? p.group} AS g FROM (${p.source}) s),
+  // Filter after the source's saved LIMIT and before materializing or binning.
+  const where = p.viewport
+    ? ` WHERE ${p.valueX} BETWEEN ${p.viewport.x.domain.join(" AND ")}
+        AND TRY_CAST(${p.rawY} AS DOUBLE) BETWEEN ${p.viewport.y.domain.join(" AND ")}`
+    : "";
+  const ctes = `WITH raw AS MATERIALIZED (SELECT ${rawX}, ${p.rawY} AS source_y, ${p.integerGroup ?? p.group} AS g FROM (${p.source}) s${where}),
     ${categorical ? `${categoryIDs},` : ""}
     observations AS NOT MATERIALIZED (SELECT raw.*, ${categorical ? "raw.label_x AS source_x," : ""} ${x} AS vx,
       TRY_CAST(source_y AS DOUBLE) AS vy FROM raw ${categorical ? categoryJoin : ""}),
@@ -252,7 +264,8 @@ export async function scatterPlot(
   colorField?: { name: string; type: string }
 ) {
   const tableName = typeof table === "string" ? table : table?.table;
-  const physical = tableName && p.xKind !== "category" ? await readOnlyTable(query, tableName, p.source, axes) : null;
+  const physical =
+    tableName && p.xKind !== "category" && !p.viewport ? await readOnlyTable(query, tableName, p.source, axes) : null;
   if (!physical) {
     const plot = snapshotPlot(p);
     const table = await query(plot);
