@@ -105,6 +105,7 @@ import {
 } from "./chart-data";
 import { LazyChartPlot } from "./LazyChartPlot";
 import {
+  commitDrawing,
   fullView,
   projectDrawing,
   scatterZoom,
@@ -130,7 +131,7 @@ import { chartRowsRelations, drawingQueryId, type ChartRowsRelation } from "../.
 import { chartSelectionInput, hasChartQueryDrafts, savedScatterTable, scatterSource } from "./source";
 import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
 import { ScatterAxes } from "./ScatterAxes";
-import { scatterEnclosure } from "./scatter-enclosure";
+import { matchesScatterBins, scatterCountPlan, scatterEnclosure } from "./scatter-enclosure";
 import { useVisualizationSession } from "./VisualizationProvider";
 
 const headerHeight = 42;
@@ -800,18 +801,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   );
   function bindDrawing(next: ChartSelection, useVisualMarks = true) {
     if (!source || !currentPlot || !fullPlot || !geometry) throw new Error("No plot for drawing.");
-    if (
-      zoomed &&
-      (needsDetail ||
-        currentPlot.approximate ||
-        next.inverted ||
-        next.polygon.some((p) => p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1))
-    ) {
-      // Use the source polygon for approximate bins and selections extending outside this view.
-      return areaOnPlot(projectDrawing(next, view, fullPlot, true), shape, fullPlot, geometry, source, false);
-    }
+    // A stroke can extend beyond the axes. Bind the bins we actually
+    // highlighted before projecting the outline back to the full chart.
     const bound = areaOnPlot(next, shape, currentPlot, geometry, source, useVisualMarks);
-    return projectDrawing(bound, view, fullPlot, true);
+    return commitDrawing(bound, view, fullPlot, currentPlot, refined, needsDetail);
   }
   function updateDrawing(next: ChartSelection, profile?: DrawingDragProfile) {
     if (
@@ -879,13 +872,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (!fullPlot || !selectionCurrent) return false;
     if (!fullPlot.reduced) return true;
     if (fullPlot.kind === "line") return fullPlot.marks.length === fullPlot.valid;
-    // A finer drawing may cut through an overview bin. Use the exact source count in that case.
-    return regions.every((region) => {
-      if (region.series?.kind !== "scatter" || !region.series.boxes) return false;
-      const saved = region.series.boxes;
-      const boxes = scatterEnclosure(fullPlot.marks, region);
-      return boxes.length === saved.length && boxes.every((box, i) => box.every((n, j) => n === saved[i][j]));
-    });
+    return regions.every((region) => matchesScatterBins(fullPlot, region));
   }, [fullPlot, selectionCurrent, regions]);
   const countAreas = drag.draft ? displayed : regions;
   const dragProfile = debugMode && drag.draft ? drag.profile : undefined;
@@ -904,7 +891,11 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       countMs: dragProfile ? performance.now() - afterHighlight : null,
     };
   }, [fullPlot, selectionCurrent, canCountMarks, countAreas, dragProfile, zoomed, drag.draft]);
-  const localCount = counted?.rows ?? null;
+  const cellCount = useMemo(
+    () => (fullPlot && selectionCurrent && !canCountMarks ? scatterCountPlan(fullPlot, regions) : null),
+    [fullPlot, selectionCurrent, canCountMarks, regions]
+  );
+  const localCount = counted?.rows ?? (!drag.draft && cellCount?.boundary.length === 0 ? cellCount.rows : null);
   const exactCount =
     queriedCount?.chartCache === chartCache && queriedCount.source === source && queriedCount.regions === regions
       ? queriedCount.rows
@@ -915,7 +906,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     return displayed.flatMap((area) => {
       const boxes =
         area === drag.draft || area === hoveredSelection
-          ? scatterEnclosure(currentPlot.marks, area)
+          ? scatterEnclosure(currentPlot.marks, area, currentPlot.approximate ? currentPlot.zoomGrid?.marks : undefined)
           : area.series?.kind === "scatter" && area.series.boxes;
       return boxes && boxes.length ? [{ drawingId: area.drawingId, boxes }] : [];
     });
@@ -1164,16 +1155,34 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (readyForDrawings) return registerChartLasso(editor, shape.id, (drawing, mode) => targetDrawing(drawing, mode));
   }, [editor, shape.id, readyForDrawings, width, height]);
 
+  // A new drawing can split overview bins but still match the displayed
+  // bins exactly. Keep that count when the user zooms away.
+  const countZoomedBins = useEffectEvent(() => {
+    if (!zoomed || needsDetail || currentPlot?.kind !== "scatter" || !placed.length) return null;
+    if (!placed.every((area) => matchesScatterBins(currentPlot, area))) return null;
+    const inverted = placed.some((area) => area.series?.kind === "scatter" && area.series.excludeBoxes);
+    if (inverted && currentPlot.inView === null) return null;
+    let rows = inverted ? currentPlot.valid - currentPlot.inView! : 0;
+    const { marks } = chartHighlights(currentPlot, placed);
+    if (marks) for (const mark of marks) rows += mark.count;
+    return rows;
+  });
   const loadSelectionCount = useCallback(
     (signal: AbortSignal) => {
       if (!source || !selectionCurrent || !selectionInputSQL) return;
-      if (canCountMarks || exactCount !== null) {
+      if (canCountMarks || cellCount?.boundary.length === 0 || exactCount !== null) {
+        setSelectionError(null);
+        return;
+      }
+      const local = countZoomedBins();
+      if (local !== null) {
+        setQueriedCount({ chartCache, source, regions, rows: local });
         setSelectionError(null);
         return;
       }
       // Omitted observations and partially selected legacy bins require an exact source count.
       const load = () =>
-        coordinator.query(selectionCountSQL(selectionInputSQL, regions), {
+        coordinator.query(selectionCountSQL(selectionInputSQL, regions, cellCount?.boundary), {
           cache: false,
           priority: Priority.High,
           signal,
@@ -1181,7 +1190,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       return withResultView(load, source.id, editor, runRemoteQuery, () => !signal.aborted).then(
         (table) => {
           if (!signal.aborted) {
-            setQueriedCount({ chartCache, source, regions, rows: Number(table.toArray()[0].count) });
+            const rows = (cellCount?.rows ?? 0) + Number(table.toArray()[0].count);
+            setQueriedCount({ chartCache, source, regions, rows });
             setSelectionError(null);
           }
         },
@@ -1199,6 +1209,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       selectionInputSQL,
       selectionCurrent,
       canCountMarks,
+      cellCount,
       chartCache,
       exactCount,
     ]
@@ -1461,7 +1472,18 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       chartAreaValue(editor, shape) !== areaValue
     )
       return;
-    const inverted = bindDrawing({ ...focused, inverted: !focused.inverted });
+    const original = regions.find((r) => r.drawingId === focused.drawingId);
+    const inverted =
+      original?.version === 2 &&
+      original.series.kind === "scatter" &&
+      original.series.boxes &&
+      original.series.xKind !== "category"
+        ? {
+            ...original,
+            inverted: !original.inverted,
+            series: { ...original.series, excludeBoxes: !original.series.excludeBoxes },
+          }
+        : bindDrawing({ ...focused, inverted: !focused.inverted });
     editor.markHistoryStoppingPoint("invert chart drawing");
     setChartArea(
       editor,
