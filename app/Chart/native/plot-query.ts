@@ -18,6 +18,7 @@ export type PlotInput = {
   width: number;
   columns: number;
   rows: number;
+  approx?: boolean;
   viewport?: Pick<ChartData, "x" | "y" | "groups"> & { density?: boolean };
 };
 

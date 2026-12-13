@@ -211,7 +211,7 @@ export const ScatterTooltip = memo(function ScatterTooltip({
         <div ref={tooltipRef} role="tooltip" className="kavla-scatter__tooltip" style={position}>
           <strong>
             {plan.mode === "density"
-              ? `${mark.count.toLocaleString()} ${mark.count === 1 ? "row" : "rows"} in bin`
+              ? `${data.approximate ? "≈" : ""}${mark.count.toLocaleString()} ${mark.count === 1 ? "row" : "rows"} in bin`
               : data.kind === "bar"
                 ? `Bar · ${mark.count.toLocaleString()} ${mark.count === 1 ? "row" : "rows"}`
                 : "Point"}
@@ -250,7 +250,8 @@ export const ScatterTooltip = memo(function ScatterTooltip({
               {mark.groups.slice(0, 5).map((group) => (
                 <p key={JSON.stringify(group.key) ?? "other"}>
                   <i className="kavla-chart__swatch" style={{ background: groupColor(group.key, colors) }} />
-                  {groupLabel(group.key)}: {Number(group.count).toLocaleString()}
+                  {groupLabel(group.key)}: {data.approximate ? "≈" : ""}
+                  {Number(group.count).toLocaleString()}
                 </p>
               ))}
               {mark.groups.length > 5 && <p>+{mark.groups.length - 5} more groups</p>}

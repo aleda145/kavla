@@ -1,4 +1,5 @@
 import type { ChartData } from "./chart-data.ts";
+import type { Mark } from "./ScatterMarks";
 import { normalize, type Axis, type ChartSelection, type Point } from "./selection.ts";
 import { selectionBounds } from "./geometry.ts";
 import { pointBudget } from "./planner.ts";
@@ -38,6 +39,55 @@ export function zoomAxes(data: ChartData, view: ChartZoom) {
     return { ...a, domain: [value(start), value(start + 1 / view.k)] };
   };
   return { x: axis(data.x, view.x), y: data.kind === "line" ? data.y : axis(data.y, view.y) };
+}
+
+// The overview grid aligns exactly with its subdivisions. For an arbitrary
+// viewport, assign each fine cell to the midpoint of its observed range.
+export function mergeScatterCells(data: ChartData, fine: Mark[], x = data.x, y = data.y) {
+  const cells = new Map<number, Mark>();
+  const overview = x === data.x && y === data.y;
+  // A folded cache can be coarser than the requested grid. Widen the
+  // displayed bins instead of leaving artificial gaps between their centers.
+  const span = normalize(x.domain[1], data.x) - normalize(x.domain[0], data.x);
+  const resolution = Math.min(1, span * (data.zoomGrid?.scale ?? 1));
+  const columns = Math.max(1, Math.round(data.plan.columns * resolution));
+  const rows = Math.max(1, Math.round(data.plan.rows * resolution));
+  let inView = 0;
+  for (const mark of fine) {
+    const [left, right, bottom, top] = mark.bounds!;
+    if (right < x.domain[0] || left > x.domain[1] || top < y.domain[0] || bottom > y.domain[1]) continue;
+    const nx = overview ? mark.x : (normalize(left, x) + normalize(right, x)) / 2;
+    const ny = overview ? mark.y : (normalize(bottom, y) + normalize(top, y)) / 2;
+    if (nx < 0 || nx > 1 || ny < 0 || ny > 1) continue;
+    const col = Math.min(columns - 1, Math.floor(nx * columns));
+    const row = Math.min(rows - 1, Math.floor(ny * rows));
+    const index = row * columns + col;
+    let cell = cells.get(index);
+    if (!cell) {
+      cell = { x: (col + 0.5) / columns, y: (row + 0.5) / rows, count: 0, bounds: [left, right, bottom, top] };
+      cells.set(index, cell);
+    }
+    inView += mark.count;
+    cell.count += mark.count;
+    const bounds = cell.bounds!;
+    bounds[0] = Math.min(bounds[0], left);
+    bounds[1] = Math.max(bounds[1], right);
+    bounds[2] = Math.min(bounds[2], bottom);
+    bounds[3] = Math.max(bounds[3], top);
+    if (mark.groups) {
+      cell.groups ??= [];
+      for (const group of mark.groups) {
+        const existing = cell.groups.find((g) => g.key === group.key);
+        if (existing) existing.count += group.count;
+        else cell.groups.push({ ...group });
+      }
+    }
+  }
+  const marks = [...cells.values()];
+  for (const mark of marks) {
+    mark.groups?.sort((a, b) => data.groups.indexOf(a.key) - data.groups.indexOf(b.key));
+  }
+  return { marks, inView, plan: { ...data.plan, columns, rows } };
 }
 
 // A density cell stores the actual extrema of its rows. Only reuse it if
@@ -88,6 +138,17 @@ export function scatterZoom(full: ChartData, view: ChartZoom, previous?: ChartDa
   const density = inside > pointBudget;
   const inView = clipped ? null : inside;
   const reuse = !clipped && !split && (density || inside === 0 || mode === "points");
+  if (!reuse && data.zoomGrid) {
+    const span = normalize(x.domain[1], data.x) - normalize(x.domain[0], data.x);
+    if (span + 1e-12 >= 1 / Math.max(2, data.zoomGrid.scale)) {
+      const merged = mergeScatterCells(data, data.zoomGrid.marks, x, y);
+      // Sparse windows still get individual points with original labels.
+      if (merged.inView > pointBudget) {
+        const plot = { ...full, x, y, ...merged, approximate: true };
+        return { plot, density: true, inView: merged.inView };
+      }
+    }
+  }
   const plan = inside === 0 ? { ...data.plan, mode: "points" as const } : data.plan;
   const plot = reuse ? { ...full, x, y, marks, plan, inView } : null;
   return { plot, density, inView };

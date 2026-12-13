@@ -15,6 +15,32 @@ import {
   type PlotInput,
 } from "./plot-query.ts";
 
+export const zoomGridScale = 4;
+
+// Keep the full resolution on sparse plots. If the fine grid would exceed
+// the normal 256 × 256 cell budget, merge adjacent cells before Arrow export.
+// Only the aggregated cells are buffered. Points always fit the budget.
+function scatterQuery(ctes: string, p: PlotInput, marks: string, options: Parameters<typeof plotQuery>[3]) {
+  const maxCells = 256 * 256;
+  if (!p.approx || p.columns * p.rows <= maxCells) return plotQuery(ctes, p, marks, options);
+  const divisor = (p.columns * p.rows) / 4 <= maxCells ? 2 : zoomGridScale;
+  const columns = p.columns / divisor;
+  const rows = p.rows / divisor;
+  const colors = p.color
+    ? Object.keys(densityColorCounts(false))
+        .map((key) => `, sum(${key})::BIGINT AS ${key}`)
+        .join("")
+    : "";
+  ctes += `, fine AS MATERIALIZED (${marks}), grid AS (SELECT count(*) > ${maxCells} AS fold FROM fine)`;
+  const bounded = `SELECT fine.*, 1 AS divisor FROM fine, grid WHERE NOT fold
+    UNION ALL BY NAME
+    SELECT ${divisor} AS divisor, (floor(nx * ${columns}) + 0.5) / ${columns} AS nx,
+      (floor(ny * ${rows}) + 0.5) / ${rows} AS ny, sum("count")::BIGINT AS "count",
+      min(x_min) AS x_min, max(x_max) AS x_max, min(y_min) AS y_min, max(y_max) AS y_max${colors}
+    FROM fine, grid WHERE fold GROUP BY ALL`;
+  return plotQuery(ctes, p, bounded, options);
+}
+
 function densityColorCounts(grouped: boolean) {
   const colorCounts: Record<string, ReturnType<typeof verbatim>> = {};
   for (let id = 1; id <= colorLimit; id++) {
@@ -73,7 +99,7 @@ function integerDensity(p: PlotInput, ctes: string, axis: "x" | "y", position: {
   const ny = axis === "y" ? keyBin : "bin";
   const marks = `SELECT count, x_min, x_max, y_min, y_max,
     NULL::BIGINT AS ord, ((${nx}) + 0.5) / ${p.columns} AS nx, ((${ny}) + 0.5) / ${p.rows} AS ny FROM cells`;
-  return plotQuery(ctes, p, marks, { separateStats: true });
+  return scatterQuery(ctes, p, marks, { separateStats: true });
 }
 
 function groupedDensity(p: PlotInput, snapshot: boolean) {
@@ -134,7 +160,8 @@ function scatterMarks(p: PlotInput, ctes: string, mode: "density" | "points" | "
   }
   if (mode !== "points") marks.push(String(densityMarks(p.columns, p.rows, p.color, mode === "snapshot")));
   if (grouped) marks.push(grouped.marks);
-  return plotQuery(ctes, p, marks.join(" UNION ALL BY NAME "), {
+  const buildQuery = mode === "points" ? plotQuery : scatterQuery;
+  return buildQuery(ctes, p, marks.join(" UNION ALL BY NAME "), {
     separateStats: mode !== "snapshot",
     stats: grouped ? " EXCLUDE (group_cells)" : "",
   });
@@ -358,7 +385,7 @@ export async function scatterPlot(
     (await canGroupDensity(query, physical.source, stamp, p, Number(stats.valid), colorField))
   ) {
     const grouped = groupedDensity(p, false);
-    plot = plotQuery(ctes + grouped.ctes, p, grouped.marks, { separateStats: true });
+    plot = scatterQuery(ctes + grouped.ctes, p, grouped.marks, { separateStats: true });
   } else {
     plot = scatterMarks(p, ctes, mode);
   }
