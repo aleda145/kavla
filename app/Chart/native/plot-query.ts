@@ -18,7 +18,7 @@ export type PlotInput = {
   width: number;
   columns: number;
   rows: number;
-  viewport?: Pick<ChartData, "x" | "y" | "groups">;
+  viewport?: Pick<ChartData, "x" | "y" | "groups"> & { density?: boolean };
 };
 
 export const colorLimit = 8;

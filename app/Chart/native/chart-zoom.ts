@@ -1,6 +1,7 @@
 import type { ChartData } from "./chart-data.ts";
-import type { Axis, ChartSelection, Point } from "./selection.ts";
+import { normalize, type Axis, type ChartSelection, type Point } from "./selection.ts";
 import { selectionBounds } from "./geometry.ts";
+import { pointBudget } from "./planner.ts";
 
 // Origin and span are fractions of the original scales, including for log axes.
 export type ChartZoom = { x: number; y: number; k: number };
@@ -37,6 +38,59 @@ export function zoomAxes(data: ChartData, view: ChartZoom) {
     return { ...a, domain: [value(start), value(start + 1 / view.k)] };
   };
   return { x: axis(data.x, view.x), y: data.kind === "line" ? data.y : axis(data.y, view.y) };
+}
+
+// A density cell stores the actual extrema of its rows. Only reuse it if
+// every row lands in the same new cell, without clipping or merging bins.
+export function scatterZoom(full: ChartData, view: ChartZoom, previous?: ChartData) {
+  const { x, y } = zoomAxes(full, view);
+  const covers = (a: Axis, b: Axis) => a.domain[0] <= b.domain[0] && a.domain[1] >= b.domain[1];
+  const data = previous && covers(previous.x, x) && covers(previous.y, y) ? previous : full;
+  const { columns, rows, mode } = data.plan;
+  const bin = (v: number, axis: Axis, size: number) =>
+    Math.min(size - 1, Math.max(0, Math.floor(normalize(v, axis) * size)));
+  const occupied = new Set<number>();
+  const marks: ChartData["marks"] = [];
+  const y0 = normalize(y.type === "log" ? y.domain[0] : 0, y);
+  let inside = 0;
+  let clipped = false;
+  let split = false;
+  for (const mark of data.marks) {
+    if (!mark.bounds) throw new Error("Missing scatter mark bounds.");
+    const [left, right, bottom, top] = mark.bounds;
+    if (right < x.domain[0] || left > x.domain[1] || top < y.domain[0] || bottom > y.domain[1]) continue;
+    if (left < x.domain[0] || right > x.domain[1] || bottom < y.domain[0] || top > y.domain[1]) {
+      clipped = true;
+      continue;
+    }
+    inside += mark.count;
+    if (clipped || split) continue;
+    if (mode === "points") {
+      marks.push({ ...mark, x: normalize(left, x), y: normalize(bottom, y), y0 });
+      continue;
+    }
+    const col = bin(left, x, columns);
+    const row = bin(bottom, y, rows);
+    const index = row * columns + col;
+    if (col !== bin(right, x, columns) || row !== bin(top, y, rows) || occupied.has(index)) {
+      split = true;
+      continue;
+    }
+    occupied.add(index);
+    const cell = { ...mark, x: (col + 0.5) / columns, y: (row + 0.5) / rows };
+    // Zoom queries assign color IDs in legend order. The overview uses frequency.
+    if (cell.groups)
+      cell.groups = [...cell.groups].sort((a, b) => full.groups.indexOf(a.key) - full.groups.indexOf(b.key));
+    marks.push(cell);
+  }
+  // Whole cells alone can prove that point labels won't be needed, even
+  // when the viewport clips other cells and the exact count is pending.
+  const density = inside > pointBudget;
+  const inView = clipped ? null : inside;
+  const reuse = !clipped && !split && (density || inside === 0 || mode === "points");
+  const plan = inside === 0 ? { ...data.plan, mode: "points" as const } : data.plan;
+  const plot = reuse ? { ...full, x, y, marks, plan, inView } : null;
+  return { plot, density, inView };
 }
 
 export function zoomedPlot(full: ChartData, view: ChartZoom, detail: { view: ChartZoom; data: ChartData } | null) {
