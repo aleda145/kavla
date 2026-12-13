@@ -22,6 +22,10 @@
 .kavla-chart__order-source {
   max-width: 65%;
 }
+.kavla-chart__plot-controls + .kavla-chart__order-source {
+  min-width: 0;
+  flex-shrink: 1;
+}
 .kavla-chart__order-source span {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -353,6 +357,31 @@
 }
 .kavla-scatter__message > strong {
   display: block;
+}
+.kavla-chart__plot-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.kavla-chart__plot-controls button {
+  pointer-events: auto;
+  touch-action: none;
+  color: #000;
+  background: #ffedd5;
+}
+.kavla-chart__plot-controls button:hover {
+  background: #fed7aa;
+}
+.kavla-scatter__message .kavla-chart__plot-controls {
+  flex-direction: column;
+  gap: 12px;
+}
+.kavla-scatter__message .kavla-chart__plot-controls button {
+  height: 36px;
+  padding: 0 16px;
+  font-size: 12px;
 }
 .kavla-chart__error-footer {
   margin: 4px -4px 0;

@@ -1,4 +1,5 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import type { CSSProperties, ReactNode } from "react";
+import { ElapsedTime } from "../util/ElapsedTime";
 import { ErrorPanel } from "../util/ErrorPanel";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { getErrorMessage } from "../util/error-message";
@@ -16,20 +17,6 @@ const footerStyle: CSSProperties = {
   borderBottomLeftRadius: 8,
   borderBottomRightRadius: 8,
 };
-
-function Timer({ startTime }: { startTime: number }) {
-  const [time, setTime] = useState(Date.now());
-
-  useEffect(() => {
-    const interval = setInterval(() => setTime(Date.now()), 100);
-    return () => {
-      clearInterval(interval);
-    };
-  }, []);
-
-  const elapsed = (time - startTime) / 1000;
-  return <span>{elapsed.toFixed(1)}s</span>;
-}
 
 export function SQLTextAreaFooter({ shape, estimate }: { shape: SQLTextAreaShape; estimate?: ReactNode }) {
   const running = shape.props.isRunning && shape.props.queryStartTime !== null;
@@ -58,7 +45,7 @@ export function SQLTextAreaFooter({ shape, estimate }: { shape: SQLTextAreaShape
             <span title={stats?.runnerName}>
               {running ? (
                 <>
-                  Running · <Timer startTime={shape.props.queryStartTime!} />
+                  Running · <ElapsedTime startTime={shape.props.queryStartTime!} />
                 </>
               ) : stats ? (
                 <>

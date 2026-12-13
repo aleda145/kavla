@@ -24,9 +24,11 @@ import {
   Spline,
   Tag,
   Lasso,
+  Play,
   ScatterChart,
   Settings2,
   Search,
+  Square,
   X,
   LineChart,
   BarChart3,
@@ -59,6 +61,7 @@ import { queryActionButtonClass } from "../../SQLTextArea/SQLTextAreaActionBar";
 import { SQL_RESULT_BUTTON_CLASS } from "../../SQLResultArea/sql-result-area-styles";
 import { setSQLResultSort } from "../../SQLResultArea/sql-result-sorting";
 import { executeSQLShape } from "../../SQLTextArea/executeSQLShape";
+import { ElapsedTime } from "../../util/ElapsedTime";
 import { toValidSqlName } from "../../util/sql";
 import { getUniqueName } from "../../util/getUniqueName";
 import { createLinkedQuery } from "../../SQLTextArea/createLinkedQuery";
@@ -182,7 +185,7 @@ async function withResultView<T>(
   }
 }
 
-// Visibility gates dispatch. Only changed inputs or unmounting invalidate an in-flight request.
+// Visibility gates dispatch. Keep in-flight requests alive when panning away.
 function useChartRequest(visible: boolean, start: (signal: AbortSignal) => Promise<void> | undefined) {
   const pending = useRef<{ controller: AbortController; done: Promise<void> } | null>(null);
   useEffect(() => {
@@ -376,8 +379,9 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   );
   const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<Error | null>(null);
-  const [loadingPlot, setLoadingPlot] = useState(false);
-  const busy = source === null || loadingPlot;
+  const [plotStatus, setPlotStatus] = useState<{ startTime: number } | "cancelled" | null>(null);
+  const plotCancelled = plotStatus === "cancelled";
+  const busy = source === null || (plotStatus !== null && !plotCancelled);
   const [queriedCount, setQueriedCount] = useState<{
     chartCache: ChartDataCache;
     source: NonNullable<typeof source>;
@@ -432,16 +436,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     (signal: AbortSignal) => {
       setError(null);
       if (!source || !hasAxes) {
-        setLoadingPlot(false);
         setLoaded(null);
         return;
       }
-      if (resizing || plotReady) {
-        setLoadingPlot(false);
-        return;
-      }
+      if (resizing || plotReady) return;
       const query: ChartQuery = (sql) => coordinator.queryPlot(sql, signal);
-      setLoadingPlot(true);
+      setPlotStatus({ startTime: Date.now() });
       return (async () => {
         const scatterTable =
           kind === "scatter" && shape.props.limit === null ? savedScatterTable(editor, source.id) : undefined;
@@ -463,12 +463,20 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           }
         })
         .finally(() => {
-          if (!signal.aborted) setLoadingPlot(false);
+          if (!signal.aborted) setPlotStatus(null);
         });
     },
     [coordinator, chartCache, requestKey, resizing, queryWidth, queryHeight, plotReady]
   );
-  const pendingPlot = useChartRequest(visible, loadPlot);
+  // A stopped plot stays stopped across viewport changes until its inputs change or the user retries.
+  useEffect(() => setPlotStatus(null), [loadPlot]);
+  const pendingPlot = useChartRequest(visible && !plotCancelled, loadPlot);
+  function cancelPlot() {
+    if (!pendingPlot.current) return;
+    pendingPlot.current.controller.abort();
+    pendingPlot.current = null;
+    setPlotStatus("cancelled");
+  }
 
   const { runRemoteQuery } = data;
   const [columnStats, setColumnStats] = useState<{
@@ -1175,7 +1183,34 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   let plotMessage: string | null = null;
   if (currentPlot?.total === 0) plotMessage = "No rows returned.";
   else if (currentPlot && !currentPlot.valid) plotMessage = "No rows can be plotted with these axes and scales.";
-  else if (source && hasAxes && !currentPlot) plotMessage = "Plotting…";
+  const plotControls = visible && plotStatus && (
+    <div
+      className="kavla-chart__plot-controls"
+      onPointerDown={stopControlPointerDown}
+      onKeyDown={(event) => event.stopPropagation()}
+      onDoubleClick={(event) => event.stopPropagation()}
+    >
+      <span>
+        <span role="status">{plotCancelled ? "Plot cancelled" : currentPlot ? "Updating" : "Plotting"}</span>
+        {!plotCancelled && (
+          <>
+            {" · "}
+            <ElapsedTime key={plotStatus.startTime} startTime={plotStatus.startTime} />
+          </>
+        )}
+      </span>
+      <button
+        type="button"
+        className="kavla-scatter__button"
+        title={plotCancelled ? "Plot again" : "Cancel plot"}
+        aria-label={plotCancelled ? "Plot again" : "Cancel plot"}
+        onClick={plotCancelled ? () => setPlotStatus(null) : cancelPlot}
+      >
+        {plotCancelled ? <Play size={16} aria-hidden /> : <Square size={16} aria-hidden />}
+        <span className="kavla-control-label">{plotCancelled ? "Plot again" : "Stop"}</span>
+      </button>
+    </div>
+  );
   const chartNotice =
     selectionError || saved.error || columnStatsError || (currentPlot?.valid ? failure?.message : null);
   const autoRenderer = useMemo(() => {
@@ -1427,6 +1462,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         <strong className="kavla-scatter__title" title={shape.props.name}>
           {shape.props.name}
         </strong>
+        {currentPlot && plotControls}
         {currentPlot?.lineBacktracks && canEditSource && (
           <button
             type="button"
@@ -1587,6 +1623,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 limit={shape.props.limit}
                 onApply={updateProps}
               />
+            ) : !currentPlot && plotControls ? (
+              <div className="kavla-scatter__message">{plotControls}</div>
             ) : (
               plotMessage && (
                 <div role="status" className="kavla-scatter__message">
@@ -1627,7 +1665,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                       )}
                     </>
                   )}
-                  {currentPlot && busy && " · Updating…"}
                 </span>
                 {!compact && currentPlot?.plan.mode === "density" && (
                   <span
