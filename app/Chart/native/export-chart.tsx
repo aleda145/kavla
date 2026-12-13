@@ -89,7 +89,9 @@ export async function exportNativeChart(
             ? ` · ${chartYLabel(data)} per category`
             : data.reduced
               ? data.kind === "scatter"
-                ? " · density bins"
+                ? data.approximate
+                  ? " · approximate density bins"
+                  : " · density bins"
                 : " · extrema preserved"
               : ""}
         </text>

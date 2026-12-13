@@ -6,7 +6,8 @@ import type { decodeIPC } from "@uwdata/mosaic-core";
 import type { Query } from "@uwdata/mosaic-sql";
 import { barPlot, maxBars } from "./bar-plot.ts";
 import { linePlot } from "./line-plot.ts";
-import { scatterPlot, type ScatterTable } from "./scatter-plot.ts";
+import { scatterPlot, zoomGridScale, type ScatterTable } from "./scatter-plot.ts";
+import { mergeScatterCells } from "./chart-zoom.ts";
 import type { PlotInput } from "./plot-query.ts";
 
 export class RepeatedBarKeysError extends Error {}
@@ -25,6 +26,8 @@ export type ChartData = {
   x: Axis;
   y: Axis;
   marks: Mark[];
+  zoomGrid?: { marks: Mark[]; scale: number };
+  approximate?: boolean;
   plan: ScatterPlan;
   total: number;
   valid: number;
@@ -80,6 +83,7 @@ export async function loadChartData(
     width: number;
     height: number;
     chartCache?: ChartDataCache;
+    approx?: boolean;
     viewport?: PlotInput["viewport"];
   }
 ): Promise<ChartData> {
@@ -111,6 +115,8 @@ export async function loadChartData(
   const eligible = `isfinite(vx) AND isfinite(vy)${xLog ? " AND vx > 0" : ""}${yLog ? " AND vy > 0" : ""}`;
   const columns = Math.max(1, Math.min(256, Math.floor(options.width / 4)));
   const rows = Math.max(1, Math.min(256, Math.floor(options.height / 4)));
+  const approx = options.approx && kind === "scatter" && xKind !== "category";
+  const scale = approx ? zoomGridScale : 1;
   // The recorded row count is only a planning hint. The SQL checks the current snapshot.
   const smallScatter =
     kind === "scatter" && Math.min(source.rowCount ?? Infinity, props.limit ?? Infinity) <= pointBudget;
@@ -133,8 +139,9 @@ export async function loadChartData(
     includeZero,
     eligible,
     width: options.width,
-    columns,
-    rows,
+    columns: columns * scale,
+    rows: rows * scale,
+    approx,
     viewport: options.viewport,
   };
   let plotQuery: Query;
@@ -203,6 +210,7 @@ export async function loadChartData(
   const lineBacktracks = stats.line_backtracks === true;
   const cacheKey = JSON.stringify([
     kind,
+    scale,
     barAggregation,
     stacked,
     props.color,
@@ -327,6 +335,11 @@ export async function loadChartData(
     barAggregation,
     reduced: density || (kind === "line" && valid > pointBudget),
   };
+  if (approx && density) {
+    const divisor = Number(table.getChild("divisor")?.get(start) ?? 1);
+    data.zoomGrid = { marks, scale: scale / divisor };
+    if (scale > divisor) data.marks = mergeScatterCells(data, marks).marks;
+  }
   options.chartCache?.set(table, { key: cacheKey, data });
   return data;
 }

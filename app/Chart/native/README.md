@@ -12,6 +12,8 @@ The chart previews existing marks immediately. After 150 ms without movement, re
 
 Scatter zoom checks the data bounds of cached cells first. Empty views, views inside a previously loaded set of points, and grids that can reuse whole cells need no query. If the cells entirely inside the view already contain more than 10,000 rows, DuckDB can aggregate directly into the new grid and the chart sums the bin counts. Otherwise the snapshot query determines whether to return points or bins. The footer shows visible source rows while zoomed and counts selected rows across the whole chart.
 
+**Options → Approx** is off by default. For continuous scatter plots it requests a grid with four subdivisions per axis in each display bin. DuckDB merges neighboring cells if more than 65,536 cells are occupied. The overview combines aligned cells exactly. For nearby dense views the chart can place each cached cell by the midpoint of its observed bounds, including its color counts. **≈** marks estimated counts. Deep zooms and sparse windows can still request fresh data. Selections drawn on an estimated view use the outline against source rows. The chart saves the preference in `meta.nativeApprox` and keeps the grid in memory.
+
 Editable charts save the settled view in optional `meta.nativeZoom` alongside the source and axis identity. Drawings remain in full-chart coordinates. Zooming preserves their stored bounds, linked SQL and selected row count, including rows outside the view. A drawing made at higher resolution can split an overview bin, in which case the chart counts the original rows in DuckDB.
 
 ## Data and semantics

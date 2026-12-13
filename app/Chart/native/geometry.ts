@@ -45,8 +45,10 @@ function scatterHitTest(data: ChartData, boxes: ScatterBounds[]) {
   // The index holds cell centers. Include the half-cell around each search
   // range, then check the actual data extrema to discard empty margins.
   const density = data.plan.mode === "density";
-  const dx = density ? 0.5 / data.plan.columns : 0;
-  const dy = density ? 0.5 / data.plan.rows : 0;
+  // Reprojected fine cells may straddle a displayed bin edge.
+  const margin = data.approximate ? 1.5 : 0.5;
+  const dx = density ? margin / data.plan.columns : 0;
+  const dy = density ? margin / data.plan.rows : 0;
   const index = quadtree<Mark>()
     .x((mark) => (density ? mark.x : normalize(mark.bounds![0], data.x)))
     .y((mark) => (density ? mark.y : normalize(mark.bounds![2], data.y)))

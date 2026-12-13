@@ -43,7 +43,9 @@ import {
   readGroupColorOverrides,
   type GroupColors,
 } from "./appearance";
+import "../../Knob/knob.css";
 import "./native-scatter.css";
+import { getColumnTypeColor } from "../../util/column-colors";
 import { Priority } from "@uwdata/mosaic-core";
 import { barAggregationLabels, type ChartShape } from "../chart-shape-types";
 import { ChartSelect } from "../ChartSelect";
@@ -380,6 +382,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     height = Math.max(1, shape.props.h - headerHeight - controlsHeight - axisBarHeight - 8);
   const xLog = shape.meta.nativeXLog === true && xKind === "number",
     yLog = shape.meta.nativeYLog === true && kind !== "bar";
+  const canApprox = kind === "scatter" && xKind !== "category";
+  const approx = canApprox && shape.meta.nativeApprox === true;
   // Plan for the widest plot so toggling toolbar labels only reprojects the existing marks.
   const queryWidth = Math.max(1, innerWidth - iconBarWidth - 90);
   const queryHeight = Math.max(1, height - 64);
@@ -437,6 +441,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     shape.props.limit,
     xLog,
     yLog,
+    approx,
   ]);
 
   // Keep the last plot during resize. Returning to the viewport can also reuse
@@ -460,6 +465,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         const load = () =>
           loadChartData(query, { ...source, scatterTable }, shape.props, {
             chartCache,
+            approx,
             xLog,
             yLog,
             width: queryWidth,
@@ -514,6 +520,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       const load = () =>
         loadChartData((sql) => coordinator.queryPlot(sql, signal), source, shape.props, {
           chartCache,
+          approx,
           xLog,
           yLog,
           width: queryWidth,
@@ -536,6 +543,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       view,
       needsDetail,
       scatter,
+      approx,
       moving,
       resizing,
       plotReady,
@@ -794,9 +802,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (!source || !currentPlot || !fullPlot || !geometry) throw new Error("No plot for drawing.");
     if (
       zoomed &&
-      (needsDetail || next.inverted || next.polygon.some((p) => p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1))
+      (needsDetail ||
+        currentPlot.approximate ||
+        next.inverted ||
+        next.polygon.some((p) => p.x < 0 || p.x > 1 || p.y < 0 || p.y > 1))
     ) {
-      // The visible marks alone cannot describe a selection extending outside this view.
+      // Use the source polygon for approximate bins and selections extending outside this view.
       return areaOnPlot(projectDrawing(next, view, fullPlot, true), shape, fullPlot, geometry, source, false);
     }
     const bound = areaOnPlot(next, shape, currentPlot, geometry, source, useVisualMarks);
@@ -1367,7 +1378,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     source?.schema.filter((column) => isNumericColumn(column.type) || column.name === shape.props.y) ?? [];
   const rowDetails: string[] = [];
   if (currentPlot && zoomed) {
-    rowDetails.push(`${currentPlot.inView?.toLocaleString() ?? "…"} in view`);
+    rowDetails.push(`${currentPlot.approximate ? "≈" : ""}${currentPlot.inView?.toLocaleString() ?? "…"} in view`);
   }
   if (canSelect && firstRegion) {
     if (drag.draft && localCount === null) rowDetails.push(`${drag.action} selection…`);
@@ -1803,7 +1814,9 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                     className="kavla-scatter__legend"
                     title={`Rows per bin, logarithmic ${shape.props.color ? "opacity" : "color"} scale from 1 to ${maximum.toLocaleString()}. ${shape.props.color ? "Colored strips show each group's share of the bin. " : ""}Yellow bins preview the selection; the selected row count is exact.`}
                   >
-                    <span className="kavla-scatter__optional">Rows / bin</span>
+                    <span className="kavla-scatter__optional">
+                      {currentPlot.approximate ? "≈ Rows / bin" : "Rows / bin"}
+                    </span>
                     <span>1</span>
                     <span className="kavla-scatter__ramp" style={{ background: legendGradient }} />
                     {maximum > 1 && (
@@ -1996,6 +2009,23 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                   ))}
                 </div>
               </div>
+            )}
+            {canApprox && (
+              <button
+                type="button"
+                className="kavla-knob-toggle"
+                style={{ justifyContent: "space-between" }}
+                role="switch"
+                aria-checked={approx}
+                title="Approximate for faster zooms. Can be wrong!"
+                disabled={!canEditChart}
+                onClick={() => setMeta({ nativeApprox: !approx })}
+              >
+                Approx
+                <span className={`kavla-knob-toggle-track ${getColumnTypeColor("BOOLEAN")}`} aria-hidden="true">
+                  <span />
+                </span>
+              </button>
             )}
             {kind === "bar" && shape.props.color && (
               <div className="kavla-scatter__scales" role="group" aria-label="Series layout">
