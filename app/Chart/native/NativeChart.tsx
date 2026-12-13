@@ -102,7 +102,15 @@ import {
   type ColorGroup,
 } from "./chart-data";
 import { LazyChartPlot } from "./LazyChartPlot";
-import { fullView, projectDrawing, zoomAxes, zoomedPlot, zoomToDrawing, type ChartZoom } from "./chart-zoom";
+import {
+  fullView,
+  projectDrawing,
+  scatterZoom,
+  zoomAxes,
+  zoomedPlot,
+  zoomToDrawing,
+  type ChartZoom,
+} from "./chart-zoom";
 import { useChartZoom } from "./useChartZoom";
 import { restoreRemoteQueryView } from "../../SQLTextArea/restoreRemoteQueryView";
 import { exportNativeChart } from "./export-chart";
@@ -489,7 +497,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const [detail, setDetail] = useState<{ full: ChartData; view: ChartZoom; data: ChartData } | null>(null);
   const [refiningSince, setRefiningSince] = useState<number | null>(null);
   const refined = detail && detail.full === fullPlot ? detail : null;
-  const needsDetail = Boolean(zoomed && fullPlot?.reduced && refined?.view !== view);
+  const previewing = Boolean(zoomed && fullPlot?.reduced && refined?.view !== view);
+  const scatter = useMemo(
+    () => (previewing && !moving && fullPlot?.kind === "scatter" ? scatterZoom(fullPlot, view, refined?.data) : null),
+    [previewing, moving, fullPlot, view, refined]
+  );
+  const needsDetail = previewing && !scatter?.plot;
   const refinementFailed = useEffectEvent((error: unknown) => {
     addToast({ title: "Could not refine chart", description: message(error), severity: "error" });
     changeView(fullView);
@@ -505,7 +518,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           yLog,
           width: queryWidth,
           height: queryHeight,
-          viewport: { ...zoomAxes(fullPlot, view), groups: fullPlot.groups },
+          viewport: { ...zoomAxes(fullPlot, view), groups: fullPlot.groups, density: scatter?.density },
         });
       return withResultView(load, source.id, editor, runRemoteQuery, () => !signal.aborted)
         .then((data) => {
@@ -518,14 +531,30 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           if (!signal.aborted) setRefiningSince(null);
         });
     },
-    [fullPlot, view, needsDetail, moving, resizing, plotReady, coordinator, chartCache, queryWidth, queryHeight]
+    [
+      fullPlot,
+      view,
+      needsDetail,
+      scatter,
+      moving,
+      resizing,
+      plotReady,
+      coordinator,
+      chartCache,
+      queryWidth,
+      queryHeight,
+    ]
   );
   useEffect(() => setRefiningSince(null), [refinePlot]);
   const pendingRefinement = useChartRequest(visible, refinePlot);
   useEffect(() => {
     if (!zoomed || !refined) setDetail(null);
   }, [zoomed, refined]);
-  const currentPlot = useMemo(() => fullPlot && zoomedPlot(fullPlot, view, refined), [fullPlot, view, refined]);
+  const currentPlot = useMemo(() => {
+    if (!fullPlot || scatter?.plot) return scatter?.plot ?? null;
+    const plot = zoomedPlot(fullPlot, view, refined);
+    return scatter ? { ...plot, inView: scatter.inView } : plot;
+  }, [fullPlot, view, refined, scatter]);
   const [columnStats, setColumnStats] = useState<{
     source: NonNullable<typeof source>;
     coordinator: typeof coordinator;

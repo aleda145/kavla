@@ -140,6 +140,31 @@ function scatterMarks(p: PlotInput, ctes: string, mode: "density" | "points" | "
   });
 }
 
+function viewportFilter(p: PlotInput) {
+  return p.viewport
+    ? ` WHERE ${p.valueX} BETWEEN ${p.viewport.x.domain.join(" AND ")}
+        AND TRY_CAST(${p.rawY} AS DOUBLE) BETWEEN ${p.viewport.y.domain.join(" AND ")}`
+    : "";
+}
+
+// Both axes and the palette are fixed by the overview. Stream directly into
+// the grid, without buffering the visible rows for statistics or point labels.
+async function zoomDensity(query: ChartQuery, p: PlotInput) {
+  const ctes = `WITH observations AS (SELECT ${p.valueX} AS vx, TRY_CAST(${p.rawY} AS DOUBLE) AS vy
+      ${p.color ? `, ${p.group} AS g` : ""} FROM (${p.source}) s${viewportFilter(p)}),
+    visible AS (SELECT observations.*, ${coordinates(p, "vy")} FROM observations)`;
+  const plot = scatterMarks(p, ctes, "density");
+  const table = await query(plot);
+  if (!table.numRows) return null;
+  const parts = table.getChild("part").toArray();
+  const counts = table.getChild("count").toArray();
+  let valid = 0;
+  for (let i = 0; i < table.numRows && Number(parts[i]) === 2; i++) valid += Number(counts[i]);
+  // A volatile source can shrink between the overview and this query.
+  if (valid <= pointBudget) return null;
+  return { table, stats: { total: valid, valid, excluded: 0 }, plotQuery: plot };
+}
+
 // Read the result view once even for volatile expressions, sampling and saved limits.
 // Keep the original axis types until a point or a categorical axis actually needs a label.
 function snapshotPlot(p: PlotInput) {
@@ -160,11 +185,7 @@ function snapshotPlot(p: PlotInput) {
     groupCells
   );
   // Filter after the source's saved LIMIT and before materializing or binning.
-  const where = p.viewport
-    ? ` WHERE ${p.valueX} BETWEEN ${p.viewport.x.domain.join(" AND ")}
-        AND TRY_CAST(${p.rawY} AS DOUBLE) BETWEEN ${p.viewport.y.domain.join(" AND ")}`
-    : "";
-  const ctes = `WITH raw AS MATERIALIZED (SELECT ${rawX}, ${p.rawY} AS source_y, ${p.integerGroup ?? p.group} AS g FROM (${p.source}) s${where}),
+  const ctes = `WITH raw AS MATERIALIZED (SELECT ${rawX}, ${p.rawY} AS source_y, ${p.integerGroup ?? p.group} AS g FROM (${p.source}) s${viewportFilter(p)}),
     ${categorical ? `${categoryIDs},` : ""}
     observations AS NOT MATERIALIZED (SELECT raw.*, ${categorical ? "raw.label_x AS source_x," : ""} ${x} AS vx,
       TRY_CAST(source_y AS DOUBLE) AS vy FROM raw ${categorical ? categoryJoin : ""}),
@@ -263,6 +284,10 @@ export async function scatterPlot(
   axes: { x: string; y: string },
   colorField?: { name: string; type: string }
 ) {
+  if (p.viewport?.density) {
+    const result = await zoomDensity(query, p);
+    if (result) return result;
+  }
   const tableName = typeof table === "string" ? table : table?.table;
   const physical =
     tableName && p.xKind !== "category" && !p.viewport ? await readOnlyTable(query, tableName, p.source, axes) : null;
