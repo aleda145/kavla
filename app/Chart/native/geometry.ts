@@ -36,10 +36,12 @@ function barIndex(data: ChartData) {
 // A rebinned cell can straddle two saved ranges with its midpoint in the gap.
 // Highlight overlapping cells. For individual points this is exact containment.
 function scatterHitTest(data: ChartData, boxes: ScatterBounds[]) {
-  const hit = (mark: Mark, [left, right, bottom, top]: ScatterBounds) => {
+  const overlaps = (mark: Mark, [left, right, bottom, top]: ScatterBounds) => {
     const [xmin, xmax, ymin, ymax] = mark.bounds!;
     return xmax >= left && xmin <= right && ymax >= bottom && ymin <= top;
   };
+  const hit = (mark: Mark, box: ScatterBounds) =>
+    mark.cells ? mark.cells.some((cell) => overlaps(cell, box)) : overlaps(mark, box);
   if (boxes.length <= 8) return (mark: Mark) => boxes.some((box) => hit(mark, box));
 
   // The index holds cell centers. Include the half-cell around each search
@@ -106,13 +108,12 @@ export function chartHighlights(data: ChartData, regions: ChartSelection[], quer
     }
     return { outlines, marks };
   }
-  const brushes = candidates.map((area) => ({
-    hit:
-      area.series?.kind === "scatter" && area.series.boxes
-        ? scatterHitTest(data, area.series.boxes)
-        : markHitTest(area),
-    groupName: area.groupName,
-  }));
+  const brushes = candidates.map((area) => {
+    const { series, groupName } = area;
+    if (series?.kind !== "scatter" || !series.boxes) return { hit: markHitTest(area), groupName };
+    const hit = scatterHitTest(data, series.boxes);
+    return { hit: series.excludeBoxes ? (mark: Mark) => !hit(mark) : hit, groupName };
+  });
   // Capture membership in plot order during the hit test for incremental canvas updates.
   const mask = data.kind === "scatter" && queryOption === null ? new Uint8Array(data.marks.length) : undefined;
   const marks = new Set<Mark>();
@@ -514,8 +515,16 @@ export function selectionRegion(
       data.xKind === "category"
         ? { kind: data.kind, xKind: "category", categories: data.categories.map((category) => category.key) }
         : { kind: data.kind, xKind: data.xKind };
-    if (useVisualMarks && series.kind === "scatter")
-      series.boxes = scatterEnclosure(data.marks, { ...region, drawingId });
+    if (useVisualMarks && series.kind === "scatter") {
+      // Exclude the inside bins when inverted so offscreen rows remain selected.
+      // Older drawings already stored the included boxes even when inverted.
+      if (inverted && series.xKind !== "category") series.excludeBoxes = true;
+      series.boxes = scatterEnclosure(
+        data.marks,
+        { polygon, holes, drawingId, inverted: inverted && !series.excludeBoxes },
+        data.approximate ? data.zoomGrid?.marks : undefined
+      );
+    }
   } else {
     throw new Error("This chart does not support selections.");
   }

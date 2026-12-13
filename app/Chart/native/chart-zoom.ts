@@ -1,7 +1,8 @@
 import type { ChartData } from "./chart-data.ts";
 import type { Mark } from "./ScatterMarks";
-import { normalize, type Axis, type ChartSelection, type Point } from "./selection.ts";
+import { normalize, type Axis, type ChartSelection, type Point, type ScatterBounds } from "./selection.ts";
 import { selectionBounds } from "./geometry.ts";
+import { scatterEnclosure } from "./scatter-enclosure.ts";
 import { pointBudget } from "./planner.ts";
 
 // Origin and span are fractions of the original scales, including for log axes.
@@ -67,6 +68,7 @@ export function mergeScatterCells(data: ChartData, fine: Mark[], x = data.x, y =
       cell = { x: (col + 0.5) / columns, y: (row + 0.5) / rows, count: 0, bounds: [left, right, bottom, top] };
       cells.set(index, cell);
     }
+    if (!overview) (cell.cells ??= []).push(mark);
     inView += mark.count;
     cell.count += mark.count;
     const bounds = cell.bounds!;
@@ -144,7 +146,7 @@ export function scatterZoom(full: ChartData, view: ChartZoom, previous?: ChartDa
       const merged = mergeScatterCells(data, data.zoomGrid.marks, x, y);
       // Sparse windows still get individual points with original labels.
       if (merged.inView > pointBudget) {
-        const plot = { ...full, x, y, ...merged, approximate: true };
+        const plot = { ...full, x, y, ...merged, zoomGrid: data.zoomGrid, approximate: true };
         return { plot, density: true, inView: merged.inView };
       }
     }
@@ -154,20 +156,22 @@ export function scatterZoom(full: ChartData, view: ChartZoom, previous?: ChartDa
   return { plot, density, inView };
 }
 
-export function zoomedPlot(full: ChartData, view: ChartZoom, detail: { view: ChartZoom; data: ChartData } | null) {
-  if (view.k === 1) return full;
+type Detail = { view: ChartZoom; data: ChartData };
+
+function previewSource(full: ChartData, view: ChartZoom, detail: Detail | null): Detail {
   // An off-center zoom can move the new center outside the previous window.
   // Retain its marks in both directions as long as the windows still overlap.
   const overlaps = (a: ChartZoom, b: ChartZoom, axis: "x" | "y") =>
     a[axis] < b[axis] + 1 / b.k && b[axis] < a[axis] + 1 / a.k;
-  const useDetail =
-    detail && overlaps(view, detail.view, "x") && (full.kind === "line" || overlaps(view, detail.view, "y"));
-  const { marks, plan, inView } =
-    detail?.view === view
-      ? detail.data
-      : useDetail
-        ? previewZoom(detail.data, view, detail.view)
-        : previewZoom(full, view);
+  if (detail && overlaps(view, detail.view, "x") && (full.kind === "line" || overlaps(view, detail.view, "y")))
+    return detail;
+  return { view: fullView, data: full };
+}
+
+export function zoomedPlot(full: ChartData, view: ChartZoom, detail: Detail | null) {
+  if (view.k === 1) return full;
+  const source = previewSource(full, view, detail);
+  const { marks, plan, inView } = source.view === view ? source.data : previewZoom(source.data, view, source.view);
   // Input totals, exclusions and legend identities describe the whole chart.
   return { ...full, ...zoomAxes(full, view), marks, plan, inView };
 }
@@ -217,4 +221,86 @@ export function projectDrawing(area: ChartSelection, view: ChartZoom, data: Char
       },
     }),
   };
+}
+
+// Both the viewport query and saved boxes include their endpoints. Give the
+// detail grid ownership of the seam, even for zero and fractional coordinates.
+function adjacent(value: number, direction: -1 | 1) {
+  if (value === 0) return direction * Number.MIN_VALUE;
+  const number = new Float64Array([value]);
+  const bits = new BigUint64Array(number.buffer);
+  bits[0] += value > 0 === direction > 0 ? 1n : -1n;
+  return number[0];
+}
+
+function outsideGrid(boxes: ScatterBounds[], grid: ChartData) {
+  const [left, right] = grid.x.domain;
+  const [bottom, top] = grid.y.domain;
+  const result: ScatterBounds[] = [];
+  for (const box of boxes) {
+    const [x0, x1, y0, y1] = box;
+    if (x1 < left || x0 > right || y1 < bottom || y0 > top) {
+      result.push(box);
+      continue;
+    }
+    if (x0 < left) result.push([x0, adjacent(left, -1), y0, y1]);
+    if (x1 > right) result.push([adjacent(right, 1), x1, y0, y1]);
+    const lo = Math.max(x0, left);
+    const hi = Math.min(x1, right);
+    if (y0 < bottom) result.push([lo, hi, y0, adjacent(bottom, -1)]);
+    if (y1 > top) result.push([lo, hi, adjacent(top, 1), y1]);
+  }
+  return result;
+}
+
+// A moved outline can span several screens. Keep the bins under the pointer
+// and fill in the rest of the outline from the full chart's cached grid.
+export function commitDrawing(
+  bound: ChartSelection,
+  view: ChartZoom,
+  full: ChartData,
+  plot: ChartData,
+  detail: Detail | null,
+  pending: boolean
+): ChartSelection {
+  const area = projectDrawing(bound, view, full, true);
+  const series = area.series;
+  if (view.k === 1 || series?.kind !== "scatter" || !series.boxes) return area;
+
+  let grid = plot;
+  let boxes = series.boxes;
+  const inside = { ...area, inverted: false };
+  if (pending || !full.reduced) {
+    // A zoom-out preview can show only a fraction of the requested window.
+    // Use the entire snapshot that supplied it, including culled marks.
+    const source = previewSource(full, view, detail);
+    grid = source.data;
+    boxes = scatterEnclosure(grid.marks, projectDrawing(inside, source.view, grid));
+  } else {
+    const extendsPastView = bound.polygon.some(
+      ({ x, y }) =>
+        (x < 0 && plot.x.domain[0] > full.x.domain[0]) ||
+        (x > 1 && plot.x.domain[1] < full.x.domain[1]) ||
+        (y < 0 && plot.y.domain[0] > full.y.domain[0]) ||
+        (y > 1 && plot.y.domain[1] < full.y.domain[1])
+    );
+    if (!extendsPastView) return area;
+    if (plot.approximate && plot.zoomGrid) {
+      // Fine cells may straddle the viewport. Assign each visible cell to
+      // its displayed bin and test only the remaining cells on their own grid.
+      const source = detail?.data.zoomGrid === plot.zoomGrid ? detail : { view: fullView, data: full };
+      grid = source.data;
+      boxes = scatterEnclosure(
+        plot.marks,
+        { ...bound, inverted: false },
+        plot.zoomGrid.marks,
+        projectDrawing(inside, source.view, grid)
+      );
+    }
+  }
+  if (grid !== full) {
+    const overview = scatterEnclosure(full.zoomGrid?.marks ?? full.marks, inside);
+    boxes = boxes.concat(outsideGrid(overview, grid));
+  }
+  return { ...area, version: 2, series: { ...series, boxes } };
 }

@@ -10,6 +10,8 @@ import { densityScale, densityOpacity, pointStyle, groupColor, type GroupColors 
 export type Mark = Point & {
   count: number;
   bounds?: ScatterBounds;
+  // Original cells contributing to a reprojected density bin.
+  cells?: Mark[];
   xValue?: string | null;
   yValue?: string;
   group?: string | null;

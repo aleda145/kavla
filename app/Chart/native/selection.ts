@@ -20,7 +20,7 @@ export type OutlineStyle = {
 export type BarKey = [category: string | null, group: string | null];
 export type ScatterBounds = [xmin: number, xmax: number, ymin: number, ymax: number];
 export type SeriesSelection =
-  | (({ kind: "line" } | { kind: "scatter"; boxes?: ScatterBounds[] }) &
+  | (({ kind: "line" } | { kind: "scatter"; boxes?: ScatterBounds[]; excludeBoxes?: boolean }) &
       ({ xKind: "number" | "time" } | { xKind: "category"; categories: (string | null)[] }))
   | { kind: "bar"; color: string | null; stacked: boolean; keys: BarKey[]; aggregation?: BarAggregation };
 
@@ -203,37 +203,22 @@ export function selectionSQL(sourceSQL: string, area: SQLRegion | SQLRegion[]): 
   return drawingRowsSQL(sourceSQL, Array.isArray(area) ? area : [area], false);
 }
 
-// Exact counts for reduced plots. Push the enclosing ranges into the source scan
-// before the correlated polygon test. Keep any source LIMIT inside that scan.
-export function selectionCountSQL(sourceSQL: string, regions: SQLRegion[]): string {
+// Exact counts for reduced plots. Keep any source LIMIT inside the scan.
+export function selectionCountSQL(sourceSQL: string, regions: SQLRegion[], boundary?: ScatterBounds[]): string {
   const seriesRegion = regions.find((region) => region.series);
-  const candidates = regions.map((region) => {
-    if (region.inverted || (region.series?.kind === "scatter" && region.series.boxes)) return;
-    // drawingRowsSQL binds series selections to one plot; older standalone polygons carry their own axes.
-    const { series, x, y } = seriesRegion ?? region;
-    if (series?.kind === "bar") return;
-    const ranges: string[] = [];
-    for (const [dimension, axis] of [
-      ["x", x],
-      ["y", y],
-    ] as const) {
-      if (dimension === "x" && series?.xKind === "category") continue;
-      const field = `observation.${identifier(axis.field)}`;
-      const value = series
-        ? normalizedSQL(axis, chartValueSQL(field, dimension === "x" && series.xKind === "time" ? "time" : "number"))
-        : coordinateSQL(axis);
-      const coords = region.polygon.map((point) => point[dimension]);
-      ranges.push(
-        `${value} BETWEEN ${literal(Math.min(...coords) - boundaryEpsilon)} AND ${literal(Math.max(...coords) + boundaryEpsilon)}`
-      );
-    }
-    return "(" + ranges.join(" AND ") + ")";
-  });
-  let input = sourceSQL;
-  if (candidates.length && candidates.every(Boolean)) {
-    input = `SELECT observation.* FROM (${sourceSQL.trim().replace(/;+\s*$/, "")}) AS observation WHERE ${candidates.join(" OR ")}`;
+  if (boundary?.length) {
+    // The full grid already accounts for all other cells. Restrict the input
+    // before applying a polygon test, and skip edges outside these Y ranges.
+    const { x, y, series } = seriesRegion ?? regions[0];
+    const time = series?.kind === "scatter" && series.xKind === "time";
+    const vx = chartValueSQL(`observation.${identifier(x.field)}`, time ? "time" : "number");
+    const vy = chartValueSQL(`observation.${identifier(y.field)}`, "number");
+    const filter = scatterBoundsSQL(boundary, time ? `CAST(${vx} AS DOUBLE)` : vx, vy);
+    const input = `SELECT observation.* FROM (${sourceSQL.trim().replace(/;+\s*$/, "")}) AS observation WHERE ${filter}`;
+    const bands = boundary.map(([, , lo, hi]) => [normalize(lo, y), normalize(hi, y)] as const);
+    return `SELECT count(*) AS count FROM (${drawingRowsSQL(input, regions, false, bands)}) AS selected_rows`;
   }
-  return `SELECT count(*) AS count FROM (${selectionSQL(input, regions)}) AS selected_rows`;
+  return `SELECT count(*) AS count FROM (${selectionSQL(sourceSQL, regions)}) AS selected_rows`;
 }
 
 export function clusteredRowsSQL(sourceSQL: string, regions: SQLRegion[]): string {
@@ -244,7 +229,9 @@ export function clusteredRowsSQL(sourceSQL: string, regions: SQLRegion[]): strin
   );
 }
 
-function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolean): string {
+type Bands = (readonly [number, number])[];
+
+function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolean, bands?: Bands): string {
   const input = `(${sourceSQL.trim().replace(/;+\s*$/, "")})`;
   function project(columns: string, from: string, predicates: string[]) {
     if (!grouped) return `SELECT ${columns} FROM ${from} WHERE ${predicates.join(" OR ") || "FALSE"}`;
@@ -261,7 +248,7 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
     return project(
       "observation.*",
       from,
-      regions.map((r) => selectionPredicate(r))
+      regions.map((r) => selectionPredicate(r, undefined, undefined, bands))
     );
   const field = identifier(x.field);
   if (series.kind === "bar") {
@@ -341,9 +328,13 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
   const predicates = regions.map((r) => {
     if (r.series?.kind === "scatter" && r.series.boxes) {
       // Brush bounds use the same numeric coordinates as the plot, including epoch milliseconds.
-      return scatterBoundsSQL(r.series.boxes, series.xKind === "time" ? `CAST(${xValue} AS DOUBLE)` : xValue, yValue);
+      const vx = series.xKind === "time" ? `CAST(${xValue} AS DOUBLE)` : xValue;
+      const hit = scatterBoundsSQL(r.series.boxes, vx, yValue);
+      if (!r.series.excludeBoxes) return hit;
+      const domain = scatterBoundsSQL([[...x.domain, ...y.domain]], vx, yValue);
+      return `(${domain} AND NOT ${hit})`;
     }
-    return selectionPredicate(r, normalizedSQL(x, xValue), normalizedSQL(y, yValue));
+    return selectionPredicate(r, normalizedSQL(x, xValue), normalizedSQL(y, yValue), bands);
   });
   return project("observation.*", from, predicates);
 }
@@ -354,13 +345,32 @@ function scatterBoundsSQL(boxes: ScatterBounds[], x: string, y: string): string 
     lo === hi
       ? `${field} = ${literal(lo)}::DOUBLE`
       : `${field} BETWEEN ${literal(lo)}::DOUBLE AND ${literal(hi)}::DOUBLE`;
-  if (boxes.length <= 8) {
+  function filter(cells: ScatterBounds[]): string {
+    // The enclosure splits along gaps between rows or columns of bins.
+    // Recover a balanced split so each observation checks just one branch.
+    if (cells.length > 8) {
+      for (const axis of [0, 2] as const) {
+        const sorted = [...cells].sort((a, b) => a[axis] - b[axis]);
+        const mid = sorted.length / 2;
+        let split = 0;
+        let end = -Infinity;
+        for (let i = 1; i < sorted.length; i++) {
+          end = Math.max(end, sorted[i - 1][axis + 1]);
+          if (end < sorted[i][axis] && Math.abs(mid - i) < Math.abs(mid - split)) split = i;
+        }
+        if (Math.abs(mid - split) > mid / 2) continue;
+        const before = filter(sorted.slice(0, split));
+        const after = filter(sorted.slice(split));
+        return `(CASE WHEN ${axis === 0 ? x : y} < ${literal(sorted[split][axis])}::DOUBLE THEN ${before} ELSE ${after} END)`;
+      }
+    }
     return (
       "(" +
-      boxes.map(([xmin, xmax, ymin, ymax]) => `(${range(x, xmin, xmax)} AND ${range(y, ymin, ymax)})`).join(" OR ") +
+      cells.map(([xmin, xmax, ymin, ymax]) => `(${range(x, xmin, xmax)} AND ${range(y, ymin, ymax)})`).join(" OR ") +
       ")"
     );
   }
+  if (boxes.length <= 8) return filter(boxes);
   // Many isolated points are an equality lookup. A fragmented brush can also have range boxes.
   const points = boxes.filter(([x0, x1, y0, y1]) => x0 === x1 && y0 === y1);
   const ranges = boxes.filter(([x0, x1, y0, y1]) => x0 !== x1 || y0 !== y1);
@@ -369,59 +379,76 @@ function scatterBoundsSQL(boxes: ScatterBounds[], x: string, y: string): string 
     const values = points.map(([x0, , y0]) => `(${literal(x0)}::DOUBLE, ${literal(y0)}::DOUBLE)`);
     parts.push(`(${x}, ${y}) IN (VALUES ${values.join(", ")})`);
   }
-  if (ranges.length) {
-    const values = ranges.map((box) => `(${box.map((n) => literal(n) + "::DOUBLE").join(", ")})`);
-    parts.push(`EXISTS (SELECT 1 FROM (VALUES ${values.join(", ")}) AS box(xmin, xmax, ymin, ymax)
-      WHERE ${x} BETWEEN box.xmin AND box.xmax AND ${y} BETWEEN box.ymin AND box.ymax)`);
-  }
+  if (ranges.length) parts.push(filter(ranges));
   return "(" + parts.join(" OR ") + ")";
 }
 
+type Segment = readonly [Point, Point];
+
+// Index edges by height as in ringHitTest. DuckDB can evaluate this scalar
+// expression in batches without joining distinct source points to the lasso.
+function ringPredicateSQL(segments: Segment[], x: string, y: string, lo: number, hi: number) {
+  if (!segments.length || lo > hi) return "FALSE";
+  const height = hi - lo || 1;
+  // Bound repetition of long edges in the generated SQL, including zigzags.
+  const coverage = segments.reduce((sum, [a, b]) => sum + Math.min(1, Math.abs(a.y - b.y) / height), 0);
+  const count = Math.min(64, Math.ceil(segments.length / 4), Math.floor(segments.length / coverage));
+  const bins: number[][][] = Array.from({ length: count }, () => []);
+  const band = (v: number) => Math.min(count - 1, Math.max(0, Math.floor(((v - lo) / height) * count)));
+  for (const [a, b] of segments) {
+    const first = band(Math.min(a.y, b.y) - boundaryEpsilon);
+    const last = band(Math.max(a.y, b.y) + boundaryEpsilon);
+    const edge = [a.x, a.y, b.x, b.y];
+    for (let i = first; i <= last; i++) bins[i].push(edge);
+  }
+  const index =
+    count === 1
+      ? "1"
+      : `1 + least(${count - 1}, greatest(0, floor((${y} - ${literal(lo)}) / ${literal(height)} * ${count})))::INTEGER`;
+  const edges = `('${JSON.stringify(bins)}'::DOUBLE[4][][])[${index}]`;
+  // A boundary contributes more than all possible crossings in the opposite
+  // direction. Clamp a negative sum to -1 so every boundary wins the parity test.
+  return `(greatest(-1, coalesce(list_sum(list_transform(${edges}, lambda e: CASE
+    WHEN ${x} BETWEEN least(e[1],e[3])-${boundaryEpsilon} AND greatest(e[1],e[3])+${boundaryEpsilon}
+      AND ${y} BETWEEN least(e[2],e[4])-${boundaryEpsilon} AND greatest(e[2],e[4])+${boundaryEpsilon}
+      AND abs((${x}-e[1])*(e[4]-e[2]) - (${y}-e[2])*(e[3]-e[1]))
+        <= ${boundaryEpsilon} * sqrt(pow(e[4]-e[2],2) + pow(e[3]-e[1],2)) THEN -${segments.length + 1}
+    WHEN (e[2] > ${y}) <> (e[4] > ${y})
+      AND ${x} < (e[3]-e[1])*(${y}-e[2])/nullif(e[4]-e[2],0)+e[1] THEN 1
+    ELSE 0 END)), 0)) % 2 <> 0)`;
+}
+
 // Custom Mosaic clients can reuse this predicate with an "observation" alias.
-// Polygon metadata intentionally does not pretend to be an interval index.
 export function selectionPredicate(
   selection: SelectionGeometry,
-  xCoordinate = coordinateSQL(selection.x),
-  yCoordinate = coordinateSQL(selection.y)
+  x = coordinateSQL(selection.x),
+  y = coordinateSQL(selection.y),
+  bands?: Bands
 ): string {
   const polygon = validatePolygon(selection.polygon);
-  const xs = polygon.map((p) => p.x),
-    ys = polygon.map((p) => p.y);
-  const edges = [polygon, ...(selection.holes ?? []).map(validatePolygon)]
-    .flatMap((ring) =>
-      ring.map((a, i) => {
-        const b = ring[(i + 1) % ring.length];
-        return `(${[a.x, a.y, b.x, b.y].map(literal).join(", ")})`;
-      })
-    )
-    .join(",\n        ");
-  // Correlated aliases live in subqueries; no synthetic columns are added to
-  // the selected output, even if upstream columns happen to have these names.
-  return `EXISTS (
-  SELECT 1
-  FROM (SELECT ${xCoordinate} AS px,
-               ${yCoordinate} AS py) AS point
-  WHERE isfinite(px) AND isfinite(py)
-    -- Only observations visible in the selected analytical domain qualify.
-    AND px BETWEEN 0 AND 1 AND py BETWEEN 0 AND 1
-    AND ${selection.inverted ? "NOT " : ""}(
-      px BETWEEN ${literal(Math.min(...xs) - boundaryEpsilon)} AND ${literal(Math.max(...xs) + boundaryEpsilon)}
-      AND py BETWEEN ${literal(Math.min(...ys) - boundaryEpsilon)} AND ${literal(Math.max(...ys) + boundaryEpsilon)}
-      AND (
-      SELECT
-        bool_or(
-          abs((px-edge_x1)*(edge_y2-edge_y1) - (py-edge_y1)*(edge_x2-edge_x1)) <= ${boundaryEpsilon} * sqrt(pow(edge_x2-edge_x1, 2) + pow(edge_y2-edge_y1, 2))
-          AND px BETWEEN least(edge_x1,edge_x2)-${boundaryEpsilon} AND greatest(edge_x1,edge_x2)+${boundaryEpsilon}
-          AND py BETWEEN least(edge_y1,edge_y2)-${boundaryEpsilon} AND greatest(edge_y1,edge_y2)+${boundaryEpsilon}
+  const xs = polygon.map((p) => p.x);
+  const ys = polygon.map((p) => p.y);
+  const xmin = Math.min(...xs) - boundaryEpsilon,
+    xmax = Math.max(...xs) + boundaryEpsilon;
+  const ymin = Math.min(...ys) - boundaryEpsilon,
+    ymax = Math.max(...ys) + boundaryEpsilon;
+  const segments = [polygon, ...(selection.holes ?? []).map(validatePolygon)].flatMap((ring) =>
+    ring.map((a, i) => [a, ring[(i + 1) % ring.length]] as const)
+  );
+  const relevant = bands
+    ? segments.filter(([a, b]) =>
+        bands.some(
+          ([lo, hi]) => Math.min(a.y, b.y) <= hi + boundaryEpsilon && Math.max(a.y, b.y) >= lo - boundaryEpsilon
         )
-        OR count(*) FILTER (WHERE (edge_y1 > py) <> (edge_y2 > py)
-          AND px < (edge_x2-edge_x1)*(py-edge_y1)/nullif(edge_y2-edge_y1,0)+edge_x1) % 2 = 1
-      FROM (VALUES
-        ${edges}
-      ) AS edges(edge_x1, edge_y1, edge_x2, edge_y2)
       )
-    )
-)`;
+    : segments;
+  const lo = Math.max(0, ymin),
+    hi = Math.min(1, ymax);
+  const hit = ringPredicateSQL(relevant, x, y, lo, hi);
+  // Only observations visible in the selected analytical domain qualify.
+  const inside = `(${x} BETWEEN ${literal(Math.max(0, xmin))} AND ${literal(Math.min(1, xmax))}
+    AND ${y} BETWEEN ${literal(lo)} AND ${literal(hi)} AND ${hit})`;
+  return selection.inverted ? `(${x} BETWEEN 0 AND 1 AND ${y} BETWEEN 0 AND 1 AND NOT ${inside})` : inside;
 }
 
 export function readSelection(value: unknown): ChartSelection | null {
@@ -504,6 +531,12 @@ function validateSelection(s: ChartSelection): ChartSelection {
 }
 
 function validSeries(series: SeriesSelection | undefined): boolean {
+  if (
+    series?.kind === "scatter" &&
+    series.excludeBoxes !== undefined &&
+    (typeof series.excludeBoxes !== "boolean" || !series.boxes || series.xKind === "category")
+  )
+    return false;
   const isKey = (key: unknown) => key === null || typeof key === "string";
   if (series?.kind === "bar") {
     return (
