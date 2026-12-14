@@ -29,6 +29,18 @@ export const categoryIDs = `categories AS (SELECT label_x, min(ord) AS first_ord
   category_ids AS (SELECT label_x, row_number() OVER (ORDER BY first_ord)-1 AS cid FROM categories)`;
 export const categoryJoin = "JOIN category_ids ON raw.label_x IS NOT DISTINCT FROM category_ids.label_x";
 
+// Scatter plots and selection masks must use identical arithmetic, particularly at cell edges.
+export function axisCoordinateSQL(field: string, lo: string, hi: string, log: boolean) {
+  const scale = (value: string) =>
+    log ? `ln(CASE WHEN ${value} > 0 THEN ${value} END)` : `CAST((${value}) AS DOUBLE)`;
+  // domain() expands a constant axis symmetrically in its scale space.
+  return `CASE WHEN ${lo} = ${hi} THEN 0.5 ELSE (${scale(field)} - ${scale(lo)}) / (${scale(hi)} - ${scale(lo)}) END`;
+}
+
+export function binCoordinateSQL(axis: string, bins: number) {
+  return `least(${bins - 1}, greatest(0, ${axis}*${bins}))`;
+}
+
 export function axisCoordinates(
   p: PlotInput,
   y: string,
@@ -41,20 +53,14 @@ export function axisCoordinates(
       throw new Error("Invalid zoom range.");
     bounds = { xmin: String(xmin), xmax: String(xmax), ymin: String(ymin), ymax: String(ymax) };
   }
-  function coordinate(field: string, lo: string, hi: string, log: boolean) {
-    const scale = (value: string) =>
-      log ? `ln(CASE WHEN ${value} > 0 THEN ${value} END)` : `CAST((${value}) AS DOUBLE)`;
-    // domain() expands a constant axis symmetrically in its scale space.
-    return `CASE WHEN ${lo} = ${hi} THEN 0.5 ELSE (${scale(field)} - ${scale(lo)}) / (${scale(hi)} - ${scale(lo)}) END`;
-  }
   const category = p.xKind === "category";
-  const x = coordinate(
+  const x = axisCoordinateSQL(
     "vx",
     category ? "-0.5" : bounds.xmin,
     category ? "greatest(0.5, category_count - 0.5)" : bounds.xmax,
     p.xLog
   );
-  const ny = coordinate(
+  const ny = axisCoordinateSQL(
     y,
     p.includeZero && !p.viewport ? `least(0, ${bounds.ymin})` : bounds.ymin,
     p.includeZero && !p.viewport ? `greatest(0, ${bounds.ymax})` : bounds.ymax,

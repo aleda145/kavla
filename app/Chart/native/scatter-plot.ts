@@ -5,6 +5,7 @@ import { quoteDottedIdentifier, quoteSqlString } from "../../src/duckdb/sql.ts";
 import { pointBudget } from "./planner.ts";
 import {
   axisCoordinates,
+  binCoordinateSQL,
   categoryIDs,
   categoryJoin,
   colorLimit,
@@ -51,7 +52,7 @@ function densityColorCounts(grouped: boolean) {
 }
 
 function binCoordinate(axis: string, bins: number) {
-  return verbatim(`least(${bins - 1}, greatest(0, ${axis}*${bins}))`);
+  return verbatim(binCoordinateSQL(axis, bins));
 }
 
 function positionedCells(cells: SelectQuery, columns: number, rows: number, colors: string[]) {

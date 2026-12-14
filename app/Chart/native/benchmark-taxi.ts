@@ -7,7 +7,6 @@ import { quoteSqlString } from "../../src/duckdb/sql.ts";
 import { loadChartData, type ChartData, type ChartDataCache, type ChartQuery } from "./chart-data.ts";
 import { createVisualizationSession } from "./coordinator.ts";
 import { chartHighlights } from "./geometry.ts";
-import { scatterEnclosure } from "./scatter-enclosure.ts";
 import { selectionSQL, type ChartSelection } from "./selection.ts";
 
 const file = fileURLToPath(new URL("../../../data/yellow_taxi_2025-10.parquet", import.meta.url));
@@ -140,16 +139,12 @@ export async function measureTaxiPlot(mode: TaxiPlot, samples: number) {
 
 // Check the linked query once, outside the timed drag and release loops.
 export function verifyTaxiSelection(data: ChartData, area: ChartSelection) {
-  const sql =
-    data.kind === "bar"
-      ? selectionSQL(barSource, area)
-      : selectionSQL(source, {
-          ...area,
-          series: { kind: "scatter", xKind: "number", boxes: scatterEnclosure(data.marks, area) },
-        });
+  const sql = selectionSQL(data.kind === "bar" ? barSource : source, area);
   const [result] = duckdb(`SELECT count(*) AS trips FROM (${sql})`);
+  // Compare the committed SQL with the original drag preview.
+  const preview = data.kind === "bar" ? area : { ...area, version: 1 as const, series: undefined };
   let highlighted = 0;
-  for (const mark of chartHighlights(data, [area]).marks!) highlighted += mark.count;
+  for (const mark of chartHighlights(data, [preview]).marks!) highlighted += mark.count;
   assert.ok(highlighted > 0 && highlighted < data.total);
   assert.equal(Number(result.trips), highlighted, "Taxi SQL and highlighted trip counts differ");
   console.log(`Taxi ${data.kind} lasso matched ${highlighted} trips in both the chart and DuckDB`);

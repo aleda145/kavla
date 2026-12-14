@@ -134,7 +134,7 @@ import {
   type ChartRowsRelation,
 } from "../../SQLTextArea/selected-area";
 import { chartSelectionInput, hasChartQueryDrafts, savedScatterTable, scatterSource } from "./source";
-import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
+import { areaOnPlot, cacheSelectionMasks, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
 import { ScatterAxes } from "./ScatterAxes";
 import { matchesScatterBins, scatterCountPlan, scatterEnclosure } from "./scatter-enclosure";
 import { useVisualizationSession } from "./VisualizationProvider";
@@ -820,8 +820,21 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (!source || !currentPlot || !fullPlot || !geometry) throw new Error("No plot for drawing.");
     // A stroke can extend beyond the axes. Bind the bins we actually
     // highlighted before projecting the outline back to the full chart.
-    const bound = areaOnPlot(next, shape, currentPlot, geometry, source, useVisualMarks);
-    return commitDrawing(bound, view, fullPlot, currentPlot, refined, needsDetail);
+    const bound = areaOnPlot(next, shape, currentPlot, geometry, source, useVisualMarks, zoomed);
+    const committed = commitDrawing(bound, view, fullPlot, currentPlot, refined, needsDetail);
+    const series = committed.series;
+    if (series?.kind === "scatter" && series.boxes && series.boxes.length > 4 && !series.mask) {
+      console.debug("[Kavla] Scatter selection using ranges", {
+        chart: shape.props.name,
+        boxes: series.boxes.length,
+        mode: currentPlot.plan.mode,
+        xKind: currentPlot.xKind,
+        zoom: view.k,
+        approximate: Boolean(currentPlot.approximate),
+        pending: needsDetail,
+      });
+    }
+    return committed;
   }
   function updateDrawing(next: ChartSelection, profile?: DrawingDragProfile) {
     if (
@@ -863,6 +876,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         ),
         finalSelectionPlanMs: Number(planMs.toFixed(2)),
         queryBoxes: committed.series?.kind === "scatter" ? committed.series.boxes?.length : undefined,
+        usesSelectionMask: committed.series?.kind === "scatter" && Boolean(committed.series.mask),
       });
     }
   }
@@ -891,6 +905,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (fullPlot.kind === "line") return fullPlot.marks.length === fullPlot.valid;
     return regions.every((region) => matchesScatterBins(fullPlot, region));
   }, [fullPlot, selectionCurrent, regions]);
+  useLayoutEffect(() => {
+    if (!fullPlot || !selectionCurrent || !source || typeof areaValue !== "string") return;
+    return cacheSelectionMasks(editor, shape.id, areaValue, regions, fullPlot, source.revision);
+  }, [editor, shape.id, areaValue, regions, fullPlot, selectionCurrent, source]);
   const countAreas = drag.draft ? displayed : regions;
   const dragProfile = debugMode && drag.draft ? drag.profile : undefined;
   // Culling alone must preserve the painted selection and its membership mask.

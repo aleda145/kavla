@@ -15,7 +15,8 @@ import {
 } from "./selection.ts";
 import type { Mark } from "./ScatterMarks";
 import type { ChartData } from "./chart-data";
-import { scatterEnclosure } from "./scatter-enclosure.ts";
+import { scatterMembership } from "./scatter-enclosure.ts";
+import { scatterMask } from "./scatter-mask.ts";
 
 // Bar SQL produces one mark per category and original color, even for "Other".
 const barIndexes = new WeakMap<ChartData, Map<string | null, Map<string | null, Mark>>>();
@@ -494,8 +495,7 @@ export function selectionRegion(
   color: string | null,
   inverted = false,
   holes?: Point[][],
-  useVisualMarks = false,
-  drawingId?: string
+  capture?: { drawingId: string; zoomed?: boolean }
 ) {
   const region = { x: data.x, y: data.y, polygon, holes, ...(inverted ? { inverted } : {}) };
   let series: SeriesSelection;
@@ -509,21 +509,25 @@ export function selectionRegion(
       keys: hitBarKeys(data, geometry, polygon, inverted, holes),
     };
   } else if (data.kind === "line" || data.kind === "scatter") {
-    if (!useVisualMarks && data.kind === "scatter" && data.xKind === "number")
+    if (!capture && data.kind === "scatter" && data.xKind === "number")
       return { ...region, version: 1 as const, series: undefined };
     series =
       data.xKind === "category"
         ? { kind: data.kind, xKind: "category", categories: data.categories.map((category) => category.key) }
         : { kind: data.kind, xKind: data.xKind };
-    if (useVisualMarks && series.kind === "scatter") {
+    if (capture && series.kind === "scatter") {
       // Exclude the inside bins when inverted so offscreen rows remain selected.
       // Older drawings already stored the included boxes even when inverted.
       if (inverted && series.xKind !== "category") series.excludeBoxes = true;
-      series.boxes = scatterEnclosure(
+      const { boxes, selected } = scatterMembership(
         data.marks,
-        { polygon, holes, drawingId, inverted: inverted && !series.excludeBoxes },
+        { polygon, holes, drawingId: capture.drawingId, inverted: inverted && !series.excludeBoxes },
         data.approximate ? data.zoomGrid?.marks : undefined
       );
+      series.boxes = boxes;
+      // Zoomed drawings can span multiple grids. Short range filters are
+      // cheap and can skip whole row groups without computing cell IDs.
+      if (!capture.zoomed && boxes.length > 4) series.mask = scatterMask(data, selected);
     }
   } else {
     throw new Error("This chart does not support selections.");

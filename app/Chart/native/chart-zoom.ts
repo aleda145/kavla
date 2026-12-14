@@ -11,9 +11,16 @@ export const fullView: ChartZoom = { x: 0, y: 0, k: 1 };
 export const maxChartZoom = 4096;
 
 export function chartZoom(x: number, y: number, k: number, line: boolean): ChartZoom {
-  if (k <= 1) return fullView;
+  // Equal wheel steps in and out can leave a few ulps above 1.
+  if (k <= 1 + 1e-12) return fullView;
   const clamp = (n: number) => Math.max(0, Math.min(1 - 1 / k, n));
   return { x: clamp(x), y: line ? 0 : clamp(y), k };
+}
+
+// Keep fractional steps during a gesture so small trackpad events accumulate.
+// Once settled, a view labeled 100% should use the exact overview grid.
+export function settledZoom(view: ChartZoom) {
+  return Math.round(view.k * 100) === 100 ? fullView : view;
 }
 
 export function zoomBy(view: ChartZoom, factor: number, line: boolean, anchor: Point) {
