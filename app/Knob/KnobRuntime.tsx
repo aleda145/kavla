@@ -8,7 +8,8 @@ import { getOrderedDependenciesForSQL, hasBigQueryDependency } from "../SQLTextA
 import { isBizMode } from "../client/canvas/bizMode";
 import { connectShapes, disconnectShapes, setShapeUpstreamConnections } from "../util/shapeConnections";
 import type { ChartShape } from "../Chart/chart-shape-types";
-import { chartAreaValue } from "../Chart/native/chart-selection";
+import { chartAreaValue, readChartSelections } from "../Chart/native/chart-selection";
+import { chartSourceRevision } from "../Chart/native/source";
 import { getKnobNames, getSQLKnobs } from "./knobSQL";
 import type { KnobShape } from "./knob-types";
 import { ensureQueryKnobs } from "./createKnobs";
@@ -244,7 +245,7 @@ export function KnobRuntime() {
           },
           { history: "ignore" }
         );
-        const { orderedDependencies, immediateUpstreamIds } = getOrderedDependenciesForSQL(
+        const { orderedDependencies, immediateUpstreamIds, areaInputs } = getOrderedDependenciesForSQL(
           editor,
           query.props.text,
           query.id
@@ -260,16 +261,7 @@ export function KnobRuntime() {
             ignoreShapeLock: true,
           });
         }
-        const inputs = [query, ...orderedDependencies];
-        if (
-          changedCharts.size &&
-          inputs.some((node) => {
-            if (node.type !== "sql-text-area") return false;
-            const chartId = getSelectedAreaSource(editor, node.props.text, node)?.chartId;
-            return chartId && changedCharts.has(chartId);
-          })
-        )
-          pending.set(query.id, "area");
+        if (areaInputs.some(({ chartId }) => chartId && changedCharts.has(chartId))) pending.set(query.id, "area");
         const names = [
           ...new Set(
             [query, ...orderedDependencies].flatMap((dependency) =>
@@ -308,6 +300,8 @@ export function KnobRuntime() {
       const rerun = knobsChanged;
       knobsChanged = false;
       reconcile(rerun);
+      // Take the whole batch before dispatch so canvas order doesn't affect which charts are waiting.
+      const scheduled = new Set(pending.keys());
       for (const [id, input] of pending) {
         const query = editor.getShape<SQLTextAreaShape>(id);
         if (!query || query.type !== "sql-text-area") {
@@ -316,13 +310,27 @@ export function KnobRuntime() {
         }
         // Finish the current run, then execute with the latest input.
         if (query.props.isRunning || running.has(id)) continue;
-        const dependencies = getOrderedDependenciesForSQL(editor, query.props.text, query.id).orderedDependencies;
-        if (
-          input === "area" &&
-          ![query, ...dependencies].some(
-            (node) => node.type === "sql-text-area" && getSelectedAreaSource(editor, node.props.text, node)
-          )
-        ) {
+        const { orderedDependencies: dependencies, areaInputs } = getOrderedDependenciesForSQL(
+          editor,
+          query.props.text,
+          query.id
+        );
+        if (input === "area" && !areaInputs.length) {
+          pending.delete(id);
+          continue;
+        }
+        // A drawing is relative to its plot. NativeChart will publish the new selection
+        // after plotting the new source, which queues this query and its SQL consumers again.
+        const waitingForPlot = areaInputs.some(({ chart, source }) => {
+          if (!chart || !source || source.id === id || editor.isShapeOrAncestorLocked(chart.id)) return false;
+          const drawings = readChartSelections(chartAreaValue(editor, chart), chart.id);
+          if (!drawings.length) return false;
+          if (scheduled.has(source.id) || source.props.isRunning) return true;
+          // SQL may have finished while another branch is still waiting for its plot.
+          const revision = chartSourceRevision(source, chart.props.limit);
+          return drawings.some((drawing) => drawing.sourceRevision !== revision);
+        });
+        if (waitingForPlot) {
           pending.delete(id);
           continue;
         }

@@ -127,7 +127,12 @@ import {
   type ChartSelection,
   type Point,
 } from "./selection";
-import { chartRowsRelations, drawingQueryId, type ChartRowsRelation } from "../../SQLTextArea/selected-area";
+import {
+  chartRowsRelations,
+  drawingQueryId,
+  queriesForSelectedArea,
+  type ChartRowsRelation,
+} from "../../SQLTextArea/selected-area";
 import { chartSelectionInput, hasChartQueryDrafts, savedScatterTable, scatterSource } from "./source";
 import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
 import { ScatterAxes } from "./ScatterAxes";
@@ -270,6 +275,18 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }, [areaValue, shape.id]);
   const { regions } = saved;
   const firstRegion = regions[0];
+  // An offscreen intermediate chart still needs to rebind its drawings before linked SQL can run.
+  const needsLinkedPlot = useValue(
+    "chart selection awaiting plot",
+    () =>
+      !visible &&
+      canSelect &&
+      regions.some((area) => area.sourceRevision !== source?.revision) &&
+      !editor.getIsReadonly() &&
+      !editor.isShapeOrAncestorLocked(shape.id) &&
+      queriesForSelectedArea(editor, shape.id).length > 0,
+    [visible, canSelect, regions, source, editor, shape.id]
+  );
   const chartRows = useMemo(() => chartRowsRelations(shape.props.name, regions), [shape.props.name, regions]);
   const [focusedId, setFocusedId] = useState<string | null>(null);
   const [labelEditor, setLabelEditor] = useState<{ drawingId: string; initialValue: string } | null>(null);
@@ -489,7 +506,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   );
   // A stopped plot stays stopped across viewport changes until its inputs change or the user retries.
   useEffect(() => setPlotStatus(null), [loadPlot]);
-  const pendingPlot = useChartRequest(visible && !plotCancelled, loadPlot);
+  const pendingPlot = useChartRequest((visible || needsLinkedPlot) && !plotCancelled, loadPlot);
   function cancelPlot() {
     if (!pendingPlot.current) return;
     pendingPlot.current.controller.abort();
