@@ -6,9 +6,8 @@ import type { decodeIPC } from "@uwdata/mosaic-core";
 import type { Query } from "@uwdata/mosaic-sql";
 import { barPlot, maxBars } from "./bar-plot.ts";
 import { linePlot } from "./line-plot.ts";
-import { scatterPlot, zoomGridScale, type ScatterTable } from "./scatter-plot.ts";
+import { scatterPlot, type ScatterTable } from "./scatter-plot.ts";
 import { coordinateLimit, loadScatterCoordinates, type ScatterCoordinates } from "./scatter-coordinates.ts";
-import { mergeScatterCells } from "./chart-zoom.ts";
 import type { PlotInput } from "./plot-query.ts";
 
 export class RepeatedBarKeysError extends Error {}
@@ -27,7 +26,7 @@ export type ChartData = {
   x: Axis;
   y: Axis;
   marks: Mark[];
-  zoomGrid?: { marks: Mark[]; scale: number; reprojected?: boolean };
+  // Temporary preview only. Never publish this plot as a source for linked charts.
   approximate?: boolean;
   plan: ScatterPlan;
   total: number;
@@ -90,7 +89,6 @@ export async function loadChartData(
     height: number;
     chartCache?: ChartDataCache;
     coordinateCache?: ScatterCoordinates;
-    approx?: boolean;
     viewport?: PlotInput["viewport"];
   }
 ): Promise<ChartData> {
@@ -106,6 +104,7 @@ export async function loadChartData(
       throw new ChartConfigurationError(`Column “${field}” is no longer available. Choose a new column.`);
   }
   const xType = source.schema.find((c) => c.name === props.x)!.type;
+  const yType = source.schema.find((c) => c.name === yField)?.type ?? "";
   const colorField = source.schema.find((c) => c.name === props.color);
   const xKind = xKindFor(props.x, xType, kind as ChartKind);
   const stacked = Boolean(props.color && props.isStacked && kind === "bar");
@@ -121,8 +120,6 @@ export async function loadChartData(
   const integer = /^U?(TINYINT|SMALLINT|INTEGER|BIGINT)$/i;
   const eligible = `isfinite(vx) AND isfinite(vy)${xLog ? " AND vx > 0" : ""}${yLog ? " AND vy > 0" : ""}`;
   const { columns, rows } = scatterGrid(options.width, options.height);
-  const approx = options.approx && kind === "scatter" && xKind !== "category";
-  const scale = approx ? zoomGridScale : 1;
   // The recorded row count is only a planning hint. The SQL checks the current snapshot.
   const smallScatter =
     kind === "scatter" && Math.min(source.rowCount ?? Infinity, props.limit ?? Infinity) <= pointBudget;
@@ -145,15 +142,18 @@ export async function loadChartData(
     includeZero,
     eligible,
     width: options.width,
-    columns: columns * scale,
-    rows: rows * scale,
-    approx,
+    columns,
+    rows,
     viewport: options.viewport,
   };
+  // Only use the projected doubles as point labels when they preserve the
+  // source values. DECIMAL, BIGINT, text and time need the original strings.
+  const numericLabel = /^(DOUBLE|U?(TINYINT|SMALLINT|INTEGER))$/i;
+  const pointLabels = numericLabel.test(xType) && numericLabel.test(yType);
   // Only verified local pass-through inputs can supply a reusable row cache.
   // Large sources, samples and arbitrary SQL stay on the DuckDB grid path.
   if (
-    approx &&
+    kind === "scatter" &&
     options.coordinateCache &&
     source.scatterTable &&
     !options.viewport &&
@@ -164,7 +164,8 @@ export async function loadChartData(
     !yLog &&
     !includeZero &&
     source.rowCount !== undefined &&
-    source.rowCount > pointBudget &&
+    source.rowCount > 0 &&
+    (source.rowCount > pointBudget || pointLabels) &&
     source.rowCount <= coordinateLimit
   ) {
     const plot = await loadScatterCoordinates(
@@ -174,7 +175,8 @@ export async function loadChartData(
       rawX,
       rawY,
       { x: props.x, y: yField },
-      { columns, rows }
+      { columns, rows },
+      pointLabels
     );
     if (plot) return plot;
   }
@@ -192,7 +194,6 @@ export async function loadChartData(
     ));
   } else {
     if (kind === "bar") {
-      const yType = source.schema.find((c) => c.name === yField)!.type;
       const nativeMeasure = isNumericColumn(yType) && !yType.includes("[") && !/^INTERVAL/i.test(yType);
       plotQuery = barPlot(input, barAggregation!, stacked, nativeMeasure);
     } else {
@@ -244,7 +245,6 @@ export async function loadChartData(
   const lineBacktracks = stats.line_backtracks === true;
   const cacheKey = JSON.stringify([
     kind,
-    scale,
     barAggregation,
     stacked,
     props.color,
@@ -369,11 +369,6 @@ export async function loadChartData(
     barAggregation,
     reduced: density || (kind === "line" && valid > pointBudget),
   };
-  if (approx && density) {
-    const divisor = Number(table.getChild("divisor")?.get(start) ?? 1);
-    data.zoomGrid = { marks, scale: scale / divisor };
-    if (scale > divisor) data.marks = mergeScatterCells(data, marks).marks;
-  }
   options.chartCache?.set(table, { key: cacheKey, data });
   return data;
 }

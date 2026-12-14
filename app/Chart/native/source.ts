@@ -269,15 +269,6 @@ export function linkedScatterSource(
   if (!query.props.isRunning && executedSQL(query) !== sql) return;
   const regions = chartSelectionsForSQL(editor, chart);
   if (regions.some((area) => area.sourceId !== source.id || area.sourceRevision !== snapshot.revision)) return;
-  const plot = linkedScatter(
-    data,
-    relation,
-    regions,
-    color,
-    width,
-    height,
-    shape.meta.nativeApprox === true,
-    snapshot.coordinateCache
-  );
+  const plot = linkedScatter(data, relation, regions, color, width, height, snapshot.coordinateCache);
   return plot && { plot, sql, chartId: chart.id, revision: snapshot.revision };
 }

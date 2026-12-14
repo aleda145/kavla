@@ -24,8 +24,7 @@ const encode = (bytes: Uint8Array) => Array.from(bytes, (byte) => hex[byte]).joi
 
 export function scatterMask(data: ChartData, selected: Uint8Array): ScatterMask | undefined {
   const { columns, rows, mode } = data.plan;
-  // The overview merges aligned subdivisions exactly, even with Approx enabled.
-  // Only reprojected cells can straddle the displayed grid.
+  // Preview cells may straddle the displayed grid. Only save exact masks.
   if (mode !== "density" || data.xKind === "category" || data.approximate) return;
   const bytes = new Uint8Array(Math.ceil((columns * rows) / 8));
   let xmin = Infinity,

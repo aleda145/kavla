@@ -37,21 +37,17 @@ function barIndex(data: ChartData) {
 // A rebinned cell can straddle two saved ranges with its midpoint in the gap.
 // Highlight overlapping cells. For individual points this is exact containment.
 function scatterHitTest(data: ChartData, boxes: ScatterBounds[]) {
-  const overlaps = (mark: Mark, [left, right, bottom, top]: ScatterBounds) => {
+  const hit = (mark: Mark, [left, right, bottom, top]: ScatterBounds) => {
     const [xmin, xmax, ymin, ymax] = mark.bounds!;
     return xmax >= left && xmin <= right && ymax >= bottom && ymin <= top;
   };
-  const hit = (mark: Mark, box: ScatterBounds) =>
-    mark.cells ? mark.cells.some((cell) => overlaps(cell, box)) : overlaps(mark, box);
   if (boxes.length <= 8) return (mark: Mark) => boxes.some((box) => hit(mark, box));
 
   // The index holds cell centers. Include the half-cell around each search
   // range, then check the actual data extrema to discard empty margins.
   const density = data.plan.mode === "density";
-  // Reprojected fine cells may straddle a displayed bin edge.
-  const margin = data.approximate ? 1.5 : 0.5;
-  const dx = density ? margin / data.plan.columns : 0;
-  const dy = density ? margin / data.plan.rows : 0;
+  const dx = density ? 0.5 / data.plan.columns : 0;
+  const dy = density ? 0.5 / data.plan.rows : 0;
   const index = quadtree<Mark>()
     .x((mark) => (density ? mark.x : normalize(mark.bounds![0], data.x)))
     .y((mark) => (density ? mark.y : normalize(mark.bounds![2], data.y)))
@@ -525,11 +521,12 @@ export function selectionRegion(
       // Exclude the inside bins when inverted so offscreen rows remain selected.
       // Older drawings already stored the included boxes even when inverted.
       if (inverted && series.xKind !== "category") series.excludeBoxes = true;
-      const { boxes, selected } = scatterMembership(
-        data.marks,
-        { polygon, holes, drawingId: capture.drawingId, inverted: inverted && !series.excludeBoxes },
-        data.approximate ? data.zoomGrid?.marks : undefined
-      );
+      const { boxes, selected } = scatterMembership(data.marks, {
+        polygon,
+        holes,
+        drawingId: capture.drawingId,
+        inverted: inverted && !series.excludeBoxes,
+      });
       series.boxes = boxes;
       // Zoomed drawings can span multiple grids. Short range filters are
       // cheap and can skip whole row groups without computing cell IDs.

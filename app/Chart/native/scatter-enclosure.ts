@@ -10,7 +10,8 @@ type Enclosure = { boxes: ScatterBounds[]; selected: Uint8Array };
 // If no edge touches a cell's observed bounds, one point determines the
 // membership of every row in it. Corners alone can miss a hole or a thin brush.
 export function scatterCountPlan(data: ChartData, regions: ChartSelection[]) {
-  if (data.kind !== "scatter" || data.plan.mode !== "density" || data.xKind === "category") return null;
+  if (data.approximate || data.kind !== "scatter" || data.plan.mode !== "density" || data.xKind === "category")
+    return null;
   const brushes = [];
   for (const region of regions) {
     if (
@@ -42,7 +43,7 @@ export function scatterCountPlan(data: ChartData, regions: ChartSelection[]) {
   }
   let rows = 0;
   const boundary: ScatterBounds[] = [];
-  for (const mark of data.zoomGrid?.marks ?? data.marks) {
+  for (const mark of data.marks) {
     const bounds = mark.bounds!;
     const [xmin, xmax, ymin, ymax] = bounds;
     const left = normalize(xmin, data.x);
@@ -93,8 +94,7 @@ export function matchingScatterMembership(data: ChartData, area: ChartSelection)
   const saved = area.series.boxes;
   const { boxes, selected } = scatterMembership(
     data.marks,
-    area.series.excludeBoxes ? { ...area, inverted: false } : area,
-    data.approximate ? data.zoomGrid?.marks : undefined
+    area.series.excludeBoxes ? { ...area, inverted: false } : area
   );
   if (boxes.length === saved.length && boxes.every((box, i) => box.every((n, j) => n === saved[i][j]))) return selected;
 }
@@ -102,12 +102,12 @@ export function matchingScatterMembership(data: ChartData, area: ChartSelection)
 // A commit round-trips through JSON before the chart rebinds its drawings. Only the
 // analytical outline and the plotted marks affect which data bounds it encloses.
 const enclosures = new WeakMap<Mark[], Map<string, Enclosure & { key: string }>>();
-export function scatterEnclosure(marks: Mark[], area: Drawing, sourceCells?: Mark[], offscreen?: Drawing) {
-  return scatterMembership(marks, area, sourceCells, offscreen).boxes;
+export function scatterEnclosure(marks: Mark[], area: Drawing) {
+  return scatterMembership(marks, area).boxes;
 }
 
-export function scatterMembership(marks: Mark[], area: Drawing, sourceCells?: Mark[], offscreen?: Drawing): Enclosure {
-  if (area.drawingId === undefined || offscreen) return buildEnclosure(marks, area, sourceCells, offscreen);
+export function scatterMembership(marks: Mark[], area: Drawing): Enclosure {
+  if (area.drawingId === undefined) return buildEnclosure(marks, area);
   let cache = enclosures.get(marks);
   if (!cache) {
     cache = new Map();
@@ -117,7 +117,7 @@ export function scatterMembership(marks: Mark[], area: Drawing, sourceCells?: Ma
   const cached = cache.get(area.drawingId);
   if (cached?.key === key) return cached;
 
-  const result = buildEnclosure(marks, area, sourceCells);
+  const result = buildEnclosure(marks, area);
   // Keep just the latest outline per drawing and bound retention of deleted drawings.
   cache.delete(area.drawingId);
   if (cache.size >= 32) cache.delete(cache.keys().next().value!);
@@ -127,26 +127,15 @@ export function scatterMembership(marks: Mark[], area: Drawing, sourceCells?: Ma
 
 // Points have zero-width bounds. Density marks carry the actual data extrema of their bin.
 // Splitting between distinct columns or rows keeps the child boxes disjoint in data space.
-function buildEnclosure(displayed: Mark[], area: Drawing, sourceCells?: Mark[], offscreen?: Drawing) {
+function buildEnclosure(marks: Mark[], area: Drawing) {
   const hit = markHitTest(area);
-  const hiddenHit = offscreen && markHitTest(offscreen);
-  // A reprojected bin's bounding rectangle may include a neighboring bin's
-  // rows. Compact the underlying cells against the entire original grid.
-  const marks = sourceCells ?? displayed;
-  const members = sourceCells ? new Map<Mark, boolean>() : null;
-  if (members) {
-    for (const mark of displayed) {
-      const selected = hit(mark);
-      if (selected || hiddenHit) for (const cell of mark.cells!) members.set(cell, selected);
-    }
-  }
   const indices = new Uint32Array(marks.length);
   const selected = new Uint8Array(marks.length);
   const coordinates = new Float64Array(marks.length);
   for (let i = 0; i < marks.length; i++) {
     if (!marks[i].bounds) throw new Error("Missing scatter mark bounds.");
     indices[i] = i;
-    selected[i] = Number(members ? (members.get(marks[i]) ?? hiddenHit?.(marks[i]) ?? false) : hit(marks[i]));
+    selected[i] = Number(hit(marks[i]));
   }
 
   const result: ScatterBounds[] = [];
