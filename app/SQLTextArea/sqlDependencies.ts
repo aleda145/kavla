@@ -5,9 +5,15 @@ import { extractTableNames } from "../util/parseSql.ts";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { getSelectedAreaSource } from "./selected-area";
 import { sqlPageShapes } from "./sqlPageShapes.ts";
+import { getSQLKnobs } from "../Knob/knobSQL";
 
 export type SQLDependencyShape = SQLTextAreaShape | DataSourceShape;
-type AreaInput = NonNullable<ReturnType<typeof getSelectedAreaSource>>;
+export type AreaInput = NonNullable<ReturnType<typeof getSelectedAreaSource>>;
+
+// Keep knob arrows when repairing a chart link, just as on manual execution.
+export function queryUpstreamIds(editor: Editor, sql: string, immediateUpstreamIds: TLShapeId[]) {
+  return Array.from(new Set([...immediateUpstreamIds, ...getSQLKnobs(editor, sql).map((knob) => knob.id)]));
+}
 
 export function hasBigQueryDependency(dependencies: SQLDependencyShape[]): boolean {
   return dependencies.some(
