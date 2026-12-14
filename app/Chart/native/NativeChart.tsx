@@ -45,7 +45,6 @@ import {
 } from "./appearance";
 import "../../Knob/knob.css";
 import "./native-scatter.css";
-import { getColumnTypeColor } from "../../util/column-colors";
 import { Priority } from "@uwdata/mosaic-core";
 import { barAggregationLabels, type ChartShape } from "../chart-shape-types";
 import { ChartSelect } from "../ChartSelect";
@@ -93,6 +92,7 @@ import {
   RepeatedBarKeysError,
   TooManyBarsError,
   loadChartData,
+  scatterGrid,
   chartYLabel,
   isNumericColumn,
   xKindFor,
@@ -133,7 +133,6 @@ import {
   queriesForSelectedArea,
   type ChartRowsRelation,
 } from "../../SQLTextArea/selected-area";
-import { canRebindScatter } from "./linked-scatter";
 import {
   chartSelectionInput,
   hasChartQueryDrafts,
@@ -412,8 +411,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     height = Math.max(1, shape.props.h - headerHeight - controlsHeight - axisBarHeight - 8);
   const xLog = shape.meta.nativeXLog === true && xKind === "number",
     yLog = shape.meta.nativeYLog === true && kind !== "bar";
-  const canApprox = kind === "scatter" && xKind !== "category";
-  const approx = canApprox && shape.meta.nativeApprox === true;
   // Plan for the widest plot so toggling toolbar labels only reprojects the existing marks.
   const queryWidth = Math.max(1, innerWidth - iconBarWidth - 90);
   const queryHeight = Math.max(1, height - 64);
@@ -470,7 +467,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     shape.props.limit,
     shape.meta.nativeXLog,
     yLog,
-    shape.meta.nativeApprox,
   ]);
   const requestKey = JSON.stringify([source === null, source?.revision, settingsKey]);
   const [linkedPreview, setLinkedPreview] = useState<{
@@ -490,7 +486,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   // Share only the current overview. A zoom, draft drag or pending SQL
   // preview must never become the input to another chart.
   useLayoutEffect(() => {
-    if (!source || !plotReady || !fullPlot || fullPlot.kind !== "scatter" || fullPlot.plan.mode !== "density") return;
+    if (!source || !plotReady || fullPlot?.kind !== "scatter" || fullPlot.approximate) return;
+    if (fullPlot.plan.mode === "points" && !coordinateCache.get(fullPlot)) return;
     const snapshot = { data: fullPlot, revision: source.revision, color: shape.props.color, coordinateCache };
     scatterSnapshots.set(shape.id, snapshot);
     return () => {
@@ -505,7 +502,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       if (!source || !hasAxes) {
         if (source !== null || !hasAxes || kind !== "scatter") setLoaded(null);
         const result =
-          source === null && hasAxes && kind === "scatter" && shape.meta.nativeApprox === true
+          source === null && hasAxes && kind === "scatter"
             ? linkedScatterSource(editor, scatterSnapshots, shape, queryWidth, queryHeight)
             : undefined;
         setLinkedPreview(result ? { result, settings, chartCache } : null);
@@ -513,16 +510,25 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       }
       const query: ChartQuery = (sql) => coordinator.queryPlot(sql, signal);
       return (async () => {
+        // A matching fullPlot means only the dimensions changed. Reuse this
+        // chart's own rows even if its parent is no longer on screen.
+        if (fullPlot?.kind === "scatter") {
+          const resized = coordinateCache.resize(fullPlot, scatterGrid(queryWidth, queryHeight));
+          if (resized) {
+            setLoaded({ data: resized, revision: requestKey, settings, chartCache, queryWidth, queryHeight });
+            return;
+          }
+        }
         if (kind === "scatter" && xKind !== "category") {
           const result = linkedScatterSource(editor, scatterSnapshots, shape, queryWidth, queryHeight, candidate);
           if (result && result.plot.total === source.rowCount) {
-            if (canRebindScatter(result.plot, regions, queryWidth, queryHeight)) {
+            if (!result.plot.approximate) {
               setLinkedPreview(null);
               setLoaded({ data: result.plot, revision: requestKey, settings, chartCache, queryWidth, queryHeight });
               return;
             }
             // Keep the preview visible until the exact bins can rebind the drawings.
-            if (approx) setLinkedPreview({ result, settings, chartCache });
+            setLinkedPreview({ result, settings, chartCache });
           } else {
             setLinkedPreview(null);
           }
@@ -534,7 +540,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           loadChartData(query, { ...source, scatterTable }, shape.props, {
             chartCache,
             coordinateCache,
-            approx,
             xLog,
             yLog,
             width: queryWidth,
@@ -557,7 +562,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           }
         });
     },
-    [coordinator, chartCache, requestKey, resizing, queryWidth, queryHeight, plotReady]
+    [coordinator, chartCache, coordinateCache, requestKey, resizing, queryWidth, queryHeight, plotReady, fullPlot]
   );
   // A stopped plot stays stopped across viewport changes until its inputs change or the user retries.
   useEffect(() => setPlotStatus(null), [loadPlot]);
@@ -597,7 +602,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       const load = () =>
         loadChartData((sql) => coordinator.queryPlot(sql, signal), source, shape.props, {
           chartCache,
-          approx,
           xLog,
           yLog,
           width: queryWidth,
@@ -620,7 +624,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       view,
       needsDetail,
       scatter,
-      approx,
       moving,
       resizing,
       plotReady,
@@ -1016,7 +1019,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     return displayed.flatMap((area) => {
       const boxes =
         area === drag.draft || area === hoveredSelection
-          ? scatterEnclosure(currentPlot.marks, area, currentPlot.approximate ? currentPlot.zoomGrid?.marks : undefined)
+          ? scatterEnclosure(currentPlot.marks, area)
           : area.series?.kind === "scatter" && area.series.boxes;
       return boxes && boxes.length ? [{ drawingId: area.drawingId, boxes }] : [];
     });
@@ -2149,23 +2152,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                   ))}
                 </div>
               </div>
-            )}
-            {canApprox && (
-              <button
-                type="button"
-                className="kavla-knob-toggle"
-                style={{ justifyContent: "space-between" }}
-                role="switch"
-                aria-checked={approx}
-                title="Reuse coordinates on smaller datasets and bins on larger ones for faster zooms and linked scatter plots. ≈ marks estimated bins."
-                disabled={!canEditChart}
-                onClick={() => setMeta({ nativeApprox: !approx })}
-              >
-                Approx
-                <span className={`kavla-knob-toggle-track ${getColumnTypeColor("BOOLEAN")}`} aria-hidden="true">
-                  <span />
-                </span>
-              </button>
             )}
             {kind === "bar" && shape.props.color && (
               <div className="kavla-scatter__scales" role="group" aria-label="Series layout">

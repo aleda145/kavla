@@ -1,12 +1,11 @@
 import type { ChartRowsRelation } from "../../SQLTextArea/selected-area";
 import type { Mark } from "./ScatterMarks";
 import { scatterGrid, type ChartData } from "./chart-data.ts";
-import { rebinScatterCells } from "./chart-zoom.ts";
 import { pointBudget } from "./planner.ts";
 import { colorLimit } from "./plot-query.ts";
 import { linkedCoordinates, type ScatterCoordinates } from "./scatter-coordinates.ts";
 import { matchingScatterMembership } from "./scatter-enclosure.ts";
-import { markHitTest, normalize, type Axis, type ChartSelection } from "./selection.ts";
+import { normalize, type Axis, type ChartSelection } from "./selection.ts";
 
 export type ScatterSnapshot = {
   data: ChartData;
@@ -35,35 +34,22 @@ function cellFilter(data: ChartData, area: ChartSelection) {
     return;
   const { columns, rows } = data.plan;
   const { mask, excludeBoxes } = s;
-  // Native grid centers are aligned by construction. An exact linked plot
-  // can have a different origin, but each cell fits in one destination bin.
-  const indexOf = (cell: Mark) => {
-    if (!data.zoomGrid?.reprojected) return bin(cell.x, columns) + columns * bin(cell.y, rows);
-    return bin(normalize(cell.bounds![0], data.x), columns) + columns * bin(normalize(cell.bounds![2], data.y), rows);
-  };
   if (mask) {
-    if (data.approximate || mask.columns !== columns || mask.rows !== rows) return;
+    if (data.plan.mode !== "density" || mask.columns !== columns || mask.rows !== rows) return;
     const bytes = new Uint8Array(mask.bits.length / 2);
     for (let i = 0; i < bytes.length; i++) bytes[i] = parseInt(mask.bits.slice(i * 2, i * 2 + 2), 16);
     return (cell: Mark) => {
-      const index = indexOf(cell);
+      const index = bin(cell.x, columns) + columns * bin(cell.y, rows);
       return Boolean(bytes[index >> 3] & (128 >> (index & 7))) !== Boolean(excludeBoxes);
     };
   }
   const membership = matchingScatterMembership(data, area);
   if (!membership) return;
-  // Approximate overviews save membership on the original fine cells.
-  if (data.approximate || !data.zoomGrid || data.zoomGrid.marks === data.marks)
-    return (_: Mark, i: number) => Boolean(membership[i]) !== Boolean(excludeBoxes);
-  const hits = new Uint8Array(columns * rows);
-  data.marks.forEach((mark, i) => {
-    hits[bin(mark.x, columns) + columns * bin(mark.y, rows)] = membership[i];
-  });
-  return (cell: Mark) => Boolean(hits[indexOf(cell)]) !== Boolean(excludeBoxes);
+  return (_: Mark, i: number) => Boolean(membership[i]) !== Boolean(excludeBoxes);
 }
 
-// Keep the original cells behind every linked plot. Repeated links never
-// approximate an already estimated count or materialize individual rows.
+// Only confirmed overviews can supply another plot. A straddling cell
+// gives us a preview while DuckDB computes the actual destination bins.
 export function linkedScatter(
   data: ChartData,
   relation: ChartRowsRelation,
@@ -71,10 +57,9 @@ export function linkedScatter(
   color: string | null,
   width: number,
   height: number,
-  approx: boolean,
   coordinateCache: ScatterCoordinates
 ): ChartData | undefined {
-  if (data.plan.mode !== "density" || data.kind !== "scatter" || data.xKind === "category") return;
+  if (data.kind !== "scatter" || data.xKind === "category" || data.approximate) return;
   const labelColor = relation.kind !== "selection" && color === "cluster";
   const brushes: { hit: (cell: Mark, i: number) => boolean; label?: string }[] = [];
   for (const area of regions) {
@@ -96,10 +81,10 @@ export function linkedScatter(
   const excluded = relation.kind === "clustered" ? data.excluded : 0;
   const grid = scatterGrid(width, height);
   const exact = linkedCoordinates(coordinateCache, data, grid, classify, color !== null, labelColor, excluded);
-  if (exact) return exact;
+  if (exact || data.plan.mode === "points") return exact;
 
-  const cells = data.zoomGrid?.marks ?? data.marks;
-  const fine: Mark[] = [];
+  const cells = data.marks;
+  const selected: Mark[] = [];
   const groups = new Set<string | null>();
   let valid = 0;
   let xmin = Infinity,
@@ -127,7 +112,7 @@ export function linkedScatter(
       }
       if (groups.size > colorLimit) return;
     }
-    fine.push(mark);
+    selected.push(mark);
   }
   if (valid <= pointBudget || xmin === xmax || ymin === ymax) return;
   const x: Axis = { ...data.x, domain: [xmin, xmax] };
@@ -138,10 +123,10 @@ export function linkedScatter(
   const dx = normalize(xmax, data.x) - xStart;
   const dy = normalize(ymax, data.y) - yStart;
   if (!(dx > 0 && dy > 0)) return;
-  const availableX = dx * data.plan.columns * (data.zoomGrid?.scale ?? 1);
-  const availableY = dy * data.plan.rows * (data.zoomGrid?.scale ?? 1);
+  const availableX = dx * data.plan.columns;
+  const availableY = dy * data.plan.rows;
   let approximate = false;
-  for (const cell of fine) {
+  for (const cell of selected) {
     const [left, right, bottom, top] = cell.bounds!;
     const l = normalize(left, x),
       r = normalize(right, x);
@@ -149,13 +134,9 @@ export function linkedScatter(
       t = normalize(top, y);
     if (bin(l, columns) !== bin(r, columns) || bin(b, rows) !== bin(t, rows)) {
       // As with zoom, request fresh detail when the grid would leave large gaps.
-      if (!approx || availableX < columns / 2 || availableY < rows / 2) return;
+      if (availableX < columns / 2 || availableY < rows / 2) return;
       approximate = true;
     }
-    // Keep ties between source columns and rows for the enclosure algorithm.
-    // Observed midpoints are for display only, never for splitting source cells.
-    cell.x = Math.min(1, Math.max(0, (cell.x - xStart) / dx));
-    cell.y = Math.min(1, Math.max(0, (cell.y - yStart) / dy));
   }
   if (approximate) {
     // When the selection is a small fraction of the parent, wider bins avoid
@@ -163,7 +144,6 @@ export function linkedScatter(
     columns = Math.min(columns, Math.max(1, Math.round(availableX)));
     rows = Math.min(rows, Math.max(1, Math.round(availableY)));
   }
-  const scale = Math.min(availableX / columns, availableY / rows);
   const plot: ChartData = {
     ...data,
     x,
@@ -173,40 +153,50 @@ export function linkedScatter(
     total: valid + excluded,
     inView: valid,
     groups: [...groups].sort((a, b) => String(a).localeCompare(String(b))),
-    zoomGrid: approx ? { marks: fine, scale, reprojected: true } : undefined,
     approximate,
     plan: { mode: "density", columns, rows, sql: "" },
   };
-  const merged = rebinScatterCells(plot, fine, x, y, columns, rows, false);
-  if (merged.inView !== valid) return;
-  plot.marks = merged.marks;
+  plot.marks = mergeBins(plot, selected);
   return plot;
 }
 
-// Rebinding a saved outline must select the same rows as a fresh DuckDB
-// plot. Check every possible destination bin of a straddling cell.
-export function canRebindScatter(plot: ChartData, regions: ChartSelection[], width: number, height: number) {
-  if (!plot.approximate || !regions.length) return true;
-  const { columns, rows } = plot.plan;
-  const target = scatterGrid(width, height);
-  if (target.columns !== columns || target.rows !== rows) return false;
-  for (const area of regions) {
-    if (area.series?.kind !== "scatter" || !area.series.boxes) continue;
-    const hit = markHitTest(area);
-    for (const cell of plot.zoomGrid!.marks) {
-      const [left, right, bottom, top] = cell.bounds!;
-      const x0 = bin(normalize(left, plot.x), columns),
-        x1 = bin(normalize(right, plot.x), columns);
-      const y0 = bin(normalize(bottom, plot.y), rows),
-        y1 = bin(normalize(top, plot.y), rows);
-      if (x0 === x1 && y0 === y1) continue;
-      const selected = hit({ x: (x0 + 0.5) / columns, y: (y0 + 0.5) / rows });
-      for (let i = x0; i <= x1; i++) {
-        for (let j = y0; j <= y1; j++) {
-          if (selected !== hit({ x: (i + 0.5) / columns, y: (j + 0.5) / rows })) return false;
-        }
+// The destination domain covers all selected cells. The midpoint gives
+// the exact bin when both extrema land together, and an estimate otherwise.
+function mergeBins(data: ChartData, selected: Mark[]) {
+  const {
+    x,
+    y,
+    plan: { columns, rows },
+  } = data;
+  const cells = new Map<number, Mark>();
+  for (const mark of selected) {
+    const [left, right, bottom, top] = mark.bounds!;
+    const col = bin((normalize(left, x) + normalize(right, x)) / 2, columns);
+    const row = bin((normalize(bottom, y) + normalize(top, y)) / 2, rows);
+    const index = row * columns + col;
+    let cell = cells.get(index);
+    if (!cell) {
+      cell = { x: (col + 0.5) / columns, y: (row + 0.5) / rows, count: 0, bounds: [left, right, bottom, top] };
+      cells.set(index, cell);
+    }
+    cell.count += mark.count;
+    const bounds = cell.bounds!;
+    bounds[0] = Math.min(bounds[0], left);
+    bounds[1] = Math.max(bounds[1], right);
+    bounds[2] = Math.min(bounds[2], bottom);
+    bounds[3] = Math.max(bounds[3], top);
+    if (mark.groups) {
+      cell.groups ??= [];
+      for (const group of mark.groups) {
+        const existing = cell.groups.find((g) => g.key === group.key);
+        if (existing) existing.count += group.count;
+        else cell.groups.push({ ...group });
       }
     }
   }
-  return true;
+  const marks = [...cells.values()];
+  for (const mark of marks) {
+    mark.groups?.sort((a, b) => data.groups.indexOf(a.key) - data.groups.indexOf(b.key));
+  }
+  return marks;
 }

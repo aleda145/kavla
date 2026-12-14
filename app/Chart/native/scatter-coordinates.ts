@@ -2,7 +2,7 @@ import { lruCache } from "@uwdata/mosaic-core";
 import { Query, verbatim } from "@uwdata/mosaic-sql";
 import type { ChartData, ChartQuery, ColorGroup } from "./chart-data.ts";
 import type { Mark } from "./ScatterMarks";
-import { pointBudget } from "./planner.ts";
+import { domain, pointBudget } from "./planner.ts";
 import { colorLimit } from "./plot-query.ts";
 import type { Axis } from "./selection.ts";
 
@@ -11,6 +11,7 @@ type CoordinateTable = Awaited<ReturnType<ChartQuery>>;
 type Coordinates = {
   x: Float64Array;
   y: Float64Array;
+  pointLabels: boolean;
   // Cluster IDs index the labels on this particular subset.
   colors?: { ids: Uint8Array; labels: (string | null)[] };
 };
@@ -33,7 +34,18 @@ export class ScatterCoordinates {
     const bytes = rows.x.byteLength + rows.y.byteLength + (rows.colors?.ids.byteLength ?? 0);
     if (table) this.keys.set(table, key);
     this.keys.set(plot, key);
-    this.cache.set(key, rows, bytes);
+    // Account for entry overhead even for a one-point selection.
+    this.cache.set(key, rows, Math.max(1024, bytes));
+  }
+
+  resize(plot: ChartData, grid: Grid): ChartData | undefined {
+    const rows = this.get(plot);
+    if (!rows) return;
+    if (plot.plan.columns === grid.columns && plot.plan.rows === grid.rows) return plot;
+    const marks = plot.reduced ? density(rows, plot.x, plot.y, grid, plot.groups).marks : plot.marks;
+    const resized = { ...plot, marks, plan: { ...plot.plan, ...grid } };
+    this.keys.set(resized, this.keys.get(plot)!);
+    return resized;
   }
 
   clear() {
@@ -42,6 +54,30 @@ export class ScatterCoordinates {
 }
 
 type Grid = { columns: number; rows: number };
+
+// Iterate in source order. Two points in the same display bin may be on
+// opposite sides of a drawing, so each needs its own bounds and identity.
+function points(coords: Coordinates, [left, right]: number[], [bottom, top]: number[], visible?: number[]) {
+  const marks: Mark[] = [];
+  const count = visible?.length ?? coords.x.length;
+  for (let j = 0; j < count; j++) {
+    const i = visible ? visible[j] : j;
+    const vx = coords.x[i];
+    const vy = coords.y[i];
+    const group = coords.colors?.labels[coords.colors.ids[i]] ?? null;
+    marks.push({
+      x: left === right ? 0.5 : (vx - left) / (right - left),
+      y: bottom === top ? 0.5 : (vy - bottom) / (top - bottom),
+      xValue: String(vx),
+      yValue: String(vy),
+      bounds: [vx, vx, vy, vy],
+      count: 1,
+      group,
+      colorValue: group,
+    });
+  }
+  return { marks, inView: marks.length };
+}
 
 // Same linear normalization, floor and clamped upper endpoint as scatterCellSQL.
 function cellIndex(x: Axis, y: Axis, { columns, rows }: Grid) {
@@ -106,8 +142,8 @@ function overview(
   table?: CoordinateTable
 ): ChartData | undefined {
   const valid = coords.x.length;
-  // Sparse plots need original source labels and ordering.
-  if (valid <= pointBudget) return;
+  const reduced = valid > pointBudget;
+  if (!valid || (!reduced && !coords.pointLabels)) return;
   let xmin = Infinity,
     xmax = -Infinity,
     ymin = Infinity,
@@ -118,9 +154,10 @@ function overview(
     ymin = Math.min(ymin, coords.y[i]);
     ymax = Math.max(ymax, coords.y[i]);
   }
-  if (xmin === xmax || ymin === ymax || !Number.isFinite(xmax - xmin) || !Number.isFinite(ymax - ymin)) return;
-  const x: Axis = { field: fields.x, type: "linear", domain: [xmin, xmax] };
-  const y: Axis = { field: fields.y, type: "linear", domain: [ymin, ymax] };
+  if (!Number.isFinite(xmax - xmin) || !Number.isFinite(ymax - ymin)) return;
+  if (reduced && (xmin === xmax || ymin === ymax)) return;
+  const x: Axis = { field: fields.x, type: "linear", domain: domain(xmin, xmax) };
+  const y: Axis = { field: fields.y, type: "linear", domain: domain(ymin, ymax) };
   const groups = [...(coords.colors?.labels ?? [])].sort((a, b) => String(a).localeCompare(String(b)));
   const plot: ChartData = {
     x,
@@ -129,11 +166,11 @@ function overview(
     valid,
     excluded,
     total: valid + excluded,
-    ...density(coords, x, y, grid, groups),
-    plan: { ...grid, mode: "density", sql },
+    ...(reduced ? density(coords, x, y, grid, groups) : points(coords, [xmin, xmax], [ymin, ymax])),
+    plan: { ...grid, mode: reduced ? "density" : "points", sql },
     kind: "scatter",
     xKind: "number",
-    reduced: true,
+    reduced,
     stacked: false,
     categories: [],
     lineBacktracks: false,
@@ -151,7 +188,8 @@ export async function loadScatterCoordinates(
   rawX: string,
   rawY: string,
   fields: { x: string; y: string },
-  grid: Grid
+  grid: Grid,
+  pointLabels: boolean
 ) {
   const sql = Query.from(
     verbatim(`(SELECT coalesce(TRY_CAST(${rawX} AS DOUBLE), 'NaN'::DOUBLE) AS vx,
@@ -167,7 +205,7 @@ export async function loadScatterCoordinates(
   // Arrow vectors can share their storage with other charts. Never mutate them.
   let valid = 0;
   for (let i = 0; i < x.length; i++) if (Number.isFinite(x[i]) && Number.isFinite(y[i])) valid++;
-  const coords = { x: new Float64Array(valid), y: new Float64Array(valid) };
+  const coords = { x: new Float64Array(valid), y: new Float64Array(valid), pointLabels };
   let j = 0;
   for (let i = 0; i < x.length; i++) {
     if (!Number.isFinite(x[i]) || !Number.isFinite(y[i])) continue;
@@ -177,16 +215,29 @@ export async function loadScatterCoordinates(
   return overview(cache, coords, fields, grid, table.numRows - valid, String(sql), table);
 }
 
-export function zoomCoordinates(cache: ScatterCoordinates, full: ChartData, x: Axis, y: Axis) {
+export function zoomCoordinates(cache: ScatterCoordinates, full: ChartData, x: Axis, y: Axis): ChartData | undefined {
   const coords = cache.get(full);
   if (!coords || x.domain[0] === x.domain[1] || y.domain[0] === y.domain[1]) return;
-  const { marks, inView } = density(coords, x, y, full.plan, full.groups, true);
-  if (inView && inView <= pointBudget) return;
-  return { ...full, x, y, marks, inView };
+  // Stop collecting point indices as soon as the viewport needs bins.
+  const visible: number[] = [];
+  for (let i = 0; i < coords.x.length; i++) {
+    if (
+      coords.x[i] < x.domain[0] ||
+      coords.x[i] > x.domain[1] ||
+      coords.y[i] < y.domain[0] ||
+      coords.y[i] > y.domain[1]
+    )
+      continue;
+    if (visible.length === pointBudget)
+      return { ...full, x, y, ...density(coords, x, y, full.plan, full.groups, true) };
+    visible.push(i);
+  }
+  if (visible.length && !coords.pointLabels) return;
+  return { ...full, x, y, ...points(coords, x.domain, y.domain, visible), plan: { ...full.plan, mode: "points" } };
 }
 
-// Classify each occupied source bin once, then rebin its original rows
-// at the destination resolution. No per-observation objects or SQL scans.
+// Classify each occupied source bin or individual point once, then project
+// the selected rows at the destination resolution.
 export function linkedCoordinates(
   cache: ScatterCoordinates,
   data: ChartData,
@@ -199,27 +250,28 @@ export function linkedCoordinates(
   const source = cache.get(data);
   if (!source || (color && !labelColor && !source.colors)) return;
   const { columns, rows } = data.plan;
-  const selected = new Uint8Array(columns * rows);
+  const sparse = data.plan.mode === "points";
+  const selected = new Uint8Array(sparse ? data.marks.length : columns * rows);
   const labels: (string | null)[] = [];
   let count = 0;
   for (let i = 0; i < data.marks.length; i++) {
     const cell = data.marks[i];
     const label = classify(cell, i);
     if (label === undefined) continue;
-    const index = Math.floor(cell.y * rows) * columns + Math.floor(cell.x * columns);
+    const index = sparse ? i : Math.floor(cell.y * rows) * columns + Math.floor(cell.x * columns);
     if (labelColor && !labels.includes(label)) labels.push(label);
     if (labels.length > colorLimit) return;
     selected[index] = labelColor ? labels.indexOf(label) + 1 : 1;
     count += cell.count;
   }
-  if (count <= pointBudget) return;
+  if (!count || (count <= pointBudget && !source.pointLabels)) return;
   const indexOf = cellIndex(data.x, data.y, data.plan);
   const x = new Float64Array(count);
   const y = new Float64Array(count);
   const ids = color ? new Uint8Array(count) : undefined;
   let j = 0;
   for (let i = 0; i < source.x.length; i++) {
-    const id = selected[indexOf(source.x[i], source.y[i])];
+    const id = selected[sparse ? i : indexOf(source.x[i], source.y[i])];
     if (!id) continue;
     x[j] = source.x[i];
     y[j] = source.y[i];
@@ -236,7 +288,7 @@ export function linkedCoordinates(
   if (j !== count) throw new Error("Scatter coordinate cache does not match the selected bins.");
   return overview(
     cache,
-    { x, y, colors: ids && { ids, labels } },
+    { x, y, pointLabels: source.pointLabels, colors: ids && { ids, labels } },
     { x: data.x.field, y: data.y.field },
     grid,
     excluded,
