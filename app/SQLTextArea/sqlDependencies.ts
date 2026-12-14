@@ -7,6 +7,7 @@ import { getSelectedAreaSource } from "./selected-area";
 import { sqlPageShapes } from "./sqlPageShapes.ts";
 
 export type SQLDependencyShape = SQLTextAreaShape | DataSourceShape;
+type AreaInput = NonNullable<ReturnType<typeof getSelectedAreaSource>>;
 
 export function hasBigQueryDependency(dependencies: SQLDependencyShape[]): boolean {
   return dependencies.some(
@@ -23,14 +24,17 @@ export function getOrderedDependenciesForSQL(
   orderedDependencies: SQLDependencyShape[];
   immediateUpstreamIds: TLShapeId[];
   immediateSQLInputs: SQLDependencyShape[];
+  areaInputs: AreaInput[];
 } {
   const orderedDependencies: SQLDependencyShape[] = [];
+  const areaInputs: AreaInput[] = [];
   const visited = new Set<TLShapeId>();
   const shapes = sqlPageShapes(editor).filter(
     (shape): shape is SQLDependencyShape => shape.type === "sql-text-area" || shape.type === "data-source"
   );
   const resolveInputs = (sql: string, context?: SQLTextAreaShape) => {
     const area = getSelectedAreaSource(editor, sql, context);
+    if (area) areaInputs.push(area);
     const inputs = extractTableNames(sql)
       .filter((name) => !area?.relations.some((relation) => relation === name.toLowerCase()))
       .map((name) => shapes.find((shape) => shape.props.name.toLowerCase() === name.toLowerCase()))
@@ -65,5 +69,5 @@ export function getOrderedDependenciesForSQL(
     getOrderedDeps(upstreamShape);
   }
 
-  return { orderedDependencies, immediateUpstreamIds, immediateSQLInputs };
+  return { orderedDependencies, immediateUpstreamIds, immediateSQLInputs, areaInputs };
 }

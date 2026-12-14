@@ -101,6 +101,10 @@ export function savedScatterTable(editor: Editor, queryId: TLShapeId) {
   }
 }
 
+export function chartSourceRevision(query: SQLTextAreaShape, limit: number | null) {
+  return JSON.stringify([query.id, query.props.lastRunStats, query.meta.nativeQueryRevision, limit]);
+}
+
 export function scatterSource(editor: Editor, chart: ChartShape) {
   const { sourceShapeId } = chart.props;
   if (!sourceShapeId) throw new Error("This chart has no source. Connect a SQL query.");
@@ -125,7 +129,7 @@ export function scatterSource(editor: Editor, chart: ChartShape) {
     name,
     sql: resultSQL + rowLimit,
     rowCount: lastRunStats.rowCount,
-    revision: JSON.stringify([query.id, lastRunStats, query.meta.nativeQueryRevision, limit]),
+    revision: chartSourceRevision(query, limit),
     schema: query.props.outputSchema ?? [],
   };
 }
