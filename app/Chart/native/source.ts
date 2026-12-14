@@ -3,6 +3,9 @@ import type { ChartShape } from "../chart-shape-types";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { buildRemoteSQLFromDag, walkSQLDag } from "../../SQLTextArea/walkSQLDag";
 import { supportsChartSelections } from "../../SQLTextArea/restoreRemoteQueryView";
+import { getSelectedAreaSource } from "../../SQLTextArea/selected-area";
+import { chartSelectionsForSQL } from "./chart-selection";
+import { linkedScatter, type ScatterSnapshot } from "./linked-scatter";
 import { UpstreamChartError } from "./chart-error";
 import { identifier } from "./selection";
 import type { SQLDependencyShape } from "../../SQLTextArea/sqlDependencies";
@@ -50,6 +53,8 @@ function simpleFilter(shape: SQLTextAreaShape) {
   );
 }
 
+const selectStar = /^\s*SELECT\s+\*\s+FROM\s+("(?:[^"]|"")*"|[a-z_][a-z_0-9]*)(\s+WHERE\b[\s\S]+)?\s*;?\s*$/i;
+
 function passThroughTable(dependencies: SQLDependencyShape[]) {
   const [first, ...rest] = dependencies;
   if (first?.type !== "data-source" || (first.props.samplePercent ?? 100) !== 100) return;
@@ -63,9 +68,7 @@ function passThroughTable(dependencies: SQLDependencyShape[]) {
   let filtered = false;
   for (const shape of rest) {
     if (shape.type !== "sql-text-area" || shape.props.isDirty || shape.props.isRunning || shape.props.error) return;
-    const match = /^\s*SELECT\s+\*\s+FROM\s+("(?:[^"]|"")*"|[a-z_][a-z_0-9]*)(\s+WHERE\b[\s\S]+)?\s*;?\s*$/i.exec(
-      shape.props.text
-    );
+    const match = selectStar.exec(shape.props.text);
     if (!match) return;
     const reference = match[1].startsWith('"') ? match[1].slice(1, -1).replaceAll('""', '"') : match[1];
     if (reference.toLowerCase() !== name.toLowerCase()) return;
@@ -89,11 +92,7 @@ export function savedScatterTable(editor: Editor, queryId: TLShapeId) {
     const candidate = passThroughTable([...orderedDependencies, query]);
     if (!candidate) return;
     const expanded = buildRemoteSQLFromDag(query.props.text, orderedDependencies, editor, query.id);
-    const saved = query.meta.lastQueryResult;
-    if (saved) {
-      const execution = typeof saved === "object" && "execution" in saved ? saved.execution : null;
-      if (!execution || typeof execution !== "object" || !("sql" in execution) || execution.sql !== expanded) return;
-    }
+    if (query.meta.lastQueryResult && executedSQL(query) !== expanded) return;
     return candidate.filtered ? { table: candidate.table, sql: expanded } : candidate.table;
   } catch {
     // The prepared result can outlive a dependency used by its original SQL.
@@ -193,15 +192,92 @@ export function hasChartQueryDrafts(editor: Editor, queryId: TLShapeId) {
       )
     )
       return true;
-    const saved = query.meta.lastQueryResult;
-    const execution = saved && typeof saved === "object" && "execution" in saved ? saved.execution : null;
-    return Boolean(
-      execution &&
-      typeof execution === "object" &&
-      "sql" in execution &&
-      execution.sql !== buildRemoteSQLFromDag(query.props.text, result.plan.orderedDependencies, editor, query.id)
+    const sql = executedSQL(query);
+    return (
+      sql !== null && sql !== buildRemoteSQLFromDag(query.props.text, result.plan.orderedDependencies, editor, query.id)
     );
   } catch {
     return true;
   }
+}
+
+function executedSQL(query: SQLTextAreaShape) {
+  const saved = query.meta.lastQueryResult;
+  const execution = saved && typeof saved === "object" && "execution" in saved ? saved.execution : null;
+  return execution && typeof execution === "object" && "sql" in execution ? execution.sql : null;
+}
+
+export type LinkedPlot = { plot: ScatterSnapshot["data"]; sql: string; chartId: TLShapeId; revision: string };
+
+// A direct chart relation can be previewed as soon as its query starts.
+// Verify the SQL actually executed before accepting it as a completed plot.
+export function linkedScatterSource(
+  editor: Editor,
+  snapshots: ReadonlyMap<string, ScatterSnapshot>,
+  shape: ChartShape,
+  width: number,
+  height: number,
+  preview?: LinkedPlot
+): LinkedPlot | undefined {
+  if (!shape.props.sourceShapeId || shape.props.limit !== null || !snapshots.size) return;
+  const query = editor.getShape<SQLTextAreaShape>(shape.props.sourceShapeId as TLShapeId);
+  if (query?.type !== "sql-text-area" || query.props.isDirty || query.props.error) return;
+  if (
+    preview &&
+    !query.props.isRunning &&
+    executedSQL(query) === preview.sql &&
+    snapshots.get(preview.chartId)?.revision === preview.revision
+  )
+    return preview;
+  const match = selectStar.exec(query.props.text);
+  if (!match || match[2]) return;
+  const input = getSelectedAreaSource(editor, query.props.text, query);
+  if (!input?.chart || !input.source || input.bindings.length !== 1 || input.chart.props.limit !== null) return;
+  const { chart, source } = input;
+  const snapshot = snapshots.get(chart.id);
+  if (!snapshot || snapshot.revision !== chartSourceRevision(source, null)) return;
+  const { data } = snapshot;
+  const { x, y, color } = shape.props;
+  const relation = input.bindings[0];
+  const clustered = relation.kind !== "selection";
+  if (
+    x !== data.x.field ||
+    y !== data.y.field ||
+    (clustered && (x.toLowerCase() === "cluster" || y.toLowerCase() === "cluster")) ||
+    (color !== null && color !== snapshot.color && !(clustered && color === "cluster")) ||
+    (shape.meta.nativeXLog === true) !== (data.x.type === "log") ||
+    (shape.meta.nativeYLog === true) !== (data.y.type === "log") ||
+    shape.props.yAxisScale === "zero"
+  )
+    return;
+
+  // A view can evaluate again for every consumer. Only reuse stable,
+  // unsampled reads and simple filters over one local source.
+  const dag = walkSQLDag(editor, query.props.text, query.id);
+  if (!dag.ok) return;
+  const deps = dag.plan.orderedDependencies;
+  if (deps[0]?.type !== "data-source" || deps.at(-1)?.id !== source.id) return;
+  if (getRemoteSourceMetadata(deps[0])?.sourceType !== "duckdb" || (deps[0].props.samplePercent ?? 100) !== 100) return;
+  for (const dep of deps.slice(1)) {
+    if (dep.type !== "sql-text-area" || dep.props.isDirty || dep.props.isRunning || dep.props.error) return;
+    const pass = selectStar.exec(dep.props.text);
+    if (!pass || (pass[2] && !simpleFilter(dep))) return;
+  }
+  const parentSQL = buildRemoteSQLFromDag(source.props.text, deps.slice(0, -1), editor, source.id);
+  if (executedSQL(source) !== parentSQL) return;
+  const sql = buildRemoteSQLFromDag(query.props.text, deps, editor, query.id);
+  if (!query.props.isRunning && executedSQL(query) !== sql) return;
+  const regions = chartSelectionsForSQL(editor, chart);
+  if (regions.some((area) => area.sourceId !== source.id || area.sourceRevision !== snapshot.revision)) return;
+  const plot = linkedScatter(
+    data,
+    relation,
+    regions,
+    color,
+    width,
+    height,
+    shape.meta.nativeApprox === true,
+    snapshot.coordinateCache
+  );
+  return plot && { plot, sql, chartId: chart.id, revision: snapshot.revision };
 }

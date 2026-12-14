@@ -3,6 +3,7 @@ import type { Mark } from "./ScatterMarks";
 import { normalize, type Axis, type ChartSelection, type Point, type ScatterBounds } from "./selection.ts";
 import { selectionBounds } from "./geometry.ts";
 import { scatterEnclosure } from "./scatter-enclosure.ts";
+import { zoomCoordinates, type ScatterCoordinates } from "./scatter-coordinates.ts";
 import { pointBudget } from "./planner.ts";
 
 // Origin and span are fractions of the original scales, including for log axes.
@@ -52,7 +53,6 @@ export function zoomAxes(data: ChartData, view: ChartZoom) {
 // The overview grid aligns exactly with its subdivisions. For an arbitrary
 // viewport, assign each fine cell to the midpoint of its observed range.
 export function mergeScatterCells(data: ChartData, fine: Mark[], x = data.x, y = data.y) {
-  const cells = new Map<number, Mark>();
   const overview = x === data.x && y === data.y;
   // A folded cache can be coarser than the requested grid. Widen the
   // displayed bins instead of leaving artificial gaps between their centers.
@@ -60,6 +60,19 @@ export function mergeScatterCells(data: ChartData, fine: Mark[], x = data.x, y =
   const resolution = Math.min(1, span * (data.zoomGrid?.scale ?? 1));
   const columns = Math.max(1, Math.round(data.plan.columns * resolution));
   const rows = Math.max(1, Math.round(data.plan.rows * resolution));
+  return rebinScatterCells(data, fine, x, y, columns, rows, overview);
+}
+
+export function rebinScatterCells(
+  data: ChartData,
+  fine: Mark[],
+  x: Axis,
+  y: Axis,
+  columns: number,
+  rows: number,
+  overview: boolean
+) {
+  const cells = new Map<number, Mark>();
   let inView = 0;
   for (const mark of fine) {
     const [left, right, bottom, top] = mark.bounds!;
@@ -101,8 +114,10 @@ export function mergeScatterCells(data: ChartData, fine: Mark[], x = data.x, y =
 
 // A density cell stores the actual extrema of its rows. Only reuse it if
 // every row lands in the same new cell, without clipping or merging bins.
-export function scatterZoom(full: ChartData, view: ChartZoom, previous?: ChartData) {
+export function scatterZoom(full: ChartData, view: ChartZoom, previous?: ChartData, cache?: ScatterCoordinates) {
   const { x, y } = zoomAxes(full, view);
+  const exact = cache && zoomCoordinates(cache, full, x, y);
+  if (exact) return { plot: exact, density: Boolean(exact.inView), inView: exact.inView };
   const covers = (a: Axis, b: Axis) => a.domain[0] <= b.domain[0] && a.domain[1] >= b.domain[1];
   const data = previous && covers(previous.x, x) && covers(previous.y, y) ? previous : full;
   const { columns, rows, mode } = data.plan;
@@ -159,7 +174,9 @@ export function scatterZoom(full: ChartData, view: ChartZoom, previous?: ChartDa
     }
   }
   const plan = inside === 0 ? { ...data.plan, mode: "points" as const } : data.plan;
-  const plot = reuse ? { ...full, x, y, marks, plan, inView } : null;
+  const plot = reuse
+    ? { ...full, x, y, marks, plan, inView, approximate: data.approximate, zoomGrid: data.zoomGrid }
+    : null;
   return { plot, density, inView };
 }
 
@@ -180,7 +197,15 @@ export function zoomedPlot(full: ChartData, view: ChartZoom, detail: Detail | nu
   const source = previewSource(full, view, detail);
   const { marks, plan, inView } = source.view === view ? source.data : previewZoom(source.data, view, source.view);
   // Input totals, exclusions and legend identities describe the whole chart.
-  return { ...full, ...zoomAxes(full, view), marks, plan, inView };
+  return {
+    ...full,
+    ...zoomAxes(full, view),
+    marks,
+    plan,
+    inView,
+    approximate: source.data.approximate,
+    zoomGrid: source.data.zoomGrid,
+  };
 }
 
 // Reproject the last marks immediately while the new grid is being computed.
@@ -282,7 +307,11 @@ export function commitDrawing(
     // Use the entire snapshot that supplied it, including culled marks.
     const source = previewSource(full, view, detail);
     grid = source.data;
-    boxes = scatterEnclosure(grid.marks, projectDrawing(inside, source.view, grid));
+    boxes = scatterEnclosure(
+      grid.marks,
+      projectDrawing(inside, source.view, grid),
+      grid.approximate ? grid.zoomGrid?.marks : undefined
+    );
   } else {
     const extendsPastView = bound.polygon.some(
       ({ x, y }) =>

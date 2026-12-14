@@ -7,6 +7,7 @@ import type { Query } from "@uwdata/mosaic-sql";
 import { barPlot, maxBars } from "./bar-plot.ts";
 import { linePlot } from "./line-plot.ts";
 import { scatterPlot, zoomGridScale, type ScatterTable } from "./scatter-plot.ts";
+import { coordinateLimit, loadScatterCoordinates, type ScatterCoordinates } from "./scatter-coordinates.ts";
 import { mergeScatterCells } from "./chart-zoom.ts";
 import type { PlotInput } from "./plot-query.ts";
 
@@ -26,7 +27,7 @@ export type ChartData = {
   x: Axis;
   y: Axis;
   marks: Mark[];
-  zoomGrid?: { marks: Mark[]; scale: number };
+  zoomGrid?: { marks: Mark[]; scale: number; reprojected?: boolean };
   approximate?: boolean;
   plan: ScatterPlan;
   total: number;
@@ -67,6 +68,11 @@ export function xKindFor(field: string, type: string, kind: ChartKind): XKind {
   return "category";
 }
 
+export function scatterGrid(width: number, height: number) {
+  const bins = (pixels: number) => Math.max(1, Math.min(256, Math.floor(pixels / 4)));
+  return { columns: bins(width), rows: bins(height) };
+}
+
 export async function loadChartData(
   query: ChartQuery,
   source: {
@@ -83,6 +89,7 @@ export async function loadChartData(
     width: number;
     height: number;
     chartCache?: ChartDataCache;
+    coordinateCache?: ScatterCoordinates;
     approx?: boolean;
     viewport?: PlotInput["viewport"];
   }
@@ -113,8 +120,7 @@ export async function loadChartData(
   const rawGroup = props.color ? `s.${identifier(props.color)}` : undefined;
   const integer = /^U?(TINYINT|SMALLINT|INTEGER|BIGINT)$/i;
   const eligible = `isfinite(vx) AND isfinite(vy)${xLog ? " AND vx > 0" : ""}${yLog ? " AND vy > 0" : ""}`;
-  const columns = Math.max(1, Math.min(256, Math.floor(options.width / 4)));
-  const rows = Math.max(1, Math.min(256, Math.floor(options.height / 4)));
+  const { columns, rows } = scatterGrid(options.width, options.height);
   const approx = options.approx && kind === "scatter" && xKind !== "category";
   const scale = approx ? zoomGridScale : 1;
   // The recorded row count is only a planning hint. The SQL checks the current snapshot.
@@ -144,6 +150,34 @@ export async function loadChartData(
     approx,
     viewport: options.viewport,
   };
+  // Only verified local pass-through inputs can supply a reusable row cache.
+  // Large sources, samples and arbitrary SQL stay on the DuckDB grid path.
+  if (
+    approx &&
+    options.coordinateCache &&
+    source.scatterTable &&
+    !options.viewport &&
+    props.limit === null &&
+    !props.color &&
+    xKind === "number" &&
+    !xLog &&
+    !yLog &&
+    !includeZero &&
+    source.rowCount !== undefined &&
+    source.rowCount > pointBudget &&
+    source.rowCount <= coordinateLimit
+  ) {
+    const plot = await loadScatterCoordinates(
+      query,
+      options.coordinateCache,
+      input.source,
+      rawX,
+      rawY,
+      { x: props.x, y: yField },
+      { columns, rows }
+    );
+    if (plot) return plot;
+  }
   let plotQuery: Query;
   let table: PlotTable;
   let stats: Record<string, unknown>;

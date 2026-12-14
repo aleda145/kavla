@@ -24,22 +24,33 @@ export const zoomGridScale = 4;
 function scatterQuery(ctes: string, p: PlotInput, marks: string, options: Parameters<typeof plotQuery>[3]) {
   const maxCells = 256 * 256;
   if (!p.approx || p.columns * p.rows <= maxCells) return plotQuery(ctes, p, marks, options);
-  const divisor = (p.columns * p.rows) / 4 <= maxCells ? 2 : zoomGridScale;
-  const columns = p.columns / divisor;
-  const rows = p.rows / divisor;
   const colors = p.color
     ? Object.keys(densityColorCounts(false))
         .map((key) => `, sum(${key})::BIGINT AS ${key}`)
         .join("")
     : "";
-  ctes += `, fine AS MATERIALIZED (${marks}), grid AS (SELECT count(*) > ${maxCells} AS fold FROM fine)`;
-  const bounded = `SELECT fine.*, 1 AS divisor FROM fine, grid WHERE NOT fold
-    UNION ALL BY NAME
-    SELECT ${divisor} AS divisor, (floor(nx * ${columns}) + 0.5) / ${columns} AS nx,
-      (floor(ny * ${rows}) + 0.5) / ${rows} AS ny, sum("count")::BIGINT AS "count",
-      min(x_min) AS x_min, max(x_max) AS x_max, min(y_min) AS y_min, max(y_max) AS y_max${colors}
-    FROM fine, grid WHERE fold GROUP BY ALL`;
-  return plotQuery(ctes, p, bounded, options);
+  // Large grids can still fit at 2x if many cells are empty. Fold only
+  // overflowing levels, always by powers of two to preserve overview bins.
+  let level = "fine";
+  let divisor = 1;
+  ctes += `, fine AS MATERIALIZED (${marks})`;
+  const levels: string[] = [];
+  while (p.columns * p.rows > maxCells * divisor * divisor) {
+    const size = `${level}_size`;
+    ctes += `, ${size} AS (SELECT count(*) > ${maxCells} AS overflow FROM ${level})`;
+    levels.push(`SELECT ${level}.*, ${divisor} AS divisor FROM ${level}, ${size} WHERE NOT overflow`);
+    divisor *= 2;
+    const columns = p.columns / divisor;
+    const rows = p.rows / divisor;
+    ctes += `, folded_${divisor} AS MATERIALIZED (
+      SELECT (floor(nx * ${columns}) + 0.5) / ${columns} AS nx,
+        (floor(ny * ${rows}) + 0.5) / ${rows} AS ny, sum("count")::BIGINT AS "count",
+        min(x_min) AS x_min, max(x_max) AS x_max, min(y_min) AS y_min, max(y_max) AS y_max${colors}
+      FROM ${level}, ${size} WHERE overflow GROUP BY ALL)`;
+    level = `folded_${divisor}`;
+  }
+  levels.push(`SELECT *, ${divisor} AS divisor FROM ${level}`);
+  return plotQuery(ctes, p, levels.join(" UNION ALL BY NAME "), options);
 }
 
 function densityColorCounts(grouped: boolean) {

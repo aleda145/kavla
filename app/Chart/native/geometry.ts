@@ -77,7 +77,12 @@ function scatterHitTest(data: ChartData, boxes: ScatterBounds[]) {
   return (mark: Mark) => selected.has(mark);
 }
 
-export function chartHighlights(data: ChartData, regions: ChartSelection[], queryOption: string | null = null) {
+export function chartHighlights(
+  data: ChartData,
+  regions: ChartSelection[],
+  queryOption: string | null = null,
+  byOutline = false
+) {
   if (queryOption === "grouped") {
     const outlines = new Set(regions.filter((area) => area.groupName).map((area) => area.drawingId));
     return { marks: new Set(data.marks), outlines };
@@ -111,7 +116,8 @@ export function chartHighlights(data: ChartData, regions: ChartSelection[], quer
   }
   const brushes = candidates.map((area) => {
     const { series, groupName } = area;
-    if (series?.kind !== "scatter" || !series.boxes) return { hit: markHitTest(area), groupName };
+    // A linked preview has new bins before the saved boxes have been rebound.
+    if (byOutline || series?.kind !== "scatter" || !series.boxes) return { hit: markHitTest(area), groupName };
     const hit = scatterHitTest(data, series.boxes);
     return { hit: series.excludeBoxes ? (mark: Mark) => !hit(mark) : hit, groupName };
   });
