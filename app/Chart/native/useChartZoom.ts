@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import type { Editor } from "tldraw";
 import type { ChartShape } from "../chart-shape-types";
 import type { ChartData } from "./chart-data";
-import { chartZoom, fullView, maxChartZoom, zoomAxes, type ChartZoom } from "./chart-zoom";
+import { chartZoom, fullView, maxChartZoom, settledZoom, zoomAxes, type ChartZoom } from "./chart-zoom";
 
 export function useChartZoom(editor: Editor, shape: ChartShape, data: ChartData | null) {
   const enabled = Boolean(data?.valid && data.kind !== "bar" && data.xKind !== "category");
@@ -19,7 +19,7 @@ export function useChartZoom(editor: Editor, shape: ChartShape, data: ChartData 
       k > maxChartZoom
     )
       return fullView;
-    return chartZoom(x, y, k, data?.kind === "line");
+    return settledZoom(chartZoom(x, y, k, data?.kind === "line"));
   }, [saved, key, data?.kind]);
   const [draft, setDraft] = useState<{ key: string; view: ChartZoom; settled?: boolean } | null>(null);
   const local = draft?.key === key ? draft : null;
@@ -42,11 +42,12 @@ export function useChartZoom(editor: Editor, shape: ChartShape, data: ChartData 
       () => {
         const current = editor.getShape<ChartShape>(shape.id);
         if (!current) return;
+        const view = settledZoom(draft.view);
         if (editor.getIsReadonly() || editor.isShapeOrAncestorLocked(shape.id)) {
-          setDraft({ ...draft, settled: true });
+          setDraft({ ...draft, view, settled: true });
           return;
         }
-        const nativeZoom = draft.view.k === 1 ? null : { ...draft.view, key };
+        const nativeZoom = view.k === 1 ? null : { ...view, key };
         editor.run(
           () => {
             editor.updateShape<ChartShape>({ id: shape.id, type: "chart-shape", meta: { nativeZoom } });

@@ -4,7 +4,7 @@ import type { ChartData } from "./chart-data.ts";
 import type { Mark } from "./ScatterMarks";
 
 type Drawing = Pick<ChartSelection, "polygon" | "holes" | "inverted"> & { drawingId?: string };
-type Enclosure = { key: string; boxes: ScatterBounds[] };
+type Enclosure = { boxes: ScatterBounds[]; selected: Uint8Array };
 
 // Count from the original grid, never from reprojected or estimated marks.
 // If no edge touches a cell's observed bounds, one point determines the
@@ -85,20 +85,28 @@ export function scatterCountPlan(data: ChartData, regions: ChartSelection[]) {
 }
 
 export function matchesScatterBins(data: ChartData, area: ChartSelection) {
-  if (area.series?.kind !== "scatter" || !area.series.boxes) return false;
+  return matchingScatterMembership(data, area) !== undefined;
+}
+
+export function matchingScatterMembership(data: ChartData, area: ChartSelection) {
+  if (area.series?.kind !== "scatter" || !area.series.boxes) return;
   const saved = area.series.boxes;
-  const boxes = scatterEnclosure(
+  const { boxes, selected } = scatterMembership(
     data.marks,
     area.series.excludeBoxes ? { ...area, inverted: false } : area,
     data.approximate ? data.zoomGrid?.marks : undefined
   );
-  return boxes.length === saved.length && boxes.every((box, i) => box.every((n, j) => n === saved[i][j]));
+  if (boxes.length === saved.length && boxes.every((box, i) => box.every((n, j) => n === saved[i][j]))) return selected;
 }
 
 // A commit round-trips through JSON before the chart rebinds its drawings. Only the
 // analytical outline and the plotted marks affect which data bounds it encloses.
-const enclosures = new WeakMap<Mark[], Map<string, Enclosure>>();
+const enclosures = new WeakMap<Mark[], Map<string, Enclosure & { key: string }>>();
 export function scatterEnclosure(marks: Mark[], area: Drawing, sourceCells?: Mark[], offscreen?: Drawing) {
+  return scatterMembership(marks, area, sourceCells, offscreen).boxes;
+}
+
+export function scatterMembership(marks: Mark[], area: Drawing, sourceCells?: Mark[], offscreen?: Drawing): Enclosure {
   if (area.drawingId === undefined || offscreen) return buildEnclosure(marks, area, sourceCells, offscreen);
   let cache = enclosures.get(marks);
   if (!cache) {
@@ -107,14 +115,14 @@ export function scatterEnclosure(marks: Mark[], area: Drawing, sourceCells?: Mar
   }
   const key = JSON.stringify([area.polygon, area.holes, Boolean(area.inverted)]);
   const cached = cache.get(area.drawingId);
-  if (cached?.key === key) return cached.boxes;
+  if (cached?.key === key) return cached;
 
-  const boxes = buildEnclosure(marks, area, sourceCells);
+  const result = buildEnclosure(marks, area, sourceCells);
   // Keep just the latest outline per drawing and bound retention of deleted drawings.
   cache.delete(area.drawingId);
   if (cache.size >= 32) cache.delete(cache.keys().next().value!);
-  cache.set(area.drawingId, { key, boxes });
-  return boxes;
+  cache.set(area.drawingId, { key, ...result });
+  return result;
 }
 
 // Points have zero-width bounds. Density marks carry the actual data extrema of their bin.
@@ -208,5 +216,5 @@ function buildEnclosure(displayed: Mark[], area: Drawing, sourceCells?: Mark[], 
     enclose(split, inside);
   }
   enclose(0, indices.length);
-  return result;
+  return { boxes: result, selected };
 }

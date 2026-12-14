@@ -196,9 +196,13 @@ function measure({ name, data, vertices, radius = 0.32, invertedHole, color, rel
     let elapsed: number;
     const start = performance.now();
     if (release) {
-      const boxes = scatterEnclosure(data.marks, area);
+      const bound = selectionRegion(data, geometry, area.polygon, null, area.inverted, area.holes, {
+        drawingId: area.drawingId,
+      });
       elapsed = performance.now() - start;
-      hash.update(JSON.stringify(boxes));
+      if (bound.series?.kind !== "scatter") throw new Error("Expected a scatter drawing.");
+      hash.update(JSON.stringify(bound.series.boxes));
+      area = { ...area, ...bound };
     } else {
       if (data.kind === "bar") {
         area = {
@@ -237,7 +241,7 @@ function measureRefresh(name: string, data: ChartData) {
   ];
   const geometry = chartGeometry(1018, 608, data.x, data.y);
   const original = drawings.map(({ polygon, inverted, holes, drawingId }) => {
-    const { series } = selectionRegion(data, geometry, polygon, null, inverted, holes, true, drawingId);
+    const { series } = selectionRegion(data, geometry, polygon, null, inverted, holes, { drawingId });
     assert.ok(series?.kind === "scatter" && series.boxes);
     return series.boxes;
   });
@@ -247,7 +251,8 @@ function measureRefresh(name: string, data: ChartData) {
   for (let i = 0; i < samples + 3; i++) {
     const parsed: typeof drawings = JSON.parse(serialized);
     const start = performance.now();
-    const boxes = parsed.map((area) => scatterEnclosure(data.marks, area));
+    // Inverted continuous drawings store the inside boxes and exclude them at query time.
+    const boxes = parsed.map((area) => scatterEnclosure(data.marks, { ...area, inverted: false }));
     const elapsed = performance.now() - start;
     boxes.forEach((result, index) => assert.equal(result, original[index], "Expected reused drawing boxes"));
     assert.equal(JSON.stringify(boxes), expected);

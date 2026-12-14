@@ -1,5 +1,6 @@
 import { quoteSqlString } from "../../src/duckdb/sql.ts";
 import { barAggregations, type BarAggregation } from "../chart-shape-types.ts";
+import { maskCluster, maskPredicate, scatterCellSQL, validScatterMask, type ScatterMask } from "./scatter-mask.ts";
 
 // Analytical coordinates, shared by SQL and every renderer. Never use rendered
 // row IDs as the authoritative selection, including when the plot shows bins.
@@ -20,7 +21,7 @@ export type OutlineStyle = {
 export type BarKey = [category: string | null, group: string | null];
 export type ScatterBounds = [xmin: number, xmax: number, ymin: number, ymax: number];
 export type SeriesSelection =
-  | (({ kind: "line" } | { kind: "scatter"; boxes?: ScatterBounds[]; excludeBoxes?: boolean }) &
+  | (({ kind: "line" } | { kind: "scatter"; boxes?: ScatterBounds[]; excludeBoxes?: boolean; mask?: ScatterMask }) &
       ({ xKind: "number" | "time" } | { xKind: "category"; categories: (string | null)[] }))
   | { kind: "bar"; color: string | null; stacked: boolean; keys: BarKey[]; aggregation?: BarAggregation };
 
@@ -325,13 +326,50 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
     xValue = chartValueSQL(`observation.${field}`, series.xKind);
   }
   const yValue = chartValueSQL(`observation.${identifier(y.field)}`, "number");
+  // Brush bounds use the same numeric coordinates as the plot, including epoch milliseconds.
+  const vx = series.xKind === "time" ? `CAST(${xValue} AS DOUBLE)` : xValue;
+  const domain = scatterBoundsSQL([[...x.domain, ...y.domain]], vx, yValue);
+  // Drawings made before and after a resize may have different grids.
+  if (series.kind === "scatter" && series.mask && regions.length > 1) {
+    const grid = series.mask;
+    const sameAxis = (a: Axis, b: Axis) =>
+      a.field === b.field && a.type === b.type && a.domain.every((value, i) => value === b.domain[i]);
+    const layers = regions.flatMap((r) => {
+      const s = r.series;
+      if (
+        s?.kind !== "scatter" ||
+        s.xKind !== series.xKind ||
+        s.mask?.columns !== grid.columns ||
+        s.mask.rows !== grid.rows ||
+        !sameAxis(r.x, x) ||
+        !sameAxis(r.y, y)
+      )
+        return [];
+      return [{ mask: s.mask, exclude: s.excludeBoxes }];
+    });
+    if (layers.length === regions.length) {
+      const cell = scatterCellSQL(grid, x, y, vx, yValue);
+      if (!grouped) return project("observation.*", from, [maskPredicate(layers, cell, domain)]);
+      if (layers.length <= 26) {
+        const cluster = maskCluster(
+          layers,
+          regions.map((r) => r.groupName!),
+          cell,
+          domain
+        );
+        return `SELECT ${cluster} AS cluster, observation.* FROM ${from}`;
+      }
+    }
+  }
   const predicates = regions.map((r) => {
     if (r.series?.kind === "scatter" && r.series.boxes) {
-      // Brush bounds use the same numeric coordinates as the plot, including epoch milliseconds.
-      const vx = series.xKind === "time" ? `CAST(${xValue} AS DOUBLE)` : xValue;
+      const { mask, excludeBoxes } = r.series;
+      if (mask) {
+        const cell = scatterCellSQL(mask, r.x, r.y, vx, yValue);
+        return maskPredicate([{ mask, exclude: excludeBoxes }], cell, domain);
+      }
       const hit = scatterBoundsSQL(r.series.boxes, vx, yValue);
-      if (!r.series.excludeBoxes) return hit;
-      const domain = scatterBoundsSQL([[...x.domain, ...y.domain]], vx, yValue);
+      if (!excludeBoxes) return hit;
       return `(${domain} AND NOT ${hit})`;
     }
     return selectionPredicate(r, normalizedSQL(x, xValue), normalizedSQL(y, yValue), bands);
@@ -531,6 +569,12 @@ function validateSelection(s: ChartSelection): ChartSelection {
 }
 
 function validSeries(series: SeriesSelection | undefined): boolean {
+  if (
+    series?.kind === "scatter" &&
+    series.mask !== undefined &&
+    (!series.boxes || series.xKind === "category" || !validScatterMask(series.mask))
+  )
+    return false;
   if (
     series?.kind === "scatter" &&
     series.excludeBoxes !== undefined &&
