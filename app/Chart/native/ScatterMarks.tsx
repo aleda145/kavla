@@ -63,9 +63,15 @@ export const ScatterMarks = memo(function ScatterMarks({
     }
     const node = canvas.current;
     const previous = last.current;
+    // A linked preview has no selection until its SQL is confirmed. Treat
+    // the unhighlighted canvas as an empty mask so rebinding can paint just
+    // the changed cells, including when a selection is cleared.
+    // Points also dim all unselected neighbors, so they need a full pass.
+    const emptyDensity = plan.mode === "density" && !highlighted && !previewing;
+    const current = previewing ? undefined : (mask ?? (emptyDensity ? new Uint8Array(marks.length) : undefined));
     const changes =
-      mask && !previewing && previous?.canvas === node && previous.paint === paint
-        ? { previous: previous.mask, current: mask }
+      current && previous?.canvas === node && previous.paint === paint
+        ? { previous: previous.mask, current }
         : undefined;
     drawCanvas(
       node,
@@ -77,8 +83,8 @@ export const ScatterMarks = memo(function ScatterMarks({
       },
       Boolean(changes)
     );
-    last.current = mask && !previewing ? { canvas: node, paint, mask } : null;
-  }, [paint, highlighted, mask, previewing, width, height, ratio]);
+    last.current = current ? { canvas: node, paint, mask: current } : null;
+  }, [paint, marks, plan.mode, highlighted, mask, previewing, width, height, ratio]);
   const svgColors = useMemo(
     () =>
       renderer === "svg" && plan.mode === "density"

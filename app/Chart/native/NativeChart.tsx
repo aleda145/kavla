@@ -133,7 +133,15 @@ import {
   queriesForSelectedArea,
   type ChartRowsRelation,
 } from "../../SQLTextArea/selected-area";
-import { chartSelectionInput, hasChartQueryDrafts, savedScatterTable, scatterSource } from "./source";
+import { canRebindScatter } from "./linked-scatter";
+import {
+  chartSelectionInput,
+  hasChartQueryDrafts,
+  linkedScatterSource,
+  savedScatterTable,
+  scatterSource,
+  type LinkedPlot,
+} from "./source";
 import { areaOnPlot, cacheSelectionMasks, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
 import { ScatterAxes } from "./ScatterAxes";
 import { matchesScatterBins, scatterCountPlan, scatterEnclosure } from "./scatter-enclosure";
@@ -146,6 +154,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 type Loaded = {
   data: ChartData;
   revision: string;
+  settings: string;
   chartCache: ChartDataCache;
   queryWidth: number;
   queryHeight: number;
@@ -227,9 +236,11 @@ function useChartRequest(visible: boolean, start: (signal: AbortSignal) => Promi
   return pending;
 }
 
+// Keep memoization on the marks. In React DOM 19.2, wrapping this component
+// in memo can leave useEffectEvent callbacks bound to the initial empty plot.
 export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape: ChartShape; resizing: boolean }) {
   const actionBarWidth = useJustIcons() ? iconBarWidth : 128;
-  const { coordinator, chartCache } = useVisualizationSession();
+  const { coordinator, chartCache, scatterSnapshots, coordinateCache } = useVisualizationSession();
   const data = useData();
   const { addToast } = useToasts();
   const visible = useValue("native scatter visible", () => !editor.getCulledShapes().has(shape.id), [editor, shape.id]);
@@ -253,11 +264,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const kind = (shape.props.chartType ?? "scatter") as ChartKind;
   const barAggregation = kind === "bar" ? (shape.props.barAggregation ?? "sum") : undefined;
   const hasAxes = Boolean(shape.props.x && (shape.props.y || barAggregation === "count"));
-  const xKind = xKindFor(
-    shape.props.x ?? "",
-    source?.schema.find((column) => column.name === shape.props.x)?.type ?? "",
-    kind
-  );
+  const [loaded, setLoaded] = useState<Loaded | null>(null);
+  // Keep the compact footer and grid the same size while the schema is pending.
+  const xKind =
+    source === null && loaded && loaded.data.kind === kind && loaded.data.x.field === shape.props.x
+      ? loaded.data.xKind
+      : xKindFor(shape.props.x ?? "", source?.schema.find((column) => column.name === shape.props.x)?.type ?? "", kind);
   const stacked = Boolean(shape.props.color && shape.props.isStacked && kind === "bar");
   const selectionSource = useMemo(
     () => source && chartSelectionInput(editor, source, shape.props.limit),
@@ -411,7 +423,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     () => editor.menus.getOpenMenus().some((menu) => menu.startsWith(pickerId + "-")),
     [editor, pickerId]
   );
-  const [loaded, setLoaded] = useState<Loaded | null>(null);
   const [error, setError] = useState<Error | null>(null);
   const [plotStatus, setPlotStatus] = useState<{ startTime: number } | "cancelled" | null>(null);
   const plotCancelled = plotStatus === "cancelled";
@@ -447,8 +458,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     );
   }, [editor, shape.meta.nativeLassoError, shape.meta.nativeLassoDrawing, setMeta]);
   const baseline = yBaseline(shape.props);
-  const requestKey = JSON.stringify([
-    source?.revision,
+  const settingsKey = JSON.stringify([
+    shape.props.sourceShapeId,
     shape.props.x,
     shape.props.y,
     shape.props.color,
@@ -457,32 +468,72 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     shape.props.isStacked,
     baseline,
     shape.props.limit,
-    xLog,
+    shape.meta.nativeXLog,
     yLog,
-    approx,
+    shape.meta.nativeApprox,
   ]);
+  const requestKey = JSON.stringify([source === null, source?.revision, settingsKey]);
+  const [linkedPreview, setLinkedPreview] = useState<{
+    result: LinkedPlot;
+    settings: string;
+    chartCache: ChartDataCache;
+  } | null>(null);
+  const settings = JSON.stringify([settingsKey, queryWidth, queryHeight]);
+  const candidate =
+    linkedPreview?.settings === settings && linkedPreview.chartCache === chartCache ? linkedPreview.result : undefined;
 
   // Keep the last plot during resize. Returning to the viewport can also reuse
   // it after Mosaic has evicted its Arrow table, within the same session.
   const fullPlot = loaded?.chartCache === chartCache && loaded.revision === requestKey ? loaded.data : null;
   const plotReady = Boolean(fullPlot && loaded?.queryWidth === queryWidth && loaded.queryHeight === queryHeight);
 
+  // Share only the current overview. A zoom, draft drag or pending SQL
+  // preview must never become the input to another chart.
+  useLayoutEffect(() => {
+    if (!source || !plotReady || !fullPlot || fullPlot.kind !== "scatter" || fullPlot.plan.mode !== "density") return;
+    const snapshot = { data: fullPlot, revision: source.revision, color: shape.props.color, coordinateCache };
+    scatterSnapshots.set(shape.id, snapshot);
+    return () => {
+      if (scatterSnapshots.get(shape.id) === snapshot) scatterSnapshots.delete(shape.id);
+    };
+  }, [scatterSnapshots, coordinateCache, shape.id, shape.props.color, source, fullPlot, plotReady]);
+
   const loadPlot = useCallback(
     (signal: AbortSignal) => {
       setError(null);
+      if (resizing || plotReady) return;
       if (!source || !hasAxes) {
-        setLoaded(null);
+        if (source !== null || !hasAxes || kind !== "scatter") setLoaded(null);
+        const result =
+          source === null && hasAxes && kind === "scatter" && shape.meta.nativeApprox === true
+            ? linkedScatterSource(editor, scatterSnapshots, shape, queryWidth, queryHeight)
+            : undefined;
+        setLinkedPreview(result ? { result, settings, chartCache } : null);
         return;
       }
-      if (resizing || plotReady) return;
       const query: ChartQuery = (sql) => coordinator.queryPlot(sql, signal);
-      setPlotStatus({ startTime: Date.now() });
       return (async () => {
+        if (kind === "scatter" && xKind !== "category") {
+          const result = linkedScatterSource(editor, scatterSnapshots, shape, queryWidth, queryHeight, candidate);
+          if (result && result.plot.total === source.rowCount) {
+            if (canRebindScatter(result.plot, regions, queryWidth, queryHeight)) {
+              setLinkedPreview(null);
+              setLoaded({ data: result.plot, revision: requestKey, settings, chartCache, queryWidth, queryHeight });
+              return;
+            }
+            // Keep the preview visible until the exact bins can rebind the drawings.
+            if (approx) setLinkedPreview({ result, settings, chartCache });
+          } else {
+            setLinkedPreview(null);
+          }
+        }
+        setPlotStatus({ startTime: Date.now() });
         const scatterTable =
           kind === "scatter" && shape.props.limit === null ? savedScatterTable(editor, source.id) : undefined;
         const load = () =>
           loadChartData(query, { ...source, scatterTable }, shape.props, {
             chartCache,
+            coordinateCache,
             approx,
             xLog,
             yLog,
@@ -490,7 +541,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
             height: queryHeight,
           });
         const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => !signal.aborted);
-        if (!signal.aborted) setLoaded({ data: result, revision: requestKey, chartCache, queryWidth, queryHeight });
+        if (!signal.aborted)
+          setLoaded({ data: result, revision: requestKey, settings, chartCache, queryWidth, queryHeight });
       })()
         .catch((error) => {
           if (!signal.aborted) {
@@ -499,7 +551,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           }
         })
         .finally(() => {
-          if (!signal.aborted) setPlotStatus(null);
+          if (!signal.aborted) {
+            setLinkedPreview(null);
+            setPlotStatus(null);
+          }
         });
     },
     [coordinator, chartCache, requestKey, resizing, queryWidth, queryHeight, plotReady]
@@ -511,6 +566,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (!pendingPlot.current) return;
     pendingPlot.current.controller.abort();
     pendingPlot.current = null;
+    setLinkedPreview(null);
     setPlotStatus("cancelled");
   }
 
@@ -523,8 +579,11 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const refined = detail && detail.full === fullPlot ? detail : null;
   const previewing = Boolean(zoomed && fullPlot?.reduced && refined?.view !== view);
   const scatter = useMemo(
-    () => (previewing && !moving && fullPlot?.kind === "scatter" ? scatterZoom(fullPlot, view, refined?.data) : null),
-    [previewing, moving, fullPlot, view, refined]
+    () =>
+      previewing && !moving && fullPlot?.kind === "scatter"
+        ? scatterZoom(fullPlot, view, refined?.data, coordinateCache)
+        : null,
+    [previewing, moving, fullPlot, view, refined, coordinateCache]
   );
   const needsDetail = previewing && !scatter?.plot;
   const refinementFailed = useEffectEvent((error: unknown) => {
@@ -576,11 +635,18 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   useEffect(() => {
     if (!zoomed || !refined) setDetail(null);
   }, [zoomed, refined]);
+  // Keep the canvas mounted across SQL start and the preview effect. Only
+  // fullPlot can publish a snapshot, rebind a drawing or enable interaction.
+  const previous =
+    kind === "scatter" && loaded?.chartCache === chartCache && loaded.settings === settings ? loaded.data : undefined;
+  const provisional =
+    !fullPlot && source !== undefined && !plotCancelled && !error ? (candidate?.plot ?? previous) : undefined;
   const currentPlot = useMemo(() => {
+    if (provisional) return provisional;
     if (!fullPlot || scatter?.plot) return scatter?.plot ?? null;
     const plot = zoomedPlot(fullPlot, view, refined);
     return scatter ? { ...plot, inView: scatter.inView } : plot;
-  }, [fullPlot, view, refined, scatter]);
+  }, [fullPlot, view, refined, scatter, provisional]);
   const [columnStats, setColumnStats] = useState<{
     source: NonNullable<typeof source>;
     coordinator: typeof coordinator;
@@ -645,7 +711,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
 
   const colorColumn = shape.props.color;
   const savedGroupColors = shape.meta.nativeGroupColors;
-  const groups = fullPlot?.groups;
+  const groups = (fullPlot ?? provisional)?.groups;
   const colors = useMemo(
     () => createGroupColors(groups ?? [], colorColumn, savedGroupColors),
     [groups, colorColumn, savedGroupColors]
@@ -750,13 +816,13 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   function matchesPlot(area: ChartSelection) {
     if (
       !currentPlot ||
-      area.sourceId !== source?.id ||
+      area.sourceId !== shape.props.sourceShapeId ||
       area.x.field !== currentPlot.x.field ||
       area.y.field !== currentPlot.y.field
     )
       return false;
     const series = area.series;
-    if (!series) return kind === "scatter" && xKind === "number";
+    if (!series) return kind === "scatter" && currentPlot.xKind === "number";
     if (series.kind === "bar")
       return (
         kind === "bar" &&
@@ -764,17 +830,21 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         series.stacked === stacked &&
         (series.aggregation ?? "first") === barAggregation
       );
-    return kind === series.kind && series.xKind === xKind;
+    return kind === series.kind && series.xKind === currentPlot.xKind;
   }
-  const selectionCurrent = Boolean(
-    canSelect &&
+  const drawingsMatch = Boolean(
+    currentPlot &&
     regions.length &&
     regions.every(
-      (area) =>
-        matchesPlot(area) &&
-        (area.sourceRevision === source?.revision || area.sourceRevision === selectionSource?.revision) &&
-        area.x.type === currentPlot?.x.type &&
-        area.y.type === currentPlot?.y.type
+      (area) => matchesPlot(area) && area.x.type === currentPlot.x.type && area.y.type === currentPlot.y.type
+    )
+  );
+  const selectionCurrent = Boolean(
+    fullPlot &&
+    canSelect &&
+    drawingsMatch &&
+    regions.every(
+      (area) => area.sourceRevision === source?.revision || area.sourceRevision === selectionSource?.revision
     )
   );
   const slice =
@@ -802,10 +872,14 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     return () => document.removeEventListener("pointerdown", dismissOutside, true);
   }, [slice]);
   const hoveredSelection = slice?.choices.find((choice) => choice.label === hoveredSide)?.selection;
-  const placed = useMemo(() => {
-    if (!selectionCurrent || !currentPlot) return [];
+  // The outline lives in plot coordinates even while its source rows change.
+  // Only confirmed selections are available for editing and counting.
+  const pendingDrawings = !selectionCurrent && drawingsMatch && kind === "scatter" && Boolean(provisional || canSelect);
+  const projected = useMemo(() => {
+    if ((!selectionCurrent && !pendingDrawings) || !currentPlot) return [];
     return zoomed ? regions.map((r) => projectDrawing(r, view, currentPlot)) : regions;
-  }, [selectionCurrent, regions, zoomed, view, currentPlot]);
+  }, [selectionCurrent, pendingDrawings, regions, zoomed, view, currentPlot]);
+  const placed = pendingDrawings ? [] : projected;
   const canMove = useValue(
     "move chart selection",
     () => canEditChart && placed.length > 0 && editor.isIn("select.idle"),
@@ -897,6 +971,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (draft) return placed.map((r) => (r.drawingId === draft.drawingId ? draft : r));
     return placed;
   }, [placed, hoveredSelection, drag.draft]);
+  const outlines = pendingDrawings ? projected : displayed;
   // Count each highlighted mark once, including all contributors to a bar or density cell.
   // A reduced line can still retain every observation when its runs are short.
   const canCountMarks = useMemo(() => {
@@ -948,7 +1023,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }, [visible, debugMode, currentPlot, displayed, drag.draft, hoveredSelection]);
   const focused =
     (canMove || capturing) && !slice && !settingsOpen ? displayed.find((r) => r.drawingId === focusedId) : undefined;
-  const canRename = canSelect && !slice && !settingsOpen && (canMove || (capturing && canEditChart));
+  const canRename = selectionCurrent && !slice && !settingsOpen && (canMove || (capturing && canEditChart));
 
   useEffect(() => {
     if (!focusedId) return;
@@ -1012,7 +1087,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }
 
   function getLassoTarget(drawing: ChartDrawing, mode: CaptureMode) {
-    if (!canSelect || !geometry || !source || !currentPlot) return null;
+    if (!canSelect || !geometry || !source || !currentPlot || !fullPlot) return null;
     const transform = editor.getShapePageTransform(drawing);
     const pageToChart = editor.getShapePageTransform(shape.id).clone().invert();
     const plotPoints = (stroke: ChartDrawing) => {
@@ -1185,7 +1260,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }
 
   const targetDrawing = useEffectEvent(getLassoTarget);
-  const readyForDrawings = Boolean(visible && canSelect && geometry);
+  const readyForDrawings = Boolean(visible && canSelect && fullPlot && geometry);
   useEffect(() => {
     if (readyForDrawings) return registerChartLasso(editor, shape.id, (drawing, mode) => targetDrawing(drawing, mode));
   }, [editor, shape.id, readyForDrawings, width, height]);
@@ -1330,13 +1405,14 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     }
   }
   const previewKey = hoveredQuery && queryOptions.some((option) => option.key === hoveredQuery) ? hoveredQuery : null;
-  const highlightRegions = previewKey ? placed : displayed;
+  const highlightRegions = previewKey ? placed : outlines;
+  const highlightByOutline = pendingDrawings && (!provisional || provisional !== previous);
   const preview = useMemo(() => {
     if (!currentPlot || (counted && !previewKey && highlightRegions === countAreas)) return null;
     const start = dragProfile ? performance.now() : 0;
-    const highlights = chartHighlights(currentPlot, highlightRegions, previewKey);
+    const highlights = chartHighlights(currentPlot, highlightRegions, previewKey, highlightByOutline);
     return { highlights, highlightMs: dragProfile ? performance.now() - start : 0 };
-  }, [currentPlot, highlightRegions, previewKey, counted, countAreas, dragProfile]);
+  }, [currentPlot, highlightRegions, previewKey, highlightByOutline, counted, countAreas, dragProfile]);
   const highlights = preview?.highlights ?? counted?.highlights;
   // React can batch pointer moves or retry a render. Sample each committed draft once.
   useLayoutEffect(() => {
@@ -1443,7 +1519,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     rowTooltip += `, ${excluded.toLocaleString()} missing due to NULL or invalid coordinates (${percent})`;
   }
   const download = async (format: "svg" | "png") => {
-    if (!currentPlot) return;
+    if (!currentPlot || provisional) return;
     setExporting(true);
     try {
       await exportNativeChart(currentPlot, width, height, displayed, source?.name ?? "chart", format, colors);
@@ -1565,7 +1641,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       height={height}
       xLabel={currentPlot.x.field + (xLog ? " · log" : "")}
       yLabel={chartYLabel(currentPlot) + (yLog ? " · log" : "")}
-      selections={displayed}
+      selections={outlines}
       debugBounds={debugBounds}
       previewId={hoveredSelection?.drawingId}
       previewOutlines={highlights?.outlines}
@@ -1699,7 +1775,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 previewing={previewKey !== null}
                 visible={visible}
                 editing={resizing || settingsOpen || pickerOpen || Boolean(slice || focused || drag.draft)}
-                enableHover={!settingsOpen && !slice && !resizing && !needsDetail}
+                enableHover={!provisional && !settingsOpen && !slice && !resizing && !needsDetail}
                 view={view}
                 onZoom={zoomEnabled && !settingsOpen && !zoomDisabled ? changeView : undefined}
                 avoid={focused?.inverted ? { left: 0, right: 1, bottom: 0, top: 1 } : bounds}
@@ -1857,7 +1933,14 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 <span className="kavla-scatter__rows" title={rowTooltip ?? undefined}>
                   {currentPlot && (
                     <>
-                      <b>{fullPlot?.total.toLocaleString()}</b> rows
+                      {provisional
+                        ? candidate
+                          ? "Preview · "
+                          : "Updating · "
+                        : compact && currentPlot.approximate
+                          ? "≈ "
+                          : ""}
+                      <b>{currentPlot.total.toLocaleString()}</b> rows
                       {details && (
                         <span className="kavla-scatter__selection" role="status">
                           {details}
@@ -2074,7 +2157,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 style={{ justifyContent: "space-between" }}
                 role="switch"
                 aria-checked={approx}
-                title="Approximate for faster zooms. Can be wrong!"
+                title="Reuse coordinates on smaller datasets and bins on larger ones for faster zooms and linked scatter plots. ≈ marks estimated bins."
                 disabled={!canEditChart}
                 onClick={() => setMeta({ nativeApprox: !approx })}
               >
@@ -2120,14 +2203,14 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
             <div className="kavla-scatter__scales">
               <button
                 className="kavla-scatter__button"
-                disabled={!currentPlot || needsDetail || exporting}
+                disabled={!currentPlot || provisional !== undefined || needsDetail || exporting}
                 onClick={() => void download("png")}
               >
                 Export PNG
               </button>
               <button
                 className="kavla-scatter__button"
-                disabled={!currentPlot || needsDetail || exporting}
+                disabled={!currentPlot || provisional !== undefined || needsDetail || exporting}
                 onClick={() => void download("svg")}
               >
                 Export SVG
