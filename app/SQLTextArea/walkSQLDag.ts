@@ -10,8 +10,13 @@ import {
   stripTrailingSemicolons,
 } from "../src/duckdb/sql";
 import { getEngineAppearance, type ShapeEngineTab } from "../util/ShapeEngineTabs";
-import { getOrderedDependenciesForSQL, hasBigQueryDependency, type SQLDependencyShape } from "./sqlDependencies";
-import { getSQLKnobs, resolveKnobSQL } from "../Knob/knobSQL";
+import {
+  getOrderedDependenciesForSQL,
+  hasBigQueryDependency,
+  queryUpstreamIds,
+  type SQLDependencyShape,
+} from "./sqlDependencies";
+import { resolveKnobSQL } from "../Knob/knobSQL";
 import { resolveSelectedAreaSQL } from "./selected-area";
 
 export type QueryExecutionState = {
@@ -188,9 +193,7 @@ export function walkSQLDag(
     };
   }
   const { orderedDependencies, immediateUpstreamIds } = dependencies;
-  const nextUpstreamShapeIds = Array.from(
-    new Set([...immediateUpstreamIds, ...getSQLKnobs(editor, sqlText).map((knob) => knob.id)])
-  );
+  const nextUpstreamShapeIds = queryUpstreamIds(editor, sqlText, immediateUpstreamIds);
 
   if (!options.skipBigQueryKnobValues || !hasBigQueryDependency(orderedDependencies)) {
     try {

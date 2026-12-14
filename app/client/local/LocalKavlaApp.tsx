@@ -45,7 +45,7 @@ import { SQLTextAreaUtil } from "../../SQLTextArea/SQLTextAreaUtil";
 import { KnobUtil } from "../../Knob/KnobUtil";
 import { getUniqueKnobName } from "../../Knob/createKnobs";
 import { CanvasFrameStats } from "../../DuckDBStats/CanvasFrameStats";
-import { KnobRuntime } from "../../Knob/KnobRuntime";
+import { QueryScheduler } from "../../SQLTextArea/QueryScheduler";
 import source from "../../util/source.svg";
 import sql from "../../util/sql.svg";
 import { SourceTextAreaTool } from "../../DataSource/DataSourceTool";
@@ -872,7 +872,7 @@ function LocalCanvasMount({
           options={{ actionShortcutsLocation: "menu", maxPages: 1 }}
         >
           <CanvasFrameStats documentId={session?.documentId} />
-          <KnobRuntime />
+          <QueryScheduler />
         </Tldraw>
       </VisualizationProvider>
     </AgentChatLayout>
