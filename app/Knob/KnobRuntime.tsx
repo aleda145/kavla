@@ -164,8 +164,13 @@ export function KnobRuntime() {
       }
     };
 
-    const schedule = () => {
-      if (!disposed && timer === undefined) timer = setTimeout(flush, 80);
+    const schedule = (selectionChanged = false) => {
+      const immediate = selectionChanged && !knobsChanged;
+      if (disposed || (timer !== undefined && !immediate)) return;
+      // Drag previews stay local. Batch committed selections on the next
+      // event loop turn, including drawings rebound by an upstream plot.
+      clearTimeout(timer);
+      timer = setTimeout(flush, immediate ? 0 : 80);
     };
     const reconcile = (rerun: boolean) => {
       const shapes = editor.getCurrentPageShapes();
@@ -369,7 +374,7 @@ export function KnobRuntime() {
           })
           .finally(() => {
             running.delete(id);
-            if (pending.size) schedule();
+            if (pending.size) schedule(pending.get(id) === "area");
           });
       }
       if (pending.size) schedule();
@@ -379,6 +384,7 @@ export function KnobRuntime() {
     const unlisten = editor.store.listen(
       ({ changes }) => {
         let relevant = false;
+        let selectionChanged = false;
         for (const record of [...Object.values(changes.added), ...Object.values(changes.removed)]) {
           if (record.typeName !== "shape") continue;
           if (record.type === "chart-shape") {
@@ -409,19 +415,19 @@ export function KnobRuntime() {
               before.meta.nativeSelection !== after.meta.nativeSelection)
           ) {
             for (const id of [before.meta.selectedAreaChartId, after.meta.selectedAreaChartId]) {
-              if (typeof id === "string") changedCharts.add(id as TLShapeId);
+              if (typeof id !== "string") continue;
+              changedCharts.add(id as TLShapeId);
+              selectionChanged = true;
             }
-            relevant ||= changedCharts.size > 0;
           }
           if (before.typeName !== "shape" || after.typeName !== "shape") continue;
           if (before.type === "chart-shape" && after.type === "chart-shape") {
             const a = before as ChartShape;
             const b = after as ChartShape;
-            if (
-              a.meta.nativeSelection !== b.meta.nativeSelection ||
-              a.props.sourceShapeId !== b.props.sourceShapeId ||
-              a.props.limit !== b.props.limit
-            ) {
+            const sourceChanged = a.props.sourceShapeId !== b.props.sourceShapeId || a.props.limit !== b.props.limit;
+            const drawingChanged = a.meta.nativeSelection !== b.meta.nativeSelection;
+            if (sourceChanged || drawingChanged) {
+              selectionChanged ||= drawingChanged;
               changedCharts.add(b.id);
               relevant = true;
             }
@@ -470,7 +476,7 @@ export function KnobRuntime() {
           }
           if (after.type === "data-source") relevant = true;
         }
-        if (relevant) schedule();
+        if (relevant || selectionChanged) schedule(selectionChanged);
       },
       { scope: "document" }
     );
