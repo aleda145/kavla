@@ -130,7 +130,7 @@ import {
   chartSelectionInput,
   hasChartQueryDrafts,
   linkedScatterSource,
-  savedScatterTable,
+  savedScatterSource,
   scatterSource,
   type LinkedPlot,
 } from "./source";
@@ -536,14 +536,14 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           }
         }
         setPlotStatus({ startTime: Date.now() });
-        const scatterTable =
-          kind === "scatter" && shape.props.limit === null ? savedScatterTable(editor, source.id) : undefined;
+        const scatter =
+          kind === "scatter" && shape.props.limit === null ? savedScatterSource(editor, source.id) : undefined;
         const load = () =>
           viz.load(
             {
               kind: "plot",
               chartId: shape.id,
-              source: { ...source, scatterTable },
+              source: { ...source, ...scatter },
               props: shape.props,
               options: { xLog, yLog, width: queryWidth, height: queryHeight },
               resize: fullPlot?.plotId,

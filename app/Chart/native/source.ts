@@ -5,6 +5,7 @@ import { buildRemoteSQLFromDag, walkSQLDag, type SQLDagExecutionPlan } from "../
 import { supportsChartSelections } from "../../SQLTextArea/restoreRemoteQueryView";
 import { getSelectedAreaSource } from "../../SQLTextArea/selected-area";
 import { chartSelectionsForSQL } from "./chart-selection";
+import { coordinateLimit } from "./scatter-coordinates";
 import type { VizPlot, VizSession } from "./viz-session";
 import { UpstreamChartError } from "./chart-error";
 import { identifier } from "./selection";
@@ -65,40 +66,55 @@ function scatterTableRef(first: SQLDependencyShape | undefined) {
   return remote.remoteTableRef;
 }
 
-function passThroughTable(dependencies: SQLDependencyShape[]) {
+function passThroughTable(editor: Editor, dependencies: SQLDependencyShape[]) {
   const [first, ...rest] = dependencies;
   const table = scatterTableRef(first);
   if (!table) return;
-  let name = first.props.name;
+  let previous = first;
   let filtered = false;
+  let selection = false;
   for (const shape of rest) {
     if (shape.type !== "sql-text-area" || shape.props.isDirty || shape.props.isRunning || shape.props.error) return;
     const match = selectStar.exec(shape.props.text);
     if (!match) return;
     const reference = match[1].startsWith('"') ? match[1].slice(1, -1).replaceAll('""', '"') : match[1];
-    if (reference.toLowerCase() !== name.toLowerCase()) return;
+    if (reference.toLowerCase() !== previous.props.name.toLowerCase()) {
+      const input = getSelectedAreaSource(editor, shape.props.text, shape);
+      if (
+        input?.source?.id !== previous.id ||
+        input.chart?.props.limit !== null ||
+        input.bindings.length !== 1 ||
+        input.bindings[0].kind !== "selection"
+      )
+        return;
+      selection = true;
+    }
     if (match[2]) {
       if (!simpleFilter(shape)) return;
       filtered = true;
     }
-    name = shape.props.name;
+    previous = shape;
   }
-  return { table, filtered };
+  return { table, filtered, selection };
 }
 
 // A chart still shows its last successful result while the SQL shapes have drafts.
-export function savedScatterTable(editor: Editor, queryId: TLShapeId) {
+export function savedScatterSource(editor: Editor, queryId: TLShapeId) {
   const query = editor.getShape<SQLTextAreaShape>(queryId);
   if (!query || query.props.isDirty) return;
   try {
     const dag = walkSQLDag(editor, query.props.text, query.id, { skipBigQueryKnobValues: true });
     if (!dag.ok) return;
     const { orderedDependencies } = dag.plan;
-    const candidate = passThroughTable([...orderedDependencies, query]);
+    const candidate = passThroughTable(editor, [...orderedDependencies, query]);
     if (!candidate) return;
+    if (candidate.selection && (query.props.lastRunStats?.rowCount ?? Infinity) > coordinateLimit) return;
     const expanded = buildRemoteSQLFromDag(query.props.text, orderedDependencies, editor, query.id);
     if (query.meta.lastQueryResult && executedSQL(query) !== expanded) return;
-    return candidate.filtered ? { table: candidate.table, sql: expanded } : candidate.table;
+    // Load the selected view once. Never route a selection to the base table's
+    // separate stats and density scans, even when the cache is bypassed.
+    if (candidate.selection) return { scatterSelection: true };
+    return { scatterTable: candidate.filtered ? { table: candidate.table, sql: expanded } : candidate.table };
   } catch {
     // The prepared result can outlive a dependency used by its original SQL.
     return undefined;
