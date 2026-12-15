@@ -7,6 +7,8 @@ import { connectShapes, setShapeUpstreamConnections } from "../util/shapeConnect
 import { dispatchSQLShapeRunStarted, dispatchSQLShapeRunFinished, type SQLShapeRunResult } from "./sqlShapeRun";
 import { ensureQueryKnobs } from "../Knob/createKnobs";
 import { getFallbackNodePosition } from "../client/canvas/fallbackNodePosition";
+import { chartQueryResult } from "../Chart/native/source";
+import type { VizSession } from "../Chart/native/viz-session";
 
 export async function executeSQLShape(
   editor: Editor,
@@ -14,7 +16,12 @@ export async function executeSQLShape(
   id: TLShapeId,
   sql: string,
   signal: AbortSignal,
-  options: { createMissingKnobs?: boolean; includeSampleRows?: boolean; history?: "ignore" } = {}
+  options: {
+    createMissingKnobs?: boolean;
+    includeSampleRows?: boolean;
+    history?: "ignore";
+    chartSession?: VizSession;
+  } = {}
 ): Promise<SQLShapeRunResult> {
   signal.throwIfAborted();
   const shape = editor.getShape<SQLTextAreaShape>(id);
@@ -62,8 +69,13 @@ export async function executeSQLShape(
   try {
     signal.throwIfAborted();
     const lastQueryResult = prepareQueryResult(editor, id, sql, plan.plan);
+    const viz = options.chartSession;
     const output = await data.runRemoteQuery({
       ...lastQueryResult.execution,
+      getChartResult:
+        viz && !shape.props.isDirty && !shape.props.error && !lastQueryResult.hasBigQuery
+          ? (signal) => chartQueryResult(editor, viz, id, sql, plan.plan, signal)
+          : undefined,
       shapeId: id,
       queryName: shape.props.name,
       includeSampleRows: options.includeSampleRows,

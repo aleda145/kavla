@@ -223,7 +223,12 @@ export function LocalServerProvider({ children }: { children: ReactNode }) {
   const runRemoteQuery = useCallback(
     async (payload: RunRemoteQueryPayload) =>
       withBackendActivity(async () => {
-        const { includeSampleRows = payload.transient === true, onFirstPage, ...queryPayload } = payload;
+        const {
+          includeSampleRows = payload.transient === true,
+          onFirstPage,
+          getChartResult,
+          ...queryPayload
+        } = payload;
         const { sql, executionEngine } = prepareRemoteQuery(payload);
 
         queryControllers.current.get(payload.shapeId)?.abort();
@@ -231,17 +236,30 @@ export function LocalServerProvider({ children }: { children: ReactNode }) {
         queryControllers.current.set(payload.shapeId, controller);
 
         try {
-          const body = { ...queryPayload, sql, ...(executionEngine ? { executionEngine } : {}) };
           const revision = backendRevision.get();
           const checkCurrent = () => {
             controller.signal.throwIfAborted();
             if (backendRevision.get() !== revision) throw new DOMException("Backend session changed", "AbortError");
           };
           if (!payload.transient) setQueryFirstPage(payload.shapeId);
+          // Use the query controller for both the worker lookup and the HTTP
+          // request so Stop and backend resets also cancel a pending count.
+          const chart =
+            getChartResult && !includeSampleRows && !payload.transient && !payload.restore
+              ? await getChartResult(controller.signal)
+              : undefined;
+          checkCurrent();
+          const body = {
+            ...queryPayload,
+            sql,
+            chartRowCount: chart?.rowCount,
+            ...(executionEngine ? { executionEngine } : {}),
+          };
           const response = await sessionFetch("/api/session/queries", {
             method: "POST",
             headers: {
-              Accept: payload.transient ? "application/json" : "application/x-ndjson",
+              Accept:
+                payload.transient || chart?.needsFirstPage === false ? "application/json" : "application/x-ndjson",
               "Content-Type": "application/json",
             },
             body: JSON.stringify(body),

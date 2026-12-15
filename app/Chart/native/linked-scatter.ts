@@ -41,19 +41,8 @@ function cellFilter(data: ChartData, area: ChartSelection) {
   return (_: Mark, i: number) => Boolean(membership[i]) !== Boolean(excludeBoxes);
 }
 
-// Only confirmed overviews can supply another plot. A straddling cell
-// gives us a preview while DuckDB computes the actual destination bins.
-export function linkedScatter(
-  data: ChartData,
-  relation: ChartRowsRelation,
-  regions: ChartSelection[],
-  color: string | null,
-  width: number,
-  height: number,
-  coordinateCache: ScatterCoordinates
-): ChartData | undefined {
+function scatterClassifier(data: ChartData, relation: ChartRowsRelation, regions: ChartSelection[]) {
   if (data.kind !== "scatter" || data.xKind === "category" || data.approximate) return;
-  const labelColor = relation.kind !== "selection" && color === "cluster";
   const brushes: { hit: (cell: Mark, i: number) => boolean; label?: string }[] = [];
   for (const area of regions) {
     if (relation.kind === "selection") {
@@ -65,12 +54,43 @@ export function linkedScatter(
   }
 
   // Undefined skips the cell. SQL NULL is a retained, unlabeled cluster.
-  function classify(cell: Mark, i: number) {
+  return function classify(cell: Mark, i: number) {
     const match = brushes.find((brush) => brush.hit(cell, i));
     if (relation.kind === "selection" && !match) return;
     if (relation.kind === "cluster" && match?.label !== relation.label) return;
     return match?.label ?? null;
+  };
+}
+
+// Membership can be exact even when the destination grid would split a cell.
+export function linkedRowCount(data: ChartData, relation: ChartRowsRelation, regions: ChartSelection[]) {
+  if (data.kind !== "scatter" || data.approximate || data.inView !== data.valid) return;
+  // Adding a cluster column retains even rows with invalid coordinates.
+  if (relation.kind === "clustered") return data.total;
+  const classify = scatterClassifier(data, relation, regions);
+  if (!classify) return;
+  let count = 0;
+  for (let i = 0; i < data.marks.length; i++) {
+    const mark = data.marks[i];
+    if (classify(mark, i) !== undefined) count += mark.count;
   }
+  return count;
+}
+
+// Only confirmed overviews can supply another plot. A straddling cell
+// gives us a preview while DuckDB computes the actual destination bins.
+export function linkedScatter(
+  data: ChartData,
+  relation: ChartRowsRelation,
+  regions: ChartSelection[],
+  color: string | null,
+  width: number,
+  height: number,
+  coordinateCache: ScatterCoordinates
+): ChartData | undefined {
+  const classify = scatterClassifier(data, relation, regions);
+  if (!classify) return;
+  const labelColor = relation.kind !== "selection" && color === "cluster";
   const excluded = relation.kind === "clustered" ? data.excluded : 0;
   const grid = scatterGrid(width, height);
   const exact = linkedCoordinates(coordinateCache, data, grid, classify, color !== null, labelColor, excluded);

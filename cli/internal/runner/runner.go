@@ -51,6 +51,7 @@ type QueryRequest struct {
 	ResultFormat       ResultFormat        `json:"resultFormat,omitempty"`
 	Transient          bool                `json:"transient,omitempty"`
 	Restore            bool                `json:"restore,omitempty"`
+	ChartRowCount      *int64              `json:"chartRowCount,omitempty"`
 	PreviewRowLimit    int                 `json:"-"`
 }
 

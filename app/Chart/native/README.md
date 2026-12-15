@@ -42,7 +42,20 @@ Caching coordinates trades a potentially larger first transfer for local resize,
 1. **Resize or zoom.** Rebin cached coordinates when available. Otherwise, zoom can reuse points or whole bins from a covering snapshot if no bin needs clipping, splitting or merging and the result has enough detail. If whole visible bins already exceed 10,000 rows, DuckDB can go straight to density aggregation. Otherwise it checks the visible count before choosing points or bins.
 2. **Linked scatter.** A direct `SELECT *` from a selection, area, cluster or clustered relation can use a confirmed parent overview. Both charts must use compatible continuous axes and scales, with no row limit. The source chain must use supported local reads and filters. A matching mask or matching saved ranges determine membership. The chart can keep an existing color or assign cluster labels in drawing order. Missing palette information, such as a required breakdown of **Other**, requires a fresh plot.
 3. **While SQL runs.** **Updating** shows the last plot. **Preview** shows a candidate computed from the parent. Coordinates allow exact filtering and rebinning. With only bins, a cell can move intact when both extrema on each axis fall in the same destination bin. If it straddles a boundary, its midpoint can provide an estimated preview marked **≈**. The chart skips the estimate when the source covers less than half the requested resolution on either axis. Saved outlines and labels stay visible. A linked preview cannot accept drawings, rebind selections or feed the next link.
-4. **After SQL succeeds.** Accept a local result only when the executed SQL, parent revision and row count agree and the bins are exact. Otherwise request the ordinary plot from DuckDB. A matching row count alone cannot establish where rows lie within a split bin. Only the extra plot request can be skipped. Linked SQL, table pagination, counts and row exports keep their existing execution paths.
+4. **After the query succeeds.** Accept a local result only when the registered SQL, parent revision and row count agree and the bins are exact. Otherwise request the ordinary plot from DuckDB. A matching row count alone cannot establish where rows lie within a split bin.
+
+### Selection counts and table pages
+
+A drawing update or a manual Run can reuse the row count for a direct `SELECT *` from a chart relation. The query can stand alone or feed other shapes. Its source must trace back through the supported local reads above to an unsampled document upload or a read-only DuckDB table. For attached databases the worker checks the original table and axis columns in the DuckDB catalog, even through a chain of selections. Mosaic caches that check in the visualization session. Views and tables with generated columns use ordinary execution.
+
+The worker counts contributors from the confirmed scatter overview with linear axes. It checks the plot ID, uses the same membership rules as linked plots, counts overlapping selections once and assigns overlapping clusters to the first matching label. The clustered relation keeps every source row, including excluded coordinates. A missing snapshot, mismatched selection grid or unverified membership falls back to DuckDB when the count depends on it. The count can be exact even if the destination needs new bins.
+
+The CLI always replaces the DuckDB result view. Whether to fetch rows depends on the consumers.
+
+- **Table shown or requested.** Stream the first 1,000 rows and use the exact chart count for pagination. A shorter page already gives the total. If the chart count is missing or smaller than a full page that was just sent, DuckDB runs `COUNT(*)`.
+- **No table.** With an exact chart count, read the schema without fetching a page. This also applies to a selection query with no downstream shapes. Opening a table later, exporting rows or requesting an uncached plot reads the view on demand.
+
+The CLI logs the source of the total as `chart`, `first page` or `COUNT(*)`. A SQL consumer can still expand upstream expressions. This optimization stores no intermediate row copies. Knob changes, custom projections, sample requests and result restoration use normal execution.
 
 ### Lifetime and memory per visualization session
 

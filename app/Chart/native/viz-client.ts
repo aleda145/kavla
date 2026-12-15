@@ -78,12 +78,12 @@ export function createWorkerTransport(
       const abort = () => cancel(id, signal.reason);
       const send = () =>
         new Promise<VizResult>((resolve, reject) => {
-          pending.set(id, { chartId: task.kind === "row" ? undefined : task.chartId, resolve, reject });
+          pending.set(id, { chartId: "chartId" in task ? task.chartId : undefined, resolve, reject });
           signal.addEventListener("abort", abort, { once: true });
           instance.postMessage({ kind: "run", id, task } satisfies VizMessage);
         });
       try {
-        return await (task.kind === "link" ? send() : withActivity(send));
+        return await (task.kind === "link" || task.kind === "linkCount" ? send() : withActivity(send));
       } finally {
         pending.delete(id);
         signal.removeEventListener("abort", abort);

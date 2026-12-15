@@ -56,9 +56,10 @@ type ResultColumn struct {
 }
 
 type QueryResult struct {
-	Scan     *sources.QueryScan `json:"scan,omitempty"`
-	RowCount int64              `json:"rowCount"`
-	Schema   []ResultColumn     `json:"schema"`
+	Scan           *sources.QueryScan `json:"scan,omitempty"`
+	RowCount       int64              `json:"rowCount"`
+	RowCountSource string             `json:"-"`
+	Schema         []ResultColumn     `json:"schema"`
 }
 
 type QueryResultMetadata struct {
@@ -276,6 +277,13 @@ const FirstPageSize = 1000
 type SendFirstPage func([]ResultColumn, array.RecordReader) (int64, error)
 
 func (s *Session) RunQuery(parent context.Context, client Client, req runner.QueryRequest, sendPage SendFirstPage) (_ *QueryResult, queryErr error) {
+	if req.ChartRowCount != nil {
+		local := req.SourceName == engine.UploadedFilesSource || s.sources[req.SourceName].Type == "duckdb"
+		if *req.ChartRowCount < 0 || req.Transient || req.Restore || !local ||
+			(req.ExecutionEngine != "" && req.ExecutionEngine != "duckdb") {
+			return nil, fmt.Errorf("chart row counts require a nonnegative count and a local DuckDB query")
+		}
+	}
 	queryCtx, finish := s.beginActiveQuery(parent, req)
 	defer func() { finish(queryErr) }()
 
@@ -336,7 +344,17 @@ func (s *Session) RunQuery(parent context.Context, client Client, req runner.Que
 		}
 	}
 	scanFinishedAt := time.Now()
-	if sendPage == nil || rowCount == FirstPageSize {
+	// A short page already contains every row. For a full page, reuse the
+	// scatter count only when it covers at least the rows we just sent.
+	var rowCountSource string
+	switch {
+	case sendPage != nil && rowCount < FirstPageSize:
+		rowCountSource = "first page"
+	case req.ChartRowCount != nil && *req.ChartRowCount >= rowCount:
+		rowCountSource = "chart"
+		rowCount = *req.ChartRowCount
+	default:
+		rowCountSource = "COUNT(*)"
 		rowCount, err = s.engine.ResultRowCount(queryCtx, req.ShapeId)
 		if err != nil {
 			return nil, err
@@ -361,7 +379,7 @@ func (s *Session) RunQuery(parent context.Context, client Client, req runner.Que
 	s.mu.Lock()
 	s.results[req.ShapeId] = QueryResultMetadata{Name: strings.TrimSpace(req.QueryName), RowCount: rowCount}
 	s.mu.Unlock()
-	return &QueryResult{RowCount: rowCount, Schema: schema, Scan: scan}, nil
+	return &QueryResult{RowCount: rowCount, RowCountSource: rowCountSource, Schema: schema, Scan: scan}, nil
 }
 
 func (s *Session) QueryResultPage(ctx context.Context, shapeID string, offset, limit int) (array.RecordReader, error) {

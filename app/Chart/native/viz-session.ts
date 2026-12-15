@@ -17,20 +17,24 @@ export type PlotRequest = {
   resize?: number;
   zoom?: { full: number; view: ChartZoom; previous?: number };
 };
-export type LinkRequest = {
-  kind: "link";
-  chartId: string;
+export type LinkInput = {
   parent: string;
   plotId: number;
-  resize?: number;
   relation: ChartRowsRelation;
   regions: ChartSelection[];
+};
+type LinkCountInput = LinkInput & { attachedTable?: string };
+export type LinkRequest = LinkInput & {
+  kind: "link";
+  chartId: string;
+  resize?: number;
   color: string | null;
   width: number;
   height: number;
 };
-export type VizTask = PlotRequest | LinkRequest | { kind: "row"; sql: string; live: boolean };
-export type VizResult = { plot: VizPlot | undefined } | { row: Record<string, number> };
+export type VizTask =
+  PlotRequest | LinkRequest | (LinkCountInput & { kind: "linkCount" }) | { kind: "row"; sql: string; live: boolean };
+export type VizResult = { plot: VizPlot | undefined } | { row: Record<string, number> } | { count: number | undefined };
 export type VizBackend = { url: string; documentId: string | null; token: string | null };
 export type VizMessage =
   | { kind: "open"; backend: VizBackend }
@@ -71,6 +75,12 @@ export class VizSession {
     const result = await this.request(task, signal);
     if (!("plot" in result)) throw new Error("Missing linked chart result.");
     return result.plot;
+  }
+
+  async linkCount(input: LinkCountInput, signal: AbortSignal) {
+    const result = await this.request({ kind: "linkCount", ...input }, signal);
+    if (!("count" in result)) throw new Error("Missing linked chart count.");
+    if (this.snapshots.get(input.parent)?.data.plotId === input.plotId) return result.count;
   }
 
   async row(sql: string, signal: AbortSignal, live = false) {
