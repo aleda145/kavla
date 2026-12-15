@@ -14,6 +14,17 @@ The footer shows visible source rows while zoomed and counts selected rows acros
 
 Editable charts save the settled view in optional `meta.nativeZoom` alongside the source and axis identity. Drawings remain in full-chart coordinates. Zooming preserves their stored bounds, linked SQL and selected row count, including rows outside the view. Editing a scatter drawing uses the detailed bins in view and the cached overview bins for the rest of the outline. During a zoom update the chart uses the full snapshot behind the preview. If the drawing matches the zoomed grid, the chart can count those bins directly even when they split overview bins.
 
+## Visualization worker
+
+[VisualizationProvider](VisualizationProvider.tsx) creates a session for the open document. The [client](viz-client.ts) starts one dedicated module worker on the first chart request. All native scatter, line and bar charts in that session share it. A document, backend, connection or editor token change closes the old session, rejects pending requests and terminates its worker.
+
+- **Canvas thread.** React and tldraw own the editor, SQL dependencies, saved selections and rendering. Drag highlights and zoom previews use the displayed marks immediately. The canvas checks the executed SQL and source revision before accepting a linked result. It also handles restoring an expired result view.
+- **Worker.** The [worker entry point](viz.worker.ts) fetches Arrow directly from the CLI using the session's URL, document ID and editor token. The [runtime](viz-runtime.ts) owns Mosaic, Arrow decoding, the plot and coordinate caches, linked filtering, binning, zoom refinement and plot requests for column statistics and selection counts. DuckDB still executes SQL in the CLI.
+- **Messages.** The [session protocol](viz-session.ts) sends plot settings, source descriptions, selections and plot IDs. The worker keeps the latest scatter overview and detail for each mounted chart. Reuse requires the exact plot ID. An absent or superseded snapshot falls back to a fresh plot. Only display data and small statistics return to the canvas. Density bins and cached numeric points travel in a [transferable buffer](viz-marks.ts) with their coordinates, bounds and color information. The canvas rebuilds numeric point labels from the original doubles. Other points, lines and bars use structured cloning to preserve the original strings. The canvas and worker each hold display marks outside the cache budgets below.
+- **Cancellation.** Each request has its own ID and abort signal. Canceling a consumer drops its reply immediately. The worker interrupts a shared plot query only when its last consumer cancels. Synchronous binning already in progress may finish before the worker handles cancellation. Unmounting releases that chart's worker snapshots. A worker failure rejects outstanding requests and the next request starts a fresh worker with empty caches.
+
+The headless browser benchmark injects the same runtime in-process so it can instrument the benchmark connector. Its timings exclude worker scheduling and message transfers.
+
 ## Automatic scatter caching
 
 Scatter charts reuse data automatically. A settled plot has the same point or density resolution as a fresh chart query. Estimates are temporary and can never supply another chart. Existing documents can retain `meta.nativeApprox`. The renderer ignores both values of that old preference. No redraw of saved outlines or file migration is required.
@@ -44,7 +55,7 @@ Caching coordinates trades a potentially larger first transfer for local resize,
 
 The source revision includes the SQL shape ID, last run statistics, `meta.nativeQueryRevision` and row limit. A successful rerun changes the revision even when the row count and duration repeat. Older documents use the saved identity until rerun. Unrelated SQL runs can reuse existing entries. Changing the document, backend or connection disposes the session. Cached rows and previews stay in memory. Saved drawings, selection masks and settled zoom remain part of the document.
 
-See [source eligibility](source.ts), [plot planning](chart-data.ts), [coordinate storage](scatter-coordinates.ts), [linked reuse](linked-scatter.ts), [zoom](chart-zoom.ts) and [session management](coordinator.ts).
+See [source eligibility](source.ts), [plot planning](chart-data.ts), [coordinate storage](scatter-coordinates.ts), [linked reuse](linked-scatter.ts), [zoom](chart-zoom.ts) and the [Mosaic coordinator](coordinator.ts).
 
 ## Data and semantics
 

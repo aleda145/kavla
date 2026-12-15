@@ -5,7 +5,7 @@ import { buildRemoteSQLFromDag, walkSQLDag } from "../../SQLTextArea/walkSQLDag"
 import { supportsChartSelections } from "../../SQLTextArea/restoreRemoteQueryView";
 import { getSelectedAreaSource } from "../../SQLTextArea/selected-area";
 import { chartSelectionsForSQL } from "./chart-selection";
-import { linkedScatter, type ScatterSnapshot } from "./linked-scatter";
+import type { VizPlot, VizSession } from "./viz-session";
 import { UpstreamChartError } from "./chart-error";
 import { identifier } from "./selection";
 import type { SQLDependencyShape } from "../../SQLTextArea/sqlDependencies";
@@ -207,18 +207,21 @@ function executedSQL(query: SQLTextAreaShape) {
   return execution && typeof execution === "object" && "sql" in execution ? execution.sql : null;
 }
 
-export type LinkedPlot = { plot: ScatterSnapshot["data"]; sql: string; chartId: TLShapeId; revision: string };
+export type LinkedPlot = { plot: VizPlot; sql: string; chartId: TLShapeId; parentPlotId: number };
 
 // A direct chart relation can be previewed as soon as its query starts.
 // Verify the SQL actually executed before accepting it as a completed plot.
-export function linkedScatterSource(
+export async function linkedScatterSource(
   editor: Editor,
-  snapshots: ReadonlyMap<string, ScatterSnapshot>,
+  viz: VizSession,
   shape: ChartShape,
   width: number,
   height: number,
-  preview?: LinkedPlot
-): LinkedPlot | undefined {
+  signal: AbortSignal,
+  preview?: LinkedPlot,
+  resize?: number
+): Promise<LinkedPlot | undefined> {
+  const { snapshots } = viz;
   if (!shape.props.sourceShapeId || shape.props.limit !== null || !snapshots.size) return;
   const query = editor.getShape<SQLTextAreaShape>(shape.props.sourceShapeId as TLShapeId);
   if (query?.type !== "sql-text-area" || query.props.isDirty || query.props.error) return;
@@ -226,7 +229,7 @@ export function linkedScatterSource(
     preview &&
     !query.props.isRunning &&
     executedSQL(query) === preview.sql &&
-    snapshots.get(preview.chartId)?.revision === preview.revision
+    snapshots.get(preview.chartId)?.data.plotId === preview.parentPlotId
   )
     return preview;
   const match = selectStar.exec(query.props.text);
@@ -269,6 +272,21 @@ export function linkedScatterSource(
   if (!query.props.isRunning && executedSQL(query) !== sql) return;
   const regions = chartSelectionsForSQL(editor, chart);
   if (regions.some((area) => area.sourceId !== source.id || area.sourceRevision !== snapshot.revision)) return;
-  const plot = linkedScatter(data, relation, regions, color, width, height, snapshot.coordinateCache);
-  return plot && { plot, sql, chartId: chart.id, revision: snapshot.revision };
+  const plot = await viz.link(
+    {
+      kind: "link",
+      chartId: shape.id,
+      parent: chart.id,
+      plotId: data.plotId,
+      resize,
+      relation,
+      regions,
+      color,
+      width,
+      height,
+    },
+    signal
+  );
+  if (snapshots.get(chart.id)?.data.plotId !== data.plotId) return;
+  return plot && { plot, sql, chartId: chart.id, parentPlotId: data.plotId };
 }

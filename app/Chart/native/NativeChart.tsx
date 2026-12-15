@@ -45,7 +45,6 @@ import {
 } from "./appearance";
 import "../../Knob/knob.css";
 import "./native-scatter.css";
-import { Priority } from "@uwdata/mosaic-core";
 import { barAggregationLabels, type ChartShape } from "../chart-shape-types";
 import { ChartSelect } from "../ChartSelect";
 import { ActionButtonMenu, type ActionButtonOption } from "../../src/components/ActionButtonMenu";
@@ -91,16 +90,11 @@ import { useSelectionDrag, type DrawingDragProfile } from "./useSelectionDrag";
 import {
   RepeatedBarKeysError,
   TooManyBarsError,
-  loadChartData,
-  scatterGrid,
   chartYLabel,
   isNumericColumn,
   xKindFor,
   yBaseline,
-  type ChartData,
-  type ChartDataCache,
   type ChartKind,
-  type ChartQuery,
   type ColorGroup,
 } from "./chart-data";
 import { LazyChartPlot } from "./LazyChartPlot";
@@ -108,7 +102,6 @@ import {
   commitDrawing,
   fullView,
   projectDrawing,
-  scatterZoom,
   zoomAxes,
   zoomedPlot,
   zoomToDrawing,
@@ -144,6 +137,7 @@ import {
 import { areaOnPlot, cacheSelectionMasks, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
 import { ScatterAxes } from "./ScatterAxes";
 import { matchesScatterBins, scatterCountPlan, scatterEnclosure } from "./scatter-enclosure";
+import type { VizPlot, VizSession } from "./viz-session";
 import { useVisualizationSession } from "./VisualizationProvider";
 
 const headerHeight = 42;
@@ -151,10 +145,10 @@ const axisBarHeight = 64;
 const iconBarWidth = 56;
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 type Loaded = {
-  data: ChartData;
+  data: VizPlot;
   revision: string;
   settings: string;
-  chartCache: ChartDataCache;
+  viz: VizSession;
   queryWidth: number;
   queryHeight: number;
 };
@@ -239,7 +233,8 @@ function useChartRequest(visible: boolean, start: (signal: AbortSignal) => Promi
 // in memo can leave useEffectEvent callbacks bound to the initial empty plot.
 export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape: ChartShape; resizing: boolean }) {
   const actionBarWidth = useJustIcons() ? iconBarWidth : 128;
-  const { coordinator, chartCache, scatterSnapshots, coordinateCache } = useVisualizationSession();
+  const viz = useVisualizationSession();
+  useEffect(() => () => viz.release(shape.id), [viz, shape.id]);
   const data = useData();
   const { addToast } = useToasts();
   const visible = useValue("native scatter visible", () => !editor.getCulledShapes().has(shape.id), [editor, shape.id]);
@@ -425,7 +420,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const plotCancelled = plotStatus === "cancelled";
   const busy = source === null || (plotStatus !== null && !plotCancelled);
   const [queriedCount, setQueriedCount] = useState<{
-    chartCache: ChartDataCache;
+    viz: VizSession;
     source: NonNullable<typeof source>;
     regions: ChartSelection[];
     rows: number;
@@ -472,63 +467,70 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const [linkedPreview, setLinkedPreview] = useState<{
     result: LinkedPlot;
     settings: string;
-    chartCache: ChartDataCache;
+    viz: VizSession;
   } | null>(null);
   const settings = JSON.stringify([settingsKey, queryWidth, queryHeight]);
   const candidate =
-    linkedPreview?.settings === settings && linkedPreview.chartCache === chartCache ? linkedPreview.result : undefined;
+    linkedPreview?.settings === settings && linkedPreview.viz === viz ? linkedPreview.result : undefined;
 
   // Keep the last plot during resize. Returning to the viewport can also reuse
   // it after Mosaic has evicted its Arrow table, within the same session.
-  const fullPlot = loaded?.chartCache === chartCache && loaded.revision === requestKey ? loaded.data : null;
+  const fullPlot = loaded?.viz === viz && loaded.revision === requestKey ? loaded.data : null;
   const plotReady = Boolean(fullPlot && loaded?.queryWidth === queryWidth && loaded.queryHeight === queryHeight);
 
   // Share only the current overview. A zoom, draft drag or pending SQL
   // preview must never become the input to another chart.
   useLayoutEffect(() => {
     if (!source || !plotReady || fullPlot?.kind !== "scatter" || fullPlot.approximate) return;
-    if (fullPlot.plan.mode === "points" && !coordinateCache.get(fullPlot)) return;
-    const snapshot = { data: fullPlot, revision: source.revision, color: shape.props.color, coordinateCache };
-    scatterSnapshots.set(shape.id, snapshot);
+    const snapshot = { data: fullPlot, revision: source.revision, color: shape.props.color };
+    viz.snapshots.set(shape.id, snapshot);
     return () => {
-      if (scatterSnapshots.get(shape.id) === snapshot) scatterSnapshots.delete(shape.id);
+      if (viz.snapshots.get(shape.id) === snapshot) viz.snapshots.delete(shape.id);
     };
-  }, [scatterSnapshots, coordinateCache, shape.id, shape.props.color, source, fullPlot, plotReady]);
+  }, [viz, shape.id, shape.props.color, source, fullPlot, plotReady]);
 
   const loadPlot = useCallback(
     (signal: AbortSignal) => {
       setError(null);
       if (resizing || plotReady) return;
       if (!source || !hasAxes) {
-        if (source !== null || !hasAxes || kind !== "scatter") setLoaded(null);
-        const result =
-          source === null && hasAxes && kind === "scatter"
-            ? linkedScatterSource(editor, scatterSnapshots, shape, queryWidth, queryHeight)
-            : undefined;
-        setLinkedPreview(result ? { result, settings, chartCache } : null);
-        return;
-      }
-      const query: ChartQuery = (sql) => coordinator.queryPlot(sql, signal);
-      return (async () => {
-        // A matching fullPlot means only the dimensions changed. Reuse this
-        // chart's own rows even if its parent is no longer on screen.
-        if (fullPlot?.kind === "scatter") {
-          const resized = coordinateCache.resize(fullPlot, scatterGrid(queryWidth, queryHeight));
-          if (resized) {
-            setLoaded({ data: resized, revision: requestKey, settings, chartCache, queryWidth, queryHeight });
-            return;
-          }
+        setLinkedPreview(null);
+        if (source !== null || !hasAxes || kind !== "scatter") {
+          setLoaded(null);
+          return;
         }
+        // While SQL is running a candidate is visual only. The next request
+        // validates it against the executed SQL before publishing it.
+        return linkedScatterSource(editor, viz, shape, queryWidth, queryHeight, signal).then(
+          (result) => {
+            if (result && !signal.aborted) setLinkedPreview({ result, settings, viz });
+          },
+          (error) => {
+            if (!signal.aborted) setError(new Error(message(error)));
+          }
+        );
+      }
+      return (async () => {
         if (kind === "scatter" && xKind !== "category") {
-          const result = linkedScatterSource(editor, scatterSnapshots, shape, queryWidth, queryHeight, candidate);
+          const result = await linkedScatterSource(
+            editor,
+            viz,
+            shape,
+            queryWidth,
+            queryHeight,
+            signal,
+            candidate,
+            fullPlot?.plotId
+          );
+          if (signal.aborted) return;
           if (result && result.plot.total === source.rowCount) {
             if (!result.plot.approximate) {
               setLinkedPreview(null);
-              setLoaded({ data: result.plot, revision: requestKey, settings, chartCache, queryWidth, queryHeight });
+              setLoaded({ data: result.plot, revision: requestKey, settings, viz, queryWidth, queryHeight });
               return;
             }
             // Keep the preview visible until the exact bins can rebind the drawings.
-            setLinkedPreview({ result, settings, chartCache });
+            setLinkedPreview({ result, settings, viz });
           } else {
             setLinkedPreview(null);
           }
@@ -537,17 +539,19 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         const scatterTable =
           kind === "scatter" && shape.props.limit === null ? savedScatterTable(editor, source.id) : undefined;
         const load = () =>
-          loadChartData(query, { ...source, scatterTable }, shape.props, {
-            chartCache,
-            coordinateCache,
-            xLog,
-            yLog,
-            width: queryWidth,
-            height: queryHeight,
-          });
+          viz.load(
+            {
+              kind: "plot",
+              chartId: shape.id,
+              source: { ...source, scatterTable },
+              props: shape.props,
+              options: { xLog, yLog, width: queryWidth, height: queryHeight },
+              resize: fullPlot?.plotId,
+            },
+            signal
+          );
         const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => !signal.aborted);
-        if (!signal.aborted)
-          setLoaded({ data: result, revision: requestKey, settings, chartCache, queryWidth, queryHeight });
+        if (!signal.aborted) setLoaded({ data: result, revision: requestKey, settings, viz, queryWidth, queryHeight });
       })()
         .catch((error) => {
           if (!signal.aborted) {
@@ -562,7 +566,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           }
         });
     },
-    [coordinator, chartCache, coordinateCache, requestKey, resizing, queryWidth, queryHeight, plotReady, fullPlot]
+    [viz, requestKey, resizing, queryWidth, queryHeight, plotReady, fullPlot]
   );
   // A stopped plot stays stopped across viewport changes until its inputs change or the user retries.
   useEffect(() => setPlotStatus(null), [loadPlot]);
@@ -579,18 +583,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const { view, changeView, moving, enabled: zoomEnabled } = useChartZoom(editor, shape, fullPlot);
   const zoomed = view.k > 1;
   const zoomLabel = `${Math.round(view.k * 100)}%`;
-  const [detail, setDetail] = useState<{ full: ChartData; view: ChartZoom; data: ChartData } | null>(null);
+  const [detail, setDetail] = useState<{ full: VizPlot; view: ChartZoom; data: VizPlot } | null>(null);
   const [refiningSince, setRefiningSince] = useState<number | null>(null);
   const refined = detail && detail.full === fullPlot ? detail : null;
-  const previewing = Boolean(zoomed && fullPlot?.reduced && refined?.view !== view);
-  const scatter = useMemo(
-    () =>
-      previewing && !moving && fullPlot?.kind === "scatter"
-        ? scatterZoom(fullPlot, view, refined?.data, coordinateCache)
-        : null,
-    [previewing, moving, fullPlot, view, refined, coordinateCache]
-  );
-  const needsDetail = previewing && !scatter?.plot;
+  const needsDetail = Boolean(zoomed && fullPlot?.reduced && refined?.view !== view);
   const refinementFailed = useEffectEvent((error: unknown) => {
     addToast({ title: "Could not refine chart", description: message(error), severity: "error" });
     changeView(fullView);
@@ -600,14 +596,24 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       if (!source || !fullPlot || !needsDetail || moving || resizing || !plotReady) return;
       setRefiningSince(Date.now());
       const load = () =>
-        loadChartData((sql) => coordinator.queryPlot(sql, signal), source, shape.props, {
-          chartCache,
-          xLog,
-          yLog,
-          width: queryWidth,
-          height: queryHeight,
-          viewport: { ...zoomAxes(fullPlot, view), groups: fullPlot.groups, density: scatter?.density },
-        });
+        viz.load(
+          {
+            kind: "plot",
+            chartId: shape.id,
+            source,
+            props: shape.props,
+            options: {
+              xLog,
+              yLog,
+              width: queryWidth,
+              height: queryHeight,
+              viewport: { ...zoomAxes(fullPlot, view), groups: fullPlot.groups },
+            },
+            zoom:
+              fullPlot.kind === "scatter" ? { full: fullPlot.plotId, view, previous: refined?.data.plotId } : undefined,
+          },
+          signal
+        );
       return withResultView(load, source.id, editor, runRemoteQuery, () => !signal.aborted)
         .then((data) => {
           if (!signal.aborted) setDetail({ full: fullPlot, view, data });
@@ -619,19 +625,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           if (!signal.aborted) setRefiningSince(null);
         });
     },
-    [
-      fullPlot,
-      view,
-      needsDetail,
-      scatter,
-      moving,
-      resizing,
-      plotReady,
-      coordinator,
-      chartCache,
-      queryWidth,
-      queryHeight,
-    ]
+    [fullPlot, view, needsDetail, refined, moving, resizing, plotReady, viz, queryWidth, queryHeight]
   );
   useEffect(() => setRefiningSince(null), [refinePlot]);
   const pendingRefinement = useChartRequest(visible, refinePlot);
@@ -640,23 +634,20 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }, [zoomed, refined]);
   // Keep the canvas mounted across SQL start and the preview effect. Only
   // fullPlot can publish a snapshot, rebind a drawing or enable interaction.
-  const previous =
-    kind === "scatter" && loaded?.chartCache === chartCache && loaded.settings === settings ? loaded.data : undefined;
+  const previous = kind === "scatter" && loaded?.viz === viz && loaded.settings === settings ? loaded.data : undefined;
   const provisional =
     !fullPlot && source !== undefined && !plotCancelled && !error ? (candidate?.plot ?? previous) : undefined;
-  const currentPlot = useMemo(() => {
-    if (provisional) return provisional;
-    if (!fullPlot || scatter?.plot) return scatter?.plot ?? null;
-    const plot = zoomedPlot(fullPlot, view, refined);
-    return scatter ? { ...plot, inView: scatter.inView } : plot;
-  }, [fullPlot, view, refined, scatter, provisional]);
+  const currentPlot = useMemo(
+    () => provisional ?? (fullPlot && zoomedPlot(fullPlot, view, refined)),
+    [fullPlot, view, refined, provisional]
+  );
   const [columnStats, setColumnStats] = useState<{
     source: NonNullable<typeof source>;
-    coordinator: typeof coordinator;
+    viz: VizSession;
     labels: Map<string, string>;
   } | null>(null);
   const columnLabels =
-    columnStats && columnStats.source === source && columnStats.coordinator === coordinator ? columnStats.labels : null;
+    columnStats && columnStats.source === source && columnStats.viz === viz ? columnStats.labels : null;
   const [columnStatsError, setColumnStatsError] = useState<string | null>(null);
   const loadColumnStats = useCallback(
     (signal: AbortSignal) => {
@@ -671,15 +662,14 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         const counts = source.schema.map(({ name }, i) => `count(*) - count(s.${identifier(name)}) AS n${i}`);
         const sql = `/* kavla-null-counts ${encodeURIComponent(source.revision)} */
       SELECT count(*) AS total, ${counts.join(", ")} FROM (${source.sql}) s`;
-        const table = await withResultView(
-          () => coordinator.queryPlot(sql, signal),
+        const row = await withResultView(
+          () => viz.row(sql, signal),
           source.id,
           editor,
           runRemoteQuery,
           () => !signal.aborted
         );
         if (signal.aborted) return;
-        const row = table.toArray()[0];
         const labels = new Map<string, string>();
         source.schema.forEach(({ name }, i) => {
           const count = Number(row[`n${i}`]);
@@ -689,14 +679,14 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           const percent = rounded === 0 ? "<1" : rounded === 100 && count < total ? ">99" : String(rounded);
           labels.set(name, `${name} (${percent}% NULL)`);
         });
-        setColumnStats({ source, coordinator, labels });
+        setColumnStats({ source, viz, labels });
       };
       return loadLabels().catch((error) => {
         if (!signal.aborted) setColumnStatsError(message(error));
       });
     },
     [
-      coordinator,
+      viz,
       requestKey,
       resizing,
       queryWidth,
@@ -1010,7 +1000,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   );
   const localCount = counted?.rows ?? (!drag.draft && cellCount?.boundary.length === 0 ? cellCount.rows : null);
   const exactCount =
-    queriedCount?.chartCache === chartCache && queriedCount.source === source && queriedCount.regions === regions
+    queriedCount?.viz === viz && queriedCount.source === source && queriedCount.regions === regions
       ? queriedCount.rows
       : null;
   const count = localCount ?? exactCount;
@@ -1289,22 +1279,17 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       }
       const local = countZoomedBins();
       if (local !== null) {
-        setQueriedCount({ chartCache, source, regions, rows: local });
+        setQueriedCount({ viz, source, regions, rows: local });
         setSelectionError(null);
         return;
       }
       // Omitted observations and partially selected legacy bins require an exact source count.
-      const load = () =>
-        coordinator.query(selectionCountSQL(selectionInputSQL, regions, cellCount?.boundary), {
-          cache: false,
-          priority: Priority.High,
-          signal,
-        });
+      const load = () => viz.row(selectionCountSQL(selectionInputSQL, regions, cellCount?.boundary), signal, true);
       return withResultView(load, source.id, editor, runRemoteQuery, () => !signal.aborted).then(
-        (table) => {
+        (row) => {
           if (!signal.aborted) {
-            const rows = (cellCount?.rows ?? 0) + Number(table.toArray()[0].count);
-            setQueriedCount({ chartCache, source, regions, rows });
+            const rows = (cellCount?.rows ?? 0) + row.count;
+            setQueriedCount({ viz, source, regions, rows });
             setSelectionError(null);
           }
         },
@@ -1314,7 +1299,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       );
     },
     [
-      coordinator,
       editor,
       runRemoteQuery,
       source,
@@ -1323,7 +1307,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       selectionCurrent,
       canCountMarks,
       cellCount,
-      chartCache,
+      viz,
       exactCount,
     ]
   );

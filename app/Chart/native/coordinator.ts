@@ -9,7 +9,6 @@ import {
 } from "@uwdata/mosaic-core";
 import { isSelectQuery } from "@uwdata/mosaic-sql";
 import { ScatterCoordinates } from "./scatter-coordinates.ts";
-import type { ScatterSnapshot } from "./linked-scatter.ts";
 import type { ChartDataCache } from "./chart-data.ts";
 
 export type ExecuteArrow = (sql: string, signal: AbortSignal) => Promise<ArrowIPCBytes>;
@@ -137,7 +136,6 @@ export function createVisualizationSession(execute: ExecuteArrow) {
   const connector = new KavlaConnector(execute);
   const chartCache: ChartDataCache = new WeakMap();
   const coordinateCache = new ScatterCoordinates();
-  const scatterSnapshots = new Map<string, ScatterSnapshot>();
   const coordinator = new VisualizationCoordinator(connector, {
     logger: null,
     cache: lruCache({ maxBytes: 32 * 1024 * 1024 }),
@@ -149,11 +147,9 @@ export function createVisualizationSession(execute: ExecuteArrow) {
   return {
     coordinator,
     chartCache,
-    scatterSnapshots,
     coordinateCache,
     dispose() {
       coordinateCache.clear();
-      scatterSnapshots.clear();
       connector.dispose();
       coordinator.clear();
     },

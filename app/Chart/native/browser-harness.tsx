@@ -11,6 +11,8 @@ import { SQLResultTableUtil } from "../../SQLResultArea/SQLResultAreaUtil";
 import { KavlaArrowBindingUtil } from "../../client/KavlaArrowShapeUtil";
 import { LocalServerContext } from "../../client/localServer/LocalServerProvider";
 import type { LocalServerContextType } from "../../client/localServer/types";
+import { VizSession } from "./viz-session";
+import { createVizRuntime } from "./viz-runtime";
 import { VisualizationContext } from "./VisualizationProvider";
 import { createVisualizationSession } from "./coordinator";
 import { chartAreaValue } from "./chart-selection";
@@ -47,6 +49,7 @@ const session = createVisualizationSession(async (sql, signal) => {
   });
   return bytes;
 });
+const viz = new VizSession(createVizRuntime(session));
 const unsupported = () => {
   throw new Error("This operation is outside the headless fixture.");
 };
@@ -376,7 +379,7 @@ Object.assign(window, {
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <LocalServerContext.Provider value={data}>
-      <VisualizationContext.Provider value={session}>
+      <VisualizationContext.Provider value={viz}>
         <div style={{ position: "fixed", inset: 0 }}>
           <Tldraw
             shapeUtils={[ChartUtil, ChartDrawingUtil, SQLTextAreaUtil, SQLResultTableUtil]}

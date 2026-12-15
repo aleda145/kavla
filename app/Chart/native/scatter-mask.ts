@@ -1,7 +1,7 @@
 import type { ChartData } from "./chart-data.ts";
 import { axisCoordinateSQL, binCoordinateSQL } from "./plot-query.ts";
 import type { Axis } from "./selection.ts";
-import { quoteSqlString } from "../../src/duckdb/sql.ts";
+import { quoteSqlString } from "../../src/duckdb/quote.ts";
 
 // Occupied cells in the original density grid, before inversion. DuckDB's
 // get_bit numbers bits from the high bit of the first byte, starting at zero.
