@@ -6,7 +6,7 @@ import type { ChartSelection } from "./selection.ts";
 // Plot IDs are unique within one document session. They let the worker find
 // the exact snapshot the user saw, even when a chart is being refreshed.
 export type VizPlot = ChartData & { plotId: number };
-export type ScatterSnapshot = { data: VizPlot; revision: string; color: string | null };
+export type PlotSnapshot = { data: VizPlot; revision: string; color: string | null };
 type Load = Parameters<typeof loadChartData>;
 export type PlotRequest = {
   kind: "plot";
@@ -26,6 +26,7 @@ export type LinkInput = {
 type LinkCountInput = LinkInput & { attachedTable?: string };
 export type LinkRequest = LinkInput & {
   kind: "link";
+  chartType: "line" | "scatter";
   chartId: string;
   resize?: number;
   color: string | null;
@@ -52,7 +53,7 @@ export interface VizTransport {
 }
 
 export class VizSession {
-  readonly snapshots = new Map<string, ScatterSnapshot>();
+  readonly snapshots = new Map<string, PlotSnapshot>();
   private next = 0;
   constructor(private transport: VizTransport) {}
 

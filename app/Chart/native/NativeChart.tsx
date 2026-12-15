@@ -62,7 +62,7 @@ import { queryActionButtonClass } from "../../SQLTextArea/SQLTextAreaActionBar";
 import { SQL_RESULT_BUTTON_CLASS } from "../../SQLResultArea/sql-result-area-styles";
 import { setSQLResultSort } from "../../SQLResultArea/sql-result-sorting";
 import { executeSQLShape } from "../../SQLTextArea/executeSQLShape";
-import { ElapsedTime } from "../../util/ElapsedTime";
+import { ElapsedTime, useDelayedRunning } from "../../util/ElapsedTime";
 import { toValidSqlName } from "../../util/sql";
 import { getUniqueName } from "../../util/getUniqueName";
 import { createLinkedQuery } from "../../SQLTextArea/createLinkedQuery";
@@ -129,8 +129,8 @@ import {
 import {
   chartSelectionInput,
   hasChartQueryDrafts,
-  linkedScatterSource,
-  savedScatterSource,
+  linkedPlotSource,
+  savedPlotSource,
   scatterSource,
   type LinkedPlot,
 } from "./source";
@@ -481,7 +481,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   // Share only the current overview. A zoom, draft drag or pending SQL
   // preview must never become the input to another chart.
   useLayoutEffect(() => {
-    if (!source || !plotReady || fullPlot?.kind !== "scatter" || fullPlot.approximate) return;
+    if (!source || !plotReady || !fullPlot || fullPlot.kind === "bar" || fullPlot.approximate) return;
     const snapshot = { data: fullPlot, revision: source.revision, color: shape.props.color };
     viz.snapshots.set(shape.id, snapshot);
     return () => {
@@ -495,13 +495,13 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       if (resizing || plotReady) return;
       if (!source || !hasAxes) {
         setLinkedPreview(null);
-        if (source !== null || !hasAxes || kind !== "scatter") {
+        if (source !== null || !hasAxes || kind === "bar") {
           setLoaded(null);
           return;
         }
         // While SQL is running a candidate is visual only. The next request
         // validates it against the executed SQL before publishing it.
-        return linkedScatterSource(editor, viz, shape, queryWidth, queryHeight, signal).then(
+        return linkedPlotSource(editor, viz, shape, queryWidth, queryHeight, signal).then(
           (result) => {
             if (result && !signal.aborted) setLinkedPreview({ result, settings, viz });
           },
@@ -511,8 +511,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         );
       }
       return (async () => {
-        if (kind === "scatter" && xKind !== "category") {
-          const result = await linkedScatterSource(
+        if (kind !== "bar" && xKind !== "category") {
+          const result = await linkedPlotSource(
             editor,
             viz,
             shape,
@@ -536,14 +536,13 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           }
         }
         setPlotStatus({ startTime: Date.now() });
-        const scatter =
-          kind === "scatter" && shape.props.limit === null ? savedScatterSource(editor, source.id) : undefined;
+        const reuse = kind !== "bar" && shape.props.limit === null ? savedPlotSource(editor, source.id) : undefined;
         const load = () =>
           viz.load(
             {
               kind: "plot",
               chartId: shape.id,
-              source: { ...source, ...scatter },
+              source: { ...source, ...reuse },
               props: shape.props,
               options: { xLog, yLog, width: queryWidth, height: queryHeight },
               resize: fullPlot?.plotId,
@@ -609,8 +608,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
               height: queryHeight,
               viewport: { ...zoomAxes(fullPlot, view), groups: fullPlot.groups },
             },
-            zoom:
-              fullPlot.kind === "scatter" ? { full: fullPlot.plotId, view, previous: refined?.data.plotId } : undefined,
+            zoom: fullPlot.kind !== "bar" ? { full: fullPlot.plotId, view, previous: refined?.data.plotId } : undefined,
           },
           signal
         );
@@ -634,7 +632,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }, [zoomed, refined]);
   // Keep the canvas mounted across SQL start and the preview effect. Only
   // fullPlot can publish a snapshot, rebind a drawing or enable interaction.
-  const previous = kind === "scatter" && loaded?.viz === viz && loaded.settings === settings ? loaded.data : undefined;
+  const previous = kind !== "bar" && loaded?.viz === viz && loaded.settings === settings ? loaded.data : undefined;
   const provisional =
     !fullPlot && source !== undefined && !plotCancelled && !error ? (candidate?.plot ?? previous) : undefined;
   const currentPlot = useMemo(
@@ -867,7 +865,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const hoveredSelection = slice?.choices.find((choice) => choice.label === hoveredSide)?.selection;
   // The outline lives in plot coordinates even while its source rows change.
   // Only confirmed selections are available for editing and counting.
-  const pendingDrawings = !selectionCurrent && drawingsMatch && kind === "scatter" && Boolean(provisional || canSelect);
+  const pendingDrawings = !selectionCurrent && drawingsMatch && kind !== "bar" && Boolean(provisional || canSelect);
   const projected = useMemo(() => {
     if ((!selectionCurrent && !pendingDrawings) || !currentPlot) return [];
     return zoomed ? regions.map((r) => projectDrawing(r, view, currentPlot)) : regions;
@@ -1283,8 +1281,16 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         setSelectionError(null);
         return;
       }
-      // Omitted observations and partially selected legacy bins require an exact source count.
-      const load = () => viz.row(selectionCountSQL(selectionInputSQL, regions, cellCount?.boundary), signal, true);
+      const load = async () => {
+        if (fullPlot?.kind === "line") {
+          const count = await viz.linkCount(
+            { parent: shape.id, plotId: fullPlot.plotId, relation: chartRows.selected, regions },
+            signal
+          );
+          if (count !== undefined) return { count };
+        }
+        return viz.row(selectionCountSQL(selectionInputSQL, regions, cellCount?.boundary), signal, true);
+      };
       return withResultView(load, source.id, editor, runRemoteQuery, () => !signal.aborted).then(
         (row) => {
           if (!signal.aborted) {
@@ -1307,6 +1313,9 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       selectionCurrent,
       canCountMarks,
       cellCount,
+      fullPlot,
+      shape.id,
+      chartRows.selected,
       viz,
       exactCount,
     ]
@@ -1423,7 +1432,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     else cancelPlot();
   }
   const startTime = plotStatus && !plotCancelled ? plotStatus.startTime : refiningSince;
-  const plotControls = visible && (plotCancelled || startTime !== null) && (
+  const showProgress = useDelayedRunning(startTime);
+  const plotControls = visible && (plotCancelled || showProgress) && (
     <div
       className="kavla-chart__plot-controls"
       onPointerDown={stopControlPointerDown}

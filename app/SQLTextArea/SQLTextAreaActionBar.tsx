@@ -1,5 +1,6 @@
 import { BarChart3, Eye, EyeOff, Play, Search, Square } from "lucide-react";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
+import { useDelayedRunning } from "../util/ElapsedTime";
 
 const buttonBaseClass =
   "h-9 px-3 border-2 border-black text-black font-bold text-xs flex items-center justify-center gap-2 rounded cursor-pointer transition-all active:translate-y-[1px]";
@@ -34,6 +35,9 @@ export function SQLTextAreaActionBar({
   onRun,
   onToggleTable,
 }: SQLTextAreaActionBarProps) {
+  const started = shape.meta.selectedAreaChartId && shape.props.isRunning ? shape.props.queryStartTime : null;
+  const showProgress = useDelayedRunning(started);
+  const running = shape.props.isRunning && (started === null || showProgress);
   const runOrCancel = () => {
     if (shape.props.isRunning) {
       onCancel();
@@ -133,14 +137,14 @@ export function SQLTextAreaActionBar({
         style={{
           width: "100%",
           touchAction: "none",
-          opacity: shape.props.isRunning && !isRemoteRunning ? 0.5 : 1,
-          cursor: shape.props.isRunning && !isRemoteRunning ? "not-allowed" : "pointer",
+          opacity: running && !isRemoteRunning ? 0.5 : 1,
+          cursor: running && !isRemoteRunning ? "not-allowed" : "pointer",
         }}
-        disabled={shape.props.isRunning && !isRemoteRunning}
-        aria-label={shape.props.isRunning ? "Cancel Query" : "Run Query"}
-        title={shape.props.isRunning ? (isRemoteRunning ? "Cancel Query" : "Query is running locally") : "Run Query"}
+        disabled={shape.props.isRunning && (!running || !isRemoteRunning)}
+        aria-label={running ? "Cancel Query" : "Run Query"}
+        title={running ? (isRemoteRunning ? "Cancel Query" : "Query is running locally") : "Run Query"}
       >
-        {shape.props.isRunning ? (
+        {running ? (
           isRemoteRunning ? (
             <>
               <Square size={16} /> <span className="kavla-control-label">Stop</span>
