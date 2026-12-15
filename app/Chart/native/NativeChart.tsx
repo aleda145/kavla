@@ -1338,7 +1338,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       const { id, text } = createDrawingQuery(chartRows.clustered);
       const controller = new AbortController();
       branchController.current = controller;
-      const result = await executeSQLShape(editor, data, id, text, controller.signal, { createMissingKnobs: false });
+      const result = await executeSQLShape(editor, data, id, text, controller.signal, {
+        createMissingKnobs: false,
+        chartSession: viz,
+      });
       if (!result.success) throw new Error(result.error ?? "The grouped query failed.");
     } catch (error) {
       setSelectionError(message(error));

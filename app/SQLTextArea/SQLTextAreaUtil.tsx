@@ -48,6 +48,8 @@ import { useBizMode } from "../client/canvas/bizMode";
 import { SQLQueryEstimate } from "./SQLQueryEstimate";
 import { getSelectedAreaSource } from "./selected-area";
 import type { ChartShape } from "../Chart/chart-shape-types";
+import { chartQueryResult } from "../Chart/native/source";
+import { useVisualizationSession } from "../Chart/native/VisualizationProvider";
 import type { QueryScan } from "../client/localServer/types";
 
 export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
@@ -114,6 +116,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
   }
 
   component(shape: SQLTextAreaShape) {
+    const viz = useVisualizationSession();
     const bizMode = useBizMode(this.editor, shape.id);
     const { addToast } = useToasts();
     const { updateSourceName, runRemoteQuery, cancelRemoteQuery } = useData();
@@ -279,6 +282,10 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
         {
           const result = await runRemoteQuery({
             ...lastQueryResult.execution,
+            getChartResult:
+              area && !lastQueryResult.hasBigQuery
+                ? (signal) => chartQueryResult(this.editor, viz, shape.id, sqlText, dagWalk.plan, signal)
+                : undefined,
             shapeId: shape.id,
             queryName: shape.props.name,
             onFirstPage: () => {

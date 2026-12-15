@@ -1507,7 +1507,6 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 	var sendPage session.SendFirstPage
 	streaming := r.Header.Get("Accept") == "application/x-ndjson"
 	pageSent := false
-	totalSource := "COUNT(*)"
 	metadataStarted := started
 	if streaming {
 		sendPage = func(schema []session.ResultColumn, page array.RecordReader) (int64, error) {
@@ -1525,9 +1524,6 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 			}
 			if err == nil {
 				s.logCLIOutput("%sFirst page finished in %s, %d rows, %d bytes sent", compute.QueryLogPrefix(ctx), time.Since(started).Round(time.Millisecond), rows, payload.bytes)
-			}
-			if rows < session.FirstPageSize {
-				totalSource = "first page"
 			}
 			metadataStarted = time.Now()
 			return rows, err
@@ -1564,7 +1560,7 @@ func (s *Server) handleQuery(w http.ResponseWriter, r *http.Request) {
 		s.logCLIOutput("%sQuery metadata interrupted after %s (%d bytes sent)", compute.QueryLogPrefix(ctx), elapsed, size)
 		return
 	}
-	s.logCLIOutput("%sResult metadata sent in %s (%d total rows from %s, %d bytes)", compute.QueryLogPrefix(ctx), elapsed, result.RowCount, totalSource, size)
+	s.logCLIOutput("%sResult metadata sent in %s (%d total rows from %s, %d bytes)", compute.QueryLogPrefix(ctx), elapsed, result.RowCount, result.RowCountSource, size)
 }
 
 func resultPageInteger(r *http.Request, name string, defaultValue int) (int, error) {

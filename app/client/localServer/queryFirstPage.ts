@@ -17,7 +17,9 @@ interface FirstPage {
 export const queryFirstPages = atom("query first pages", new Map<string, FirstPage>());
 
 export function setQueryFirstPage(id: string, page?: FirstPage) {
-  const pages = new Map(queryFirstPages.get());
+  const current = queryFirstPages.get();
+  if (current.get(id) === page) return;
+  const pages = new Map(current);
   if (page) pages.set(id, page);
   else pages.delete(id);
   queryFirstPages.set(pages);

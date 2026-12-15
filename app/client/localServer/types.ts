@@ -23,6 +23,7 @@ export interface RunRemoteQueryPayload {
   sourceNative?: boolean;
   transient?: boolean;
   includeSampleRows?: boolean;
+  getChartResult?: (signal: AbortSignal) => Promise<{ rowCount: number; needsFirstPage: boolean } | undefined>;
   onFirstPage?: () => void;
   restore?: boolean;
 }

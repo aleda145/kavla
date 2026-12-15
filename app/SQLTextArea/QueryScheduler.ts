@@ -2,6 +2,7 @@ import { useEffect, useRef } from "react";
 import { useEditor, useValue, type TLShapeId } from "tldraw";
 import { useData } from "../client/useLocalServer";
 import { createChartSelectionRuntime } from "../Chart/native/ChartSelectionRuntime";
+import { useVisualizationSession } from "../Chart/native/VisualizationProvider";
 import { createKnobRuntime } from "../Knob/KnobRuntime";
 import { isBizMode } from "../client/canvas/bizMode";
 import { executeSQLShape } from "./executeSQLShape";
@@ -15,6 +16,9 @@ export function QueryScheduler() {
   const data = useData();
   const dataRef = useRef(data);
   dataRef.current = data;
+  const viz = useVisualizationSession();
+  const vizRef = useRef(viz);
+  vizRef.current = viz;
   const pageId = useValue("Query scheduler page", () => editor.getCurrentPageId(), [editor]);
   const readonly = useValue("Query scheduler readonly", () => editor.getInstanceState().isReadonly, [editor]);
 
@@ -96,6 +100,7 @@ export function QueryScheduler() {
         const history = input === "area" ? "ignore" : undefined;
         void executeSQLShape(editor, dataRef.current, id, query.props.text, controller.signal, {
           createMissingKnobs: false,
+          chartSession: input === "area" ? vizRef.current : undefined,
           history,
         })
           .catch((error: unknown) => {

@@ -2,7 +2,8 @@ import { Priority } from "@uwdata/mosaic-core";
 import { loadChartData, scatterGrid, type ChartData } from "./chart-data.ts";
 import { scatterZoom } from "./chart-zoom.ts";
 import type { createVisualizationSession } from "./coordinator.ts";
-import { linkedScatter } from "./linked-scatter.ts";
+import { linkedRowCount, linkedScatter } from "./linked-scatter.ts";
+import { readOnlyTable } from "./scatter-plot.ts";
 import type { PlotRequest, VizTransport } from "./viz-session.ts";
 
 // Keep at most the last overview and zoom detail per mounted scatter. The
@@ -34,6 +35,18 @@ export function createVizRuntime(session: ReturnType<typeof createVisualizationS
 
   return {
     async run(id, task, signal) {
+      if (task.kind === "linkCount") {
+        const parent = overviews.get(task.parent);
+        if (parent?.id !== task.plotId) return { count: undefined };
+        const count = linkedRowCount(parent.data, task.relation, task.regions);
+        if (count !== undefined && task.attachedTable) {
+          // Mosaic caches the catalog check across selections in this session.
+          const axes = { x: parent.data.x.field, y: parent.data.y.field };
+          const table = await readOnlyTable((sql) => coordinator.queryPlot(sql, signal), task.attachedTable, axes);
+          if (!table || overviews.get(task.parent) !== parent) return { count: undefined };
+        }
+        return { count };
+      }
       if (task.kind === "row") {
         const table = task.live
           ? await coordinator.query(task.sql, { cache: false, priority: Priority.High, signal })

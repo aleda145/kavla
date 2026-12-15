@@ -197,7 +197,12 @@ function snapshotPlot(p: PlotInput) {
 }
 
 // A pass-through shape can still refer to a volatile view or a generated column.
-async function readOnlyTable(query: ChartQuery, table: string, resultSQL: string, axes: { x: string; y: string }) {
+export async function readOnlyTable(
+  query: ChartQuery,
+  table: string,
+  axes: { x: string; y: string },
+  resultSQL?: string
+) {
   const parts = table.split(".");
   const [database, schema, name] = parts.length === 2 ? [parts[0], "main", parts[1]] : parts;
   const x = quoteSqlString(axes.x);
@@ -211,7 +216,7 @@ async function readOnlyTable(query: ChartQuery, table: string, resultSQL: string
     WHERE d.readonly AND d.type = 'duckdb' AND t.database_name = ${quoteSqlString(database)}
       AND t.schema_name = ${quoteSqlString(schema)} AND t.table_name = ${quoteSqlString(name)}
       AND t.sql NOT ILIKE '%GENERATED%' AND c.column_name IN (${x}, ${y})
-    UNION ALL (SELECT NULL, NULL FROM (${resultSQL}) result_view LIMIT 0)`;
+    ${resultSQL ? `UNION ALL (SELECT NULL, NULL FROM (${resultSQL}) result_view LIMIT 0)` : ""}`;
   const catalog = (await query(Query.from(verbatim(`(${check}) AS chart_source`)).select("*"))).get(0);
   if (typeof catalog.x_type !== "string" || typeof catalog.y_type !== "string") return null;
   return {
@@ -291,7 +296,7 @@ export async function scatterPlot(
   }
   const tableName = typeof table === "string" ? table : table?.table;
   const physical =
-    tableName && p.xKind !== "category" && !p.viewport ? await readOnlyTable(query, tableName, p.source, axes) : null;
+    tableName && p.xKind !== "category" && !p.viewport ? await readOnlyTable(query, tableName, axes, p.source) : null;
   if (!physical) {
     const plot = snapshotPlot(p);
     const table = await query(plot);
