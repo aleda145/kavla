@@ -81,6 +81,7 @@ export async function loadChartData(
     revision?: string;
     rowCount?: number;
     scatterTable?: ScatterTable;
+    scatterSelection?: boolean;
     schema: { name: string; type: string }[];
   },
   props: ChartShape["props"],
@@ -152,16 +153,16 @@ export async function loadChartData(
   // source values. DECIMAL, BIGINT, text and time need the original strings.
   const numericLabel = /^(DOUBLE|U?(TINYINT|SMALLINT|INTEGER))$/i;
   const pointLabels = numericLabel.test(xType) && numericLabel.test(yType);
-  // Only verified local pass-through inputs can supply a reusable row cache.
+  // Only verified local reads and their selection results can supply a reusable row cache.
   // Large sources, samples and arbitrary SQL stay on the DuckDB grid path.
   if (
     kind === "scatter" &&
     options.coordinateCache &&
-    source.scatterTable &&
+    (source.scatterTable || source.scatterSelection) &&
     !options.viewport &&
     props.limit === null &&
     !props.color &&
-    xKind === "number" &&
+    xKind !== "category" &&
     !xLog &&
     !yLog &&
     !includeZero &&
@@ -174,9 +175,9 @@ export async function loadChartData(
       query,
       options.coordinateCache,
       input.source,
-      rawX,
+      valueX,
       rawY,
-      { x: props.x, y: yField },
+      { x: props.x, y: yField, xKind },
       { columns, rows },
       pointLabels
     );

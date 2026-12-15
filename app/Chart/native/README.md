@@ -31,11 +31,11 @@ Scatter charts reuse data automatically. A settled plot has the same point or de
 
 ### Choosing what to load
 
-- **Up to 200,000 source rows.** For an uncolored scatter with linear numeric axes, automatic bounds and no row limit, the chart can request just X and Y as doubles. The source must be an unsampled local DuckDB table reached through a verified chain of `SELECT *` queries, optionally with simple filters. The recorded count is a planning hint. A guard row at 200,001 makes an unexpectedly large result fall back to the normal plot query without displaying a truncated chart.
+- **Up to 1,000,000 result rows.** An uncolored scatter with linear axes, automatic bounds and no row limit can request just X and Y as doubles. Time on X uses epoch milliseconds. The source must trace back to an unsampled local DuckDB source through a verified chain of `SELECT *` queries, simple filters or chart selections. The recorded count is a planning hint. A guard row at 1,000,001 makes an unexpectedly large result fall back to the normal plot query without displaying a truncated chart.
 - **Larger or ineligible sources.** DuckDB computes the display grid directly for dense plots. Each axis uses roughly one bin per four pixels, capped at 256 bins. A cell holds the count, observed coordinate extrema and optional color counts. Initial loads do not precompute finer zoom levels. A small selection on a very large input can therefore require a fresh query to show detail.
 - **Points versus bins.** More than 10,000 valid observations in the requested view produce density bins. At or below that threshold, the chart shows individual points. Local point labels require both fields to be `DOUBLE` or integer types up to 32 bits. Their text uses JavaScript number formatting, which can differ from DuckDB. Other types request the original labels from DuckDB. Invalid coordinate pairs count toward excluded rows.
 
-Caching coordinates trades a potentially larger first transfer for local resize, zoom and linked plots. For example, 140,000 valid rows take about 2.14 MiB for the two coordinate arrays. The chart can bin a London selection from those rows at the new chart's resolution, even if the country overview has only a few bins over London.
+Caching coordinates trades a potentially larger first transfer for local resize, zoom and linked plots. One million valid rows take about 15.26 MiB for the two coordinate arrays. The worker requests only the axes of a chart being loaded. For example, a 500,000-row selection from a 180-million-row parent can cache its own coordinates when a downstream scatter needs fresh detail. The parent stays binned. Different axis pairs require their own query.
 
 ### Reuse and refinement
 
@@ -62,7 +62,7 @@ The CLI logs the source of the total as `chart`, `first page` or `COUNT(*)`. A S
 | Data | Lookup and lifetime | Budget |
 | --- | --- | --- |
 | Mosaic Arrow results | Identical SQL shares in-flight work. Completed tables use the SQL text including the source revision. | 32 MiB, least recently used first |
-| Scatter coordinates | Weak keys associate decoded tables and plots with arrays. Resizes share arrays. Linked subsets get their own arrays. | 16 MiB, least recently used first. Two 64-bit values per valid row plus one optional byte for the cluster ID. Minimum charge of 1 KiB per entry. |
+| Scatter coordinates | Weak keys associate decoded tables and plots with arrays. Resizes share arrays. Linked subsets get their own arrays. | 64 MiB per document, least recently used first. Two 64-bit values per valid row plus one optional byte for the cluster ID. Minimum charge of 1 KiB per entry. |
 | Processed marks and current overviews | A weak map reuses marks when the Arrow table, chart settings, axes and statistics match. Mounted charts retain their current plot. Only confirmed overviews are registered for linked reuse. | Separate from both byte budgets. Evicting coordinates leaves displayed marks usable. |
 | Drawing membership | [Scatter enclosures](scatter-enclosure.ts) reuse the selected marks and ranges for a drawing ID when the marks, outline, holes and inversion match. Changing the outline replaces its entry. | Up to 32 drawings per mark array. Entries can be collected with the marks. |
 

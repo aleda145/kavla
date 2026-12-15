@@ -6,7 +6,7 @@ import { domain, pointBudget } from "./planner.ts";
 import { colorLimit } from "./plot-query.ts";
 import type { Axis } from "./selection.ts";
 
-export const coordinateLimit = 200_000;
+export const coordinateLimit = 1_000_000;
 type CoordinateTable = Awaited<ReturnType<ChartQuery>>;
 type Coordinates = {
   x: Float64Array;
@@ -19,7 +19,7 @@ type Coordinates = {
 // A live chart keeps its marks when the session evicts the underlying rows.
 // Don't retain chart objects or their drawings through the coordinate cache.
 export class ScatterCoordinates {
-  private cache = lruCache({ maxBytes: 16 * 1024 * 1024 });
+  private cache = lruCache({ maxBytes: 64 * 1024 * 1024 });
   private keys = new WeakMap<ChartData | CoordinateTable, string>();
   private next = 0;
 
@@ -141,7 +141,7 @@ function density(coords: Coordinates, x: Axis, y: Axis, grid: Grid, groups: Colo
 function overview(
   cache: ScatterCoordinates,
   coords: Coordinates,
-  fields: { x: string; y: string },
+  fields: { x: string; y: string; xKind: "number" | "time" },
   grid: Grid,
   excluded: number,
   sql: string,
@@ -175,7 +175,7 @@ function overview(
     ...(reduced ? density(coords, x, y, grid, groups) : points(coords, [xmin, xmax], [ymin, ymax])),
     plan: { ...grid, mode: reduced ? "density" : "points", sql },
     kind: "scatter",
-    xKind: "number",
+    xKind: fields.xKind,
     reduced,
     stacked: false,
     categories: [],
@@ -191,14 +191,14 @@ export async function loadScatterCoordinates(
   query: ChartQuery,
   cache: ScatterCoordinates,
   source: string,
-  rawX: string,
+  valueX: string,
   rawY: string,
-  fields: { x: string; y: string },
+  fields: { x: string; y: string; xKind: "number" | "time" },
   grid: Grid,
   pointLabels: boolean
 ) {
   const sql = Query.from(
-    verbatim(`(SELECT coalesce(TRY_CAST(${rawX} AS DOUBLE), 'NaN'::DOUBLE) AS vx,
+    verbatim(`(SELECT coalesce(CAST(${valueX} AS DOUBLE), 'NaN'::DOUBLE) AS vx,
     coalesce(TRY_CAST(${rawY} AS DOUBLE), 'NaN'::DOUBLE) AS vy
     FROM (${source}) s LIMIT ${coordinateLimit + 1}) AS scatter_coordinates`)
   ).select("*");
@@ -211,6 +211,8 @@ export async function loadScatterCoordinates(
   // Arrow vectors can share their storage with other charts. Never mutate them.
   let valid = 0;
   for (let i = 0; i < x.length; i++) if (Number.isFinite(x[i]) && Number.isFinite(y[i])) valid++;
+  // Keep the decoded arrays directly when there are no invalid pairs to remove.
+  if (valid === x.length) return overview(cache, { x, y, pointLabels }, fields, grid, 0, String(sql), table);
   const coords = { x: new Float64Array(valid), y: new Float64Array(valid), pointLabels };
   let j = 0;
   for (let i = 0; i < x.length; i++) {
@@ -254,7 +256,7 @@ export function linkedCoordinates(
   excluded: number
 ) {
   const source = cache.get(data);
-  if (!source || (color && !labelColor && !source.colors)) return;
+  if (!source || data.xKind === "category" || (color && !labelColor && !source.colors)) return;
   const { columns, rows } = data.plan;
   const sparse = data.plan.mode === "points";
   const selected = new Uint8Array(sparse ? data.marks.length : columns * rows);
@@ -295,7 +297,7 @@ export function linkedCoordinates(
   return overview(
     cache,
     { x, y, pointLabels: source.pointLabels, colors: ids && { ids, labels } },
-    { x: data.x.field, y: data.y.field },
+    { x: data.x.field, y: data.y.field, xKind: data.xKind },
     grid,
     excluded,
     ""
