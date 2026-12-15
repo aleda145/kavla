@@ -64,10 +64,60 @@ function layerByte({ mask, exclude }: Layer, byteIndex: number) {
   return exclude ? byte ^ 255 : byte;
 }
 
+// Enclose whole cells, including their edges. The mask still decides membership.
+function maskExtent(layer: Layer) {
+  const { columns, rows } = layer.mask;
+  let left = columns,
+    right = 0,
+    bottom = rows,
+    top = 0;
+  for (let start = 0; start < columns * rows; start += 8) {
+    const byte = layerByte(layer, start / 8);
+    if (!byte) continue;
+    for (let k = 0; k < 8 && start + k < columns * rows; k++) {
+      if (!(byte & (128 >> k))) continue;
+      const x = (start + k) % columns;
+      const y = Math.floor((start + k) / columns);
+      left = Math.min(left, x);
+      right = Math.max(right, x + 1);
+      bottom = Math.min(bottom, y);
+      top = Math.max(top, y + 1);
+    }
+  }
+  return { left, right, bottom, top };
+}
+
+function axisFilter(axis: Axis, field: string, start: number, end: number, size: number, timestamp?: string) {
+  if (axis.type !== "linear" || (start === 0 && end === size)) return;
+  const [lo, hi] = axis.domain;
+  const span = hi - lo;
+  if (!(span > 0) || !Number.isFinite(span)) return;
+  // Allow for rounding in both DuckDB's normalization and its inverse here.
+  const pad = 16 * (Number.EPSILON * Math.max(Math.abs(lo), Math.abs(hi)) + Number.MIN_VALUE);
+  const min = lo + span * (start / size) - pad;
+  const max = lo + span * (end / size) + pad;
+  if (!Number.isFinite(min) || !Number.isFinite(max)) return;
+  if (timestamp) {
+    // Keep epoch_ms off the column so DuckDB can prune timestamp row groups.
+    // The mask truncates to milliseconds, including values before 1970.
+    const from = Math.floor(min) - 1;
+    const to = Math.ceil(max) + 1;
+    if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)) return;
+    return `TRY_CAST(${timestamp} AS TIMESTAMP) BETWEEN epoch_ms(${from}::BIGINT) AND epoch_ms(${to}::BIGINT)`;
+  }
+  return `${field} BETWEEN '${min}'::DOUBLE AND '${max}'::DOUBLE`;
+}
+
 // Combine matching grids once per query, so DuckDB calculates one cell per row.
 // Inversion only applies to valid observations within the original chart.
-export function maskPredicate(layers: Layer[], cell: string, domain: string) {
-  let bits = layers[0].mask.bits;
+export function maskPredicate(
+  layers: Layer[],
+  cell: string,
+  domain: string,
+  filter?: { x: Axis; y: Axis; vx: string; vy: string; timestamp?: string }
+) {
+  const grid = layers[0].mask;
+  let bits = grid.bits;
   if (layers.length > 1) {
     const union = new Uint8Array(bits.length / 2);
     for (const layer of layers) {
@@ -76,7 +126,16 @@ export function maskPredicate(layers: Layer[], cell: string, domain: string) {
     bits = encode(union);
   }
   const target = layers.length === 1 && layers[0].exclude ? 0 : 1;
-  return `(CASE WHEN ${domain} THEN get_bit(from_hex(${quoteSqlString(bits)})::BIT, ${cell}) = ${target} ELSE FALSE END)`;
+  const exact = `(CASE WHEN ${domain} THEN get_bit(from_hex(${quoteSqlString(bits)})::BIT, ${cell}) = ${target} ELSE FALSE END)`;
+  if (!filter) return exact;
+  const { x, y, vx, vy, timestamp } = filter;
+  const { left, right, bottom, top } = maskExtent({ mask: { ...grid, bits }, exclude: target === 0 });
+  if (!right) return "FALSE";
+  const filters = [
+    axisFilter(x, vx, left, right, grid.columns, timestamp),
+    axisFilter(y, vy, bottom, top, grid.rows),
+  ].filter(Boolean);
+  return filters.length ? `(${filters.join(" AND ")} AND ${exact})` : exact;
 }
 
 // DuckDB indexes ASCII strings in constant time. Use @ for no match (list
