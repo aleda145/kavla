@@ -1,10 +1,11 @@
 import { createContext, useContext, useEffect, useMemo, type ReactNode } from "react";
 import { useValue } from "tldraw";
-import { backendRequest, backendRevision, withBackendActivity } from "../../client/backendCompute";
-import { editorToken, useCanvasConnection } from "../../client/canvasConnection";
-import { createVisualizationSession } from "./coordinator";
+import { backendRevision, withBackendActivity } from "../../client/backendCompute";
+import { canvasApiURL, editorToken, useCanvasConnection } from "../../client/canvasConnection";
+import { createWorkerTransport } from "./viz-client";
+import { VizSession } from "./viz-session";
 
-export const VisualizationContext = createContext<ReturnType<typeof createVisualizationSession> | null>(null);
+export const VisualizationContext = createContext<VizSession | null>(null);
 
 export function VisualizationProvider({ children, documentId }: { children: ReactNode; documentId: string | null }) {
   const revision = useValue("visualization backend revision", () => backendRevision.get(), []);
@@ -15,20 +16,8 @@ export function VisualizationProvider({ children, documentId }: { children: Reac
   const session = useMemo(
     () => ({
       mounts: 0,
-      ...createVisualizationSession((sql, signal) =>
-        withBackendActivity(async () => {
-          const response = await backendRequest("/api/session/compute", {
-            method: "POST",
-            headers: { "Content-Type": "application/json", Accept: "application/vnd.apache.arrow.stream" },
-            body: JSON.stringify({ sql, chart: true }),
-            signal,
-          });
-          if (!response.headers.get("Content-Type")?.includes("application/vnd.apache.arrow"))
-            throw new Error(
-              "Visualization compute must return Arrow IPC. A Parquet or truncated result cannot be used."
-            );
-          return new Uint8Array(await response.arrayBuffer());
-        })
+      viz: new VizSession(
+        createWorkerTransport({ url: canvasApiURL("/api/session/compute"), documentId, token }, withBackendActivity)
       ),
     }),
     [documentId, revision, connection.status, token]
@@ -39,11 +28,11 @@ export function VisualizationProvider({ children, documentId }: { children: Reac
       session.mounts--;
       // React StrictMode immediately reacquires the same resource.
       queueMicrotask(() => {
-        if (!session.mounts) session.dispose();
+        if (!session.mounts) session.viz.dispose();
       });
     };
   }, [session]);
-  return <VisualizationContext.Provider value={session}>{children}</VisualizationContext.Provider>;
+  return <VisualizationContext.Provider value={session.viz}>{children}</VisualizationContext.Provider>;
 }
 
 export function useVisualizationSession() {

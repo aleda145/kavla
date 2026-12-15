@@ -7,13 +7,6 @@ import { linkedCoordinates, type ScatterCoordinates } from "./scatter-coordinate
 import { matchingScatterMembership } from "./scatter-enclosure.ts";
 import { normalize, type Axis, type ChartSelection } from "./selection.ts";
 
-export type ScatterSnapshot = {
-  data: ChartData;
-  revision: string;
-  color: string | null;
-  coordinateCache: ScatterCoordinates;
-};
-
 const bin = (fraction: number, size: number) => Math.min(size - 1, Math.max(0, Math.floor(fraction * size)));
 
 // The SQL relation selects whole cells. A changed grid, a zoomed drawing or

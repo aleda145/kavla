@@ -55,6 +55,19 @@ export class ScatterCoordinates {
 
 type Grid = { columns: number; rows: number };
 
+export function coordinatePoint(x: number, y: number, vx: number, vy: number, group: string | null): Mark {
+  return {
+    x,
+    y,
+    xValue: String(vx),
+    yValue: String(vy),
+    bounds: [vx, vx, vy, vy],
+    count: 1,
+    group,
+    colorValue: group,
+  };
+}
+
 // Iterate in source order. Two points in the same display bin may be on
 // opposite sides of a drawing, so each needs its own bounds and identity.
 function points(coords: Coordinates, [left, right]: number[], [bottom, top]: number[], visible?: number[]) {
@@ -65,18 +78,11 @@ function points(coords: Coordinates, [left, right]: number[], [bottom, top]: num
     const vx = coords.x[i];
     const vy = coords.y[i];
     const group = coords.colors?.labels[coords.colors.ids[i]] ?? null;
-    marks.push({
-      x: left === right ? 0.5 : (vx - left) / (right - left),
-      y: bottom === top ? 0.5 : (vy - bottom) / (top - bottom),
-      xValue: String(vx),
-      yValue: String(vy),
-      bounds: [vx, vx, vy, vy],
-      count: 1,
-      group,
-      colorValue: group,
-    });
+    const x = left === right ? 0.5 : (vx - left) / (right - left);
+    const y = bottom === top ? 0.5 : (vy - bottom) / (top - bottom);
+    marks.push(coordinatePoint(x, y, vx, vy, group));
   }
-  return { marks, inView: marks.length };
+  return { marks, inView: marks.length, numericPoints: true };
 }
 
 // Same linear normalization, floor and clamped upper endpoint as scatterCellSQL.

@@ -1,4 +1,4 @@
-import { quoteSqlString } from "../../src/duckdb/sql.ts";
+import { quoteSqlString } from "../../src/duckdb/quote.ts";
 import { barAggregations, type BarAggregation } from "../chart-shape-types.ts";
 import { maskCluster, maskPredicate, scatterCellSQL, validScatterMask, type ScatterMask } from "./scatter-mask.ts";
 

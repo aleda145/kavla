@@ -1,3 +1,4 @@
+import { fetchSession, requireBackendResponse } from "./backendHTTP";
 import { tableFromIPC } from "apache-arrow";
 import { atom } from "tldraw";
 import { canvasApiURL, editorToken } from "./canvasConnection";
@@ -11,24 +12,8 @@ export function setBackendDocument(id: string | null): void {
 }
 const pendingRequests = new Set<Promise<Response>>();
 export function sessionFetch(path: string, init?: RequestInit): Promise<Response> {
-  const headers = new Headers(init?.headers);
-  if (documentId) headers.set("X-Kavla-Document-ID", documentId);
-  const token = editorToken();
-  if (token) headers.set("X-Kavla-Editor", token);
-  const method = init?.method?.toUpperCase() ?? "GET";
   const navigation = path === "/api/session/load-path" || path === "/api/session/new";
-  if (method !== "GET" && !navigation && !token) {
-    return Promise.reject(
-      new Error("This tab is not connected as the canvas editor. Reconnect before making changes.")
-    );
-  }
-  const request = fetch(canvasApiURL(path), { credentials: "same-origin", ...init, headers }).catch(
-    (error: unknown) => {
-      if (error instanceof TypeError)
-        throw new Error("Cannot reach the Kavla backend. Reconnect to the server and try again.");
-      throw error;
-    }
-  );
+  const request = fetchSession(canvasApiURL(path), init, documentId, editorToken(), navigation);
   pendingRequests.add(request);
   void request.then(
     () => pendingRequests.delete(request),
@@ -62,17 +47,7 @@ export async function withBackendActivity<T>(operation: () => Promise<T>): Promi
 
 export async function backendRequest(path: string, init?: RequestInit): Promise<Response> {
   const response = await sessionFetch(path, init);
-  if (!response.ok) {
-    const body = await response.text();
-    let message = body;
-    try {
-      message = (JSON.parse(body) as { error?: string }).error || body;
-    } catch {
-      /* Plain-text API error. */
-    }
-    throw new Error(message || `Kavla server request failed (${response.status})`);
-  }
-  return response;
+  return requireBackendResponse(response);
 }
 
 export async function computeRows(sql: string, signal?: AbortSignal): Promise<Record<string, unknown>[]> {

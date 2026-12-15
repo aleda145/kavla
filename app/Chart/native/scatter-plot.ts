@@ -1,7 +1,7 @@
 import { Query, bin2d, count, min, max, verbatim, type SelectQuery } from "@uwdata/mosaic-sql";
 import type { ChartQuery } from "./chart-data.ts";
 import { chartValueSQL, identifier } from "./selection.ts";
-import { quoteDottedIdentifier, quoteSqlString } from "../../src/duckdb/sql.ts";
+import { quoteDottedIdentifier, quoteSqlString } from "../../src/duckdb/quote.ts";
 import { pointBudget } from "./planner.ts";
 import {
   axisCoordinates,

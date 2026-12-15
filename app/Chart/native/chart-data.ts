@@ -26,6 +26,8 @@ export type ChartData = {
   x: Axis;
   y: Axis;
   marks: Mark[];
+  // Cached numeric points can regenerate labels from their original doubles.
+  numericPoints?: boolean;
   // Temporary preview only. Never publish this plot as a source for linked charts.
   approximate?: boolean;
   plan: ScatterPlan;
