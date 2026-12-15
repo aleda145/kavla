@@ -87,7 +87,7 @@ function maskExtent(layer: Layer) {
   return { left, right, bottom, top };
 }
 
-function axisFilter(axis: Axis, field: string, start: number, end: number, size: number, timestamp?: string) {
+export function axisFilter(axis: Axis, field: string, start: number, end: number, size: number, timestamp?: string) {
   if (axis.type !== "linear" || (start === 0 && end === size)) return;
   const [lo, hi] = axis.domain;
   const span = hi - lo;
@@ -99,7 +99,7 @@ function axisFilter(axis: Axis, field: string, start: number, end: number, size:
   if (!Number.isFinite(min) || !Number.isFinite(max)) return;
   if (timestamp) {
     // Keep epoch_ms off the column so DuckDB can prune timestamp row groups.
-    // The mask truncates to milliseconds, including values before 1970.
+    // Include fractional timestamps that epoch_ms maps to either endpoint.
     const from = Math.floor(min) - 1;
     const to = Math.ceil(max) + 1;
     if (!Number.isSafeInteger(from) || !Number.isSafeInteger(to)) return;

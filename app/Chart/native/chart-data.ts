@@ -7,7 +7,7 @@ import type { Query } from "@uwdata/mosaic-sql";
 import { barPlot, maxBars } from "./bar-plot.ts";
 import { linePlot } from "./line-plot.ts";
 import { scatterPlot, type ScatterTable } from "./scatter-plot.ts";
-import { coordinateLimit, loadScatterCoordinates, type ScatterCoordinates } from "./scatter-coordinates.ts";
+import { coordinateLimit, loadPlotCoordinates, type ScatterCoordinates } from "./scatter-coordinates.ts";
 import type { PlotInput } from "./plot-query.ts";
 
 export class RepeatedBarKeysError extends Error {}
@@ -81,7 +81,7 @@ export async function loadChartData(
     revision?: string;
     rowCount?: number;
     scatterTable?: ScatterTable;
-    scatterSelection?: boolean;
+    coordinateSource?: boolean;
     schema: { name: string; type: string }[];
   },
   props: ChartShape["props"],
@@ -153,12 +153,15 @@ export async function loadChartData(
   // source values. DECIMAL, BIGINT, text and time need the original strings.
   const numericLabel = /^(DOUBLE|U?(TINYINT|SMALLINT|INTEGER))$/i;
   const pointLabels = numericLabel.test(xType) && numericLabel.test(yType);
+  const lineNumber = (type: string) => numericLabel.test(type) || /^U?BIGINT$/i.test(type);
+  const lineLabels =
+    lineNumber(yType) && (lineNumber(xType) || /^(DATE|TIMESTAMP|TIMESTAMP_MS|TIMESTAMP_S)$/i.test(xType));
   // Only verified local reads and their selection results can supply a reusable row cache.
   // Large sources, samples and arbitrary SQL stay on the DuckDB grid path.
   if (
-    kind === "scatter" &&
+    (kind === "scatter" || (kind === "line" && lineLabels)) &&
     options.coordinateCache &&
-    (source.scatterTable || source.scatterSelection) &&
+    (source.scatterTable || source.coordinateSource) &&
     !options.viewport &&
     props.limit === null &&
     !props.color &&
@@ -168,10 +171,10 @@ export async function loadChartData(
     !includeZero &&
     source.rowCount !== undefined &&
     source.rowCount > 0 &&
-    (source.rowCount > pointBudget || pointLabels) &&
+    (kind === "line" || source.rowCount > pointBudget || pointLabels) &&
     source.rowCount <= coordinateLimit
   ) {
-    const plot = await loadScatterCoordinates(
+    const plot = await loadPlotCoordinates(
       query,
       options.coordinateCache,
       input.source,
@@ -179,7 +182,16 @@ export async function loadChartData(
       rawY,
       { x: props.x, y: yField, xKind },
       { columns, rows },
-      pointLabels
+      pointLabels,
+      kind === "line"
+        ? {
+            width: options.width,
+            rawX,
+            date: xType.toUpperCase() === "DATE",
+            bigintX: /^U?BIGINT$/i.test(xType),
+            bigintY: /^U?BIGINT$/i.test(yType),
+          }
+        : undefined
     );
     if (plot) return plot;
   }

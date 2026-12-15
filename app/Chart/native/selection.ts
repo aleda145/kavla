@@ -1,6 +1,13 @@
 import { quoteSqlString } from "../../src/duckdb/quote.ts";
 import { barAggregations, type BarAggregation } from "../chart-shape-types.ts";
-import { maskCluster, maskPredicate, scatterCellSQL, validScatterMask, type ScatterMask } from "./scatter-mask.ts";
+import {
+  axisFilter,
+  maskCluster,
+  maskPredicate,
+  scatterCellSQL,
+  validScatterMask,
+  type ScatterMask,
+} from "./scatter-mask.ts";
 
 // Analytical coordinates, shared by SQL and every renderer. Never use rendered
 // row IDs as the authoritative selection, including when the plot shows bins.
@@ -377,7 +384,9 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
       if (!excludeBoxes) return hit;
       return `(${domain} AND NOT ${hit})`;
     }
-    return selectionPredicate(r, normalizedSQL(x, xValue), normalizedSQL(y, yValue), bands);
+    const filter =
+      !grouped && series.kind === "line" && series.xKind !== "category" ? { vx, vy: yValue, timestamp } : undefined;
+    return selectionPredicate(r, normalizedSQL(x, xValue), normalizedSQL(y, yValue), bands, filter);
   });
   return project("observation.*", from, predicates);
 }
@@ -466,7 +475,8 @@ export function selectionPredicate(
   selection: SelectionGeometry,
   x = coordinateSQL(selection.x),
   y = coordinateSQL(selection.y),
-  bands?: Bands
+  bands?: Bands,
+  filter?: { vx: string; vy: string; timestamp?: string }
 ): string {
   const polygon = validatePolygon(selection.polygon);
   const xs = polygon.map((p) => p.x);
@@ -491,7 +501,16 @@ export function selectionPredicate(
   // Only observations visible in the selected analytical domain qualify.
   const inside = `(${x} BETWEEN ${literal(Math.max(0, xmin))} AND ${literal(Math.min(1, xmax))}
     AND ${y} BETWEEN ${literal(lo)} AND ${literal(hi)} AND ${hit})`;
-  return selection.inverted ? `(${x} BETWEEN 0 AND 1 AND ${y} BETWEEN 0 AND 1 AND NOT ${inside})` : inside;
+  if (selection.inverted) return `(${x} BETWEEN 0 AND 1 AND ${y} BETWEEN 0 AND 1 AND NOT ${inside})`;
+  if (!filter) return inside;
+  // Give DuckDB native column ranges for pruning. The normalized polygon
+  // remains authoritative, including its holes and boundary tolerance.
+  const bounds = [
+    axisFilter(selection.x, filter.vx, Math.max(0, xmin), Math.min(1, xmax), 1, filter.timestamp),
+    axisFilter(selection.y, filter.vy, lo, hi, 1),
+    inside,
+  ];
+  return `(${bounds.filter(Boolean).join(" AND ")})`;
 }
 
 export function readSelection(value: unknown): ChartSelection | null {

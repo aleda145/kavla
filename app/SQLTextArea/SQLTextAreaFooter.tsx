@@ -1,5 +1,5 @@
 import type { CSSProperties, ReactNode } from "react";
-import { ElapsedTime } from "../util/ElapsedTime";
+import { ElapsedTime, useDelayedRunning } from "../util/ElapsedTime";
 import { ErrorPanel } from "../util/ErrorPanel";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { getErrorMessage } from "../util/error-message";
@@ -19,7 +19,9 @@ const footerStyle: CSSProperties = {
 };
 
 export function SQLTextAreaFooter({ shape, estimate }: { shape: SQLTextAreaShape; estimate?: ReactNode }) {
-  const running = shape.props.isRunning && shape.props.queryStartTime !== null;
+  const started = shape.props.isRunning ? shape.props.queryStartTime : null;
+  const showProgress = useDelayedRunning(shape.meta.selectedAreaChartId ? started : null);
+  const running = started !== null && (!shape.meta.selectedAreaChartId || showProgress);
   const stats = shape.props.lastRunStats;
   const errorContent = shape.props.error && !running && (
     <ErrorPanel label="Query error" errorMessage={getErrorMessage(shape.props.error)} />

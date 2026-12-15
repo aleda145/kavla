@@ -86,15 +86,25 @@ export function linkedScatter(
   color: string | null,
   width: number,
   height: number,
-  coordinateCache: ScatterCoordinates
+  coordinateCache: ScatterCoordinates,
+  line = false
 ): ChartData | undefined {
   const classify = scatterClassifier(data, relation, regions);
   if (!classify) return;
   const labelColor = relation.kind !== "selection" && color === "cluster";
   const excluded = relation.kind === "clustered" ? data.excluded : 0;
   const grid = scatterGrid(width, height);
-  const exact = linkedCoordinates(coordinateCache, data, grid, classify, color !== null, labelColor, excluded);
-  if (exact || data.plan.mode === "points") return exact;
+  const exact = linkedCoordinates(
+    coordinateCache,
+    data,
+    grid,
+    classify,
+    color !== null,
+    labelColor,
+    excluded,
+    line ? width : undefined
+  );
+  if (exact || line || data.plan.mode === "points") return exact;
 
   const cells = data.marks;
   const selected: Mark[] = [];

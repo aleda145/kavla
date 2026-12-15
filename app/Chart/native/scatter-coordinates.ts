@@ -5,13 +5,16 @@ import type { Mark } from "./ScatterMarks";
 import { domain, pointBudget } from "./planner.ts";
 import { colorLimit } from "./plot-query.ts";
 import type { Axis } from "./selection.ts";
+import { coordinateLine, lineMembership, timeLabel } from "./line-coordinates.ts";
+import type { LinkInput } from "./viz-session.ts";
 
 export const coordinateLimit = 1_000_000;
 type CoordinateTable = Awaited<ReturnType<ChartQuery>>;
-type Coordinates = {
+export type Coordinates = {
   x: Float64Array;
   y: Float64Array;
   pointLabels: boolean;
+  time?: { date: boolean; micros?: Int16Array };
   // Cluster IDs index the labels on this particular subset.
   colors?: { ids: Uint8Array; labels: (string | null)[] };
 };
@@ -28,19 +31,51 @@ export class ScatterCoordinates {
     return key ? (this.cache.get(key) as Coordinates | undefined) : undefined;
   }
 
+  // The footer, linked SQL and downstream plots can all ask about the same
+  // drawing. Keep one row mask per cached series in the same byte budget.
+  lineSelection(data: ChartData, { relation, regions }: LinkInput) {
+    const rows = this.get(data);
+    if (!rows || relation.kind === "clustered") return;
+    const key = "line:" + this.keys.get(data);
+    const signature = JSON.stringify([
+      relation.kind === "selection" ? relation.drawingId : relation.label,
+      relation.kind,
+      regions.map((r) => [r.drawingId, r.groupName, r.series, r.x, r.y, r.polygon, r.holes, r.inverted]),
+    ]);
+    const previous = this.cache.get(key) as { signature: string; selected: Uint8Array; count: number } | undefined;
+    if (previous?.signature === signature) return previous;
+    const mask = lineMembership(data, rows, relation, regions);
+    if (mask)
+      this.cache.set(key, { ...mask, signature }, Math.max(1024, mask.selected.byteLength + signature.length * 2));
+    return mask;
+  }
+
   set(plot: ChartData, rows: Coordinates, table?: CoordinateTable) {
     // Resizes and sibling charts can share the same revision-qualified Arrow table.
     const key = (table && this.keys.get(table)) ?? String(++this.next);
-    const bytes = rows.x.byteLength + rows.y.byteLength + (rows.colors?.ids.byteLength ?? 0);
+    const bytes =
+      rows.x.byteLength + rows.y.byteLength + (rows.colors?.ids.byteLength ?? 0) + (rows.time?.micros?.byteLength ?? 0);
     if (table) this.keys.set(table, key);
     this.keys.set(plot, key);
     // Account for entry overhead even for a one-point selection.
     this.cache.set(key, rows, Math.max(1024, bytes));
   }
 
-  resize(plot: ChartData, grid: Grid): ChartData | undefined {
+  resize(plot: ChartData, grid: Grid, width: number, viewport?: Pick<ChartData, "x" | "y">): ChartData | undefined {
     const rows = this.get(plot);
     if (!rows) return;
+    if (plot.kind === "line" && plot.xKind !== "category") {
+      const line = coordinateLine(
+        rows,
+        { x: plot.x.field, y: plot.y.field, xKind: plot.xKind },
+        grid,
+        width,
+        plot.plan.sql,
+        viewport
+      );
+      if (line && !viewport) this.keys.set(line, this.keys.get(plot)!);
+      return line;
+    }
     if (plot.plan.columns === grid.columns && plot.plan.rows === grid.rows) return plot;
     const marks = plot.reduced ? density(rows, plot.x, plot.y, grid, plot.groups).marks : plot.marks;
     const resized = { ...plot, marks, plan: { ...plot.plan, ...grid } };
@@ -80,9 +115,11 @@ function points(coords: Coordinates, [left, right]: number[], [bottom, top]: num
     const group = coords.colors?.labels[coords.colors.ids[i]] ?? null;
     const x = left === right ? 0.5 : (vx - left) / (right - left);
     const y = bottom === top ? 0.5 : (vy - bottom) / (top - bottom);
-    marks.push(coordinatePoint(x, y, vx, vy, group));
+    const mark = coordinatePoint(x, y, vx, vy, group);
+    if (coords.time) mark.xValue = timeLabel(vx, coords.time, i);
+    marks.push(mark);
   }
-  return { marks, inView: marks.length, numericPoints: true };
+  return { marks, inView: marks.length, numericPoints: !coords.time };
 }
 
 // Same linear normalization, floor and clamped upper endpoint as scatterCellSQL.
@@ -145,8 +182,14 @@ function overview(
   grid: Grid,
   excluded: number,
   sql: string,
-  table?: CoordinateTable
+  table?: CoordinateTable,
+  lineWidth?: number
 ): ChartData | undefined {
+  if (lineWidth !== undefined) {
+    const line = coordinateLine(coords, fields, grid, lineWidth, sql);
+    if (line) cache.set(line, coords, table);
+    return line;
+  }
   const valid = coords.x.length;
   const reduced = valid > pointBudget;
   if (!valid || (!reduced && !coords.pointLabels)) return;
@@ -187,7 +230,7 @@ function overview(
 
 // Request only two fixed-width columns. The guard row catches stale row
 // counts without ever treating a truncated result as a complete chart.
-export async function loadScatterCoordinates(
+export async function loadPlotCoordinates(
   query: ChartQuery,
   cache: ScatterCoordinates,
   source: string,
@@ -195,19 +238,45 @@ export async function loadScatterCoordinates(
   rawY: string,
   fields: { x: string; y: string; xKind: "number" | "time" },
   grid: Grid,
-  pointLabels: boolean
+  pointLabels: boolean,
+  line?: { width: number; rawX: string; date: boolean; bigintX: boolean; bigintY: boolean }
 ) {
+  // Keep the transfer to two columns even for timestamp labels. The CLI
+  // widens SMALLINT to 64 bits, so a third column would exceed 20 MiB at 1M.
+  const timestamp = line && fields.xKind === "time" && !line.date;
+  // Store DuckDB's actual epoch_ms result plus a signed submillisecond
+  // remainder in the low 11 bits. This works with both rounding and truncation.
+  const xSQL = timestamp
+    ? `CAST(${valueX} AS DOUBLE) * 2048 + (epoch_us(TRY_CAST(${line.rawX} AS TIMESTAMP))::DOUBLE - CAST(${valueX} AS DOUBLE) * 1000)`
+    : valueX;
   const sql = Query.from(
-    verbatim(`(SELECT coalesce(CAST(${valueX} AS DOUBLE), 'NaN'::DOUBLE) AS vx,
+    verbatim(`(SELECT coalesce(CAST(${xSQL} AS DOUBLE), 'NaN'::DOUBLE) AS vx,
     coalesce(TRY_CAST(${rawY} AS DOUBLE), 'NaN'::DOUBLE) AS vy
-    FROM (${source}) s LIMIT ${coordinateLimit + 1}) AS scatter_coordinates`)
+    FROM (${source}) s LIMIT ${coordinateLimit + 1}) AS ${line ? "line" : "scatter"}_coordinates`)
   ).select("*");
   const table = await query(sql);
   if (table.numRows > coordinateLimit) return;
   const cached = cache.get(table);
-  if (cached) return overview(cache, cached, fields, grid, table.numRows - cached.x.length, String(sql), table);
-  const x = table.getChild("vx").toArray() as Float64Array;
+  if (cached)
+    return overview(cache, cached, fields, grid, table.numRows - cached.x.length, String(sql), table, line?.width);
+  const values = table.getChild("vx").toArray() as Float64Array;
+  const x = timestamp ? new Float64Array(table.numRows) : values;
   const y = table.getChild("vy").toArray() as Float64Array;
+  if (line) {
+    const micros = timestamp ? new Int16Array(table.numRows) : undefined;
+    if (micros) {
+      for (let i = 0; i < x.length; i++) {
+        const value = values[i];
+        if (Math.abs(value) > Number.MAX_SAFE_INTEGER) return;
+        x[i] = Math.round(value / 2048);
+        micros[i] = value - x[i] * 2048;
+      }
+    }
+    const unsafe = (v: number) => Math.abs(v) > Number.MAX_SAFE_INTEGER;
+    if ((line.bigintX && x.some(unsafe)) || (line.bigintY && y.some(unsafe))) return;
+    const time = fields.xKind === "time" ? { date: line.date, micros } : undefined;
+    return overview(cache, { x, y, pointLabels: true, time }, fields, grid, 0, String(sql), table, line.width);
+  }
   // Arrow vectors can share their storage with other charts. Never mutate them.
   let valid = 0;
   for (let i = 0; i < x.length; i++) if (Number.isFinite(x[i]) && Number.isFinite(y[i])) valid++;
@@ -253,10 +322,12 @@ export function linkedCoordinates(
   classify: (cell: Mark, i: number) => string | null | undefined,
   color: boolean,
   labelColor: boolean,
-  excluded: number
+  excluded: number,
+  lineWidth?: number
 ) {
   const source = cache.get(data);
   if (!source || data.xKind === "category" || (color && !labelColor && !source.colors)) return;
+  if (lineWidth !== undefined && (color || excluded || !source.pointLabels)) return;
   const { columns, rows } = data.plan;
   const sparse = data.plan.mode === "points";
   const selected = new Uint8Array(sparse ? data.marks.length : columns * rows);
@@ -276,6 +347,7 @@ export function linkedCoordinates(
   const indexOf = cellIndex(data.x, data.y, data.plan);
   const x = new Float64Array(count);
   const y = new Float64Array(count);
+  const micros = source.time?.micros && new Int16Array(count);
   const ids = color ? new Uint8Array(count) : undefined;
   let j = 0;
   for (let i = 0; i < source.x.length; i++) {
@@ -283,6 +355,7 @@ export function linkedCoordinates(
     if (!id) continue;
     x[j] = source.x[i];
     y[j] = source.y[i];
+    if (micros) micros[j] = source.time!.micros![i];
     if (ids) {
       if (labelColor) ids[j] = id - 1;
       else {
@@ -293,13 +366,56 @@ export function linkedCoordinates(
     }
     j++;
   }
+  const time = source.time && { date: source.time.date, micros };
   if (j !== count) throw new Error("Scatter coordinate cache does not match the selected bins.");
   return overview(
     cache,
-    { x, y, pointLabels: source.pointLabels, colors: ids && { ids, labels } },
+    { x, y, pointLabels: source.pointLabels, time, colors: ids && { ids, labels } },
     { x: data.x.field, y: data.y.field, xKind: data.xKind },
     grid,
     excluded,
-    ""
+    "",
+    undefined,
+    lineWidth
+  );
+}
+
+export function linkedLineCoordinates(
+  cache: ScatterCoordinates,
+  data: ChartData,
+  input: LinkInput,
+  grid: Grid,
+  lineWidth?: number
+) {
+  const source = cache.get(data);
+  if (!source || data.xKind === "category") return;
+  // Adding a cluster label leaves coordinates and gaps intact on an uncolored line.
+  if (input.relation.kind === "clustered") {
+    return lineWidth === undefined ? undefined : cache.resize(data, grid, lineWidth);
+  }
+  const membership = cache.lineSelection(data, input);
+  if (!membership?.count) return;
+  const { count, selected } = membership;
+  const x = new Float64Array(count);
+  const y = new Float64Array(count);
+  const micros = source.time?.micros && new Int16Array(count);
+  let j = 0;
+  for (let i = 0; i < source.x.length; i++) {
+    if (!(selected[i >> 3] & (1 << (i & 7)))) continue;
+    x[j] = source.x[i];
+    y[j] = source.y[i];
+    if (micros) micros[j] = source.time!.micros![i];
+    j++;
+  }
+  const time = source.time && { date: source.time.date, micros };
+  return overview(
+    cache,
+    { x, y, pointLabels: source.pointLabels, time },
+    { x: data.x.field, y: data.y.field, xKind: data.xKind },
+    grid,
+    0,
+    "",
+    undefined,
+    lineWidth
   );
 }
