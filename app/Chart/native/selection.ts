@@ -329,6 +329,7 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
   // Brush bounds use the same numeric coordinates as the plot, including epoch milliseconds.
   const vx = series.xKind === "time" ? `CAST(${xValue} AS DOUBLE)` : xValue;
   const domain = scatterBoundsSQL([[...x.domain, ...y.domain]], vx, yValue);
+  const timestamp = series.xKind === "time" ? `observation.${field}` : undefined;
   // Drawings made before and after a resize may have different grids.
   if (series.kind === "scatter" && series.mask && regions.length > 1) {
     const grid = series.mask;
@@ -349,7 +350,10 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
     });
     if (layers.length === regions.length) {
       const cell = scatterCellSQL(grid, x, y, vx, yValue);
-      if (!grouped) return project("observation.*", from, [maskPredicate(layers, cell, domain)]);
+      if (!grouped) {
+        const predicate = maskPredicate(layers, cell, domain, { x, y, vx, vy: yValue, timestamp });
+        return project("observation.*", from, [predicate]);
+      }
       if (layers.length <= 26) {
         const cluster = maskCluster(
           layers,
@@ -366,7 +370,8 @@ function drawingRowsSQL(sourceSQL: string, regions: SQLRegion[], grouped: boolea
       const { mask, excludeBoxes } = r.series;
       if (mask) {
         const cell = scatterCellSQL(mask, r.x, r.y, vx, yValue);
-        return maskPredicate([{ mask, exclude: excludeBoxes }], cell, domain);
+        const filter = grouped ? undefined : { x: r.x, y: r.y, vx, vy: yValue, timestamp };
+        return maskPredicate([{ mask, exclude: excludeBoxes }], cell, domain, filter);
       }
       const hit = scatterBoundsSQL(r.series.boxes, vx, yValue);
       if (!excludeBoxes) return hit;
