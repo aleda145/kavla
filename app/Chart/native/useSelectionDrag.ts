@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type PointerEvent, type SVGAttributes } from "react";
 import { getCursor, type Editor, type TLCursorType } from "tldraw";
+import { strokeBandRegion } from "./stroke-band";
 import type { ChartZoom } from "./chart-zoom";
 import { createPlotDrag, type DragCommit, type DragFrame, type DragMove, type DragStart } from "./viz-drag";
 import type { VizPlot, VizSession } from "./viz-session";
@@ -18,9 +19,10 @@ import { selectsPoint, type ChartSelection, type Point } from "./selection";
 
 type Geometry = ReturnType<typeof chartGeometry>;
 type DrawingEvent = PointerEvent<SVGGraphicsElement>;
+type DragHandle = SelectionHandle | "width";
 
 export type DrawingDragProfile = {
-  action: "create" | "move" | "resize" | "rotate";
+  action: "create" | "move" | "resize" | "rotate" | "width";
   pointerUpdates: number;
   samples: number[];
   releasedAt?: number;
@@ -41,7 +43,7 @@ const cursors = {
   "rotate-sw": "swne-rotate",
 } satisfies Record<SelectionHandle, TLCursorType>;
 
-function isRotationHandle(handle?: SelectionHandle): handle is RotationHandle {
+function isRotationHandle(handle?: DragHandle): handle is RotationHandle {
   return handle?.startsWith("rotate-") === true;
 }
 
@@ -127,6 +129,9 @@ function dragQueue(
   }
 
   return {
+    get started() {
+      return running || id !== undefined || !!local;
+    },
     get released() {
       return released;
     },
@@ -161,7 +166,7 @@ export function useSelectionDrag(
     screen: Point;
     clickId: string | null; // No existing drawing to focus when starting a rectangle.
     selections: ChartSelection[];
-    handle?: SelectionHandle;
+    handle?: DragHandle;
     center?: Point;
     selection: ChartSelection;
     geometry: Geometry;
@@ -219,10 +224,37 @@ export function useSelectionDrag(
     };
   }, [gesture, active]);
 
+  function adjustWidth(selection: ChartSelection, delta: number): ChartSelection | null {
+    const band = selection.strokeBand;
+    if (!band) return null;
+    const width = Math.max(1, band.width + delta);
+    if (width === band.width) return null;
+    try {
+      // Rebuild from the original path and its transformed frame. The new outline
+      // needs fresh bar keys or scatter bins, just like a resize.
+      return { ...selection, ...strokeBandRegion({ ...band, width }), version: 1, series: undefined };
+    } catch (error) {
+      onError(error);
+      return null;
+    }
+  }
+
   function editedSelection(event: DrawingEvent) {
     if (!active || !geometry || !plot) return null;
-    if (Math.hypot(event.clientX - active.screen.x, event.clientY - active.screen.y) < 3) return null;
+    const dx = event.clientX - active.screen.x;
+    const dy = event.clientY - active.screen.y;
+    const click = Math.hypot(dx, dy) < 3;
     const selection = active.selection;
+    if (active.handle === "width") {
+      // Measure from pointerdown in screen pixels so the moving outline and
+      // canvas zoom cannot feed back into the width control.
+      if (click && (event.type !== "pointerup" || active.queue.started)) return null;
+      const distance = dx * Math.cos(chartRotation) + dy * Math.sin(chartRotation);
+      const delta = click ? (event.shiftKey ? -4 : 4) : Math.round(distance / 2);
+      const next = adjustWidth(selection, delta);
+      return next && { selection: next };
+    }
+    if (click) return null;
     const end = plotPoint(event, geometry);
     if (creating) {
       const { start } = active;
@@ -334,7 +366,30 @@ export function useSelectionDrag(
     };
   }
 
-  function pointerHandlers(selection?: ChartSelection, handle?: SelectionHandle): SVGAttributes<SVGGraphicsElement> {
+  function widthHandlers(selection: ChartSelection): SVGAttributes<SVGSVGElement> {
+    return {
+      ...pointerHandlers(selection, "width"),
+      tabIndex: 0,
+      role: "spinbutton",
+      "aria-label": "Stroke selection width",
+      "aria-valuemin": 1,
+      "aria-valuenow": selection.strokeBand?.width,
+      style: { pointerEvents: "all", touchAction: "none", cursor: getCursor("ew-resize", chartRotation) },
+      onKeyDown(event) {
+        const { key, shiftKey } = event;
+        const expand = key === "ArrowRight" || key === "ArrowUp";
+        if (!expand && key !== "ArrowLeft" && key !== "ArrowDown" && key !== "Enter" && key !== " ") return;
+        event.preventDefault();
+        event.stopPropagation();
+        if (active) return;
+        const step = key === "Enter" || key === " " ? (shiftKey ? -4 : 4) : (expand ? 1 : -1) * (shiftKey ? 10 : 1);
+        const next = adjustWidth(selection, step);
+        if (next) onCommit(next);
+      },
+    };
+  }
+
+  function pointerHandlers(selection?: ChartSelection, handle?: DragHandle): SVGAttributes<SVGGraphicsElement> {
     return {
       onPointerDown(event) {
         if (!geometry || !plot || !event.isPrimary || event.button !== 0 || editor.inputs.isPanning || active) return;
@@ -356,7 +411,15 @@ export function useSelectionDrag(
         event.currentTarget.setPointerCapture(event.pointerId);
         const profile: DrawingDragProfile | undefined = editor.getInstanceState().isDebugMode
           ? {
-              action: !selection ? "create" : isRotationHandle(handle) ? "rotate" : handle ? "resize" : "move",
+              action: !selection
+                ? "create"
+                : handle === "width"
+                  ? "width"
+                  : isRotationHandle(handle)
+                    ? "rotate"
+                    : handle
+                      ? "resize"
+                      : "move",
               pointerUpdates: 0,
               samples: [],
             }
@@ -434,6 +497,8 @@ export function useSelectionDrag(
         : active?.handle
           ? "Resizing"
           : "Moving",
+    widthHandlers,
+    adjustingWidth: active?.handle === "width",
     handlersFor,
   };
 }
