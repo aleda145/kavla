@@ -5,7 +5,6 @@ import { buildRemoteSQLFromDag, walkSQLDag, type SQLDagExecutionPlan } from "../
 import { supportsChartSelections } from "../../SQLTextArea/restoreRemoteQueryView";
 import { getSelectedAreaSource } from "../../SQLTextArea/selected-area";
 import { chartAreaValue, readChartSelections } from "./chart-selection";
-import { coordinateLimit } from "./scatter-coordinates";
 import type { ChainStep, VizPlot, VizSession } from "./viz-session";
 import { UpstreamChartError } from "./chart-error";
 import { identifier } from "./selection";
@@ -61,21 +60,17 @@ const selectStar = /^\s*SELECT\s+\*\s+FROM\s+("(?:[^"]|"")*"|[a-z_][a-z_0-9]*)(\
 // must also read its view instead of inheriting the parent's row order.
 const orderByColumn = /\s+ORDER\s+BY\s+(?:"(?:[^"]|"")+"|[a-z_][a-z_0-9]*)(?:\s+(?:ASC|DESC))?\s*;?\s*$/i;
 
-function scatterTableRef(first: SQLDependencyShape | undefined) {
+// Follow one unsampled source through the same SQL shapes for both loading
+// and linking. The worker verifies attachments before publishing the overview.
+function plotSource(editor: Editor, dependencies: SQLDependencyShape[]) {
+  const [first, ...rest] = dependencies;
   if (first?.type !== "data-source" || (first.props.samplePercent ?? 100) !== 100) return;
   const remote = getRemoteSourceMetadata(first);
   if (remote?.sourceType !== "duckdb") return;
   const parts = remote.remoteTableRef.split(".");
   if ((parts.length !== 2 && parts.length !== 3) || parts[0] !== remote.sourceName || parts.some((part) => !part))
     return;
-  return remote.remoteTableRef;
-}
-
-function passThroughTable(editor: Editor, dependencies: SQLDependencyShape[]) {
-  const [first, ...rest] = dependencies;
-  const table = scatterTableRef(first);
-  if (!table) return;
-  let previous = first;
+  let previous: SQLDependencyShape = first;
   let filtered = false;
   let useView = false;
   for (const shape of rest) {
@@ -91,7 +86,7 @@ function passThroughTable(editor: Editor, dependencies: SQLDependencyShape[]) {
         input?.source?.id !== previous.id ||
         input.chart?.props.limit !== null ||
         input.bindings.length !== 1 ||
-        input.bindings[0].kind !== "selection"
+        input.bindings[0].name.toLowerCase() !== reference.toLowerCase()
       )
         return;
       useView = true;
@@ -102,7 +97,7 @@ function passThroughTable(editor: Editor, dependencies: SQLDependencyShape[]) {
     }
     previous = shape;
   }
-  return { table, filtered, useView };
+  return { table: remote.remoteTableRef, filtered, useView };
 }
 
 // A chart still shows its last successful result while the SQL shapes have drafts.
@@ -113,15 +108,14 @@ export function savedPlotSource(editor: Editor, queryId: TLShapeId) {
     const dag = walkSQLDag(editor, query.props.text, query.id, { skipBigQueryKnobValues: true });
     if (!dag.ok) return;
     const { orderedDependencies } = dag.plan;
-    const candidate = passThroughTable(editor, [...orderedDependencies, query]);
+    const candidate = plotSource(editor, [...orderedDependencies, query]);
     if (!candidate) return;
-    if (candidate.useView && (query.props.lastRunStats?.rowCount ?? Infinity) > coordinateLimit) return;
     const expanded = buildRemoteSQLFromDag(query.props.text, orderedDependencies, editor, query.id);
     if (query.meta.lastQueryResult && executedSQL(query) !== expanded) return;
     // Load the selected or sorted view once. Never route it to the base table's
     // separate stats and density scans, even when the cache is bypassed.
-    if (candidate.useView) return { coordinateSource: true };
-    return { scatterTable: candidate.filtered ? { table: candidate.table, sql: expanded } : candidate.table };
+    const { table, useView, filtered } = candidate;
+    return { reuse: { table, useView, sql: filtered && !useView ? expanded : undefined } };
   } catch {
     // The prepared result can outlive a dependency used by its original SQL.
     return undefined;
@@ -246,6 +240,7 @@ function linkedPlotInput(editor: Editor, viz: VizSession, query: SQLTextAreaShap
   const snapshot = viz.snapshots.get(chart.id);
   if (!snapshot || snapshot.revision !== chartSourceRevision(source, null)) return;
   const { data } = snapshot;
+  if (!data.reusableTable || data.total !== source.props.lastRunStats?.rowCount) return;
   const relation = input.bindings[0];
   // A view can evaluate again for every consumer. Only reuse stable,
   // unsampled reads and simple filters over one local source.
@@ -254,19 +249,12 @@ function linkedPlotInput(editor: Editor, viz: VizSession, query: SQLTextAreaShap
     if (!dag.ok) return;
     deps = dag.plan.orderedDependencies;
   }
-  const table = scatterTableRef(deps[0]);
-  if (!table || deps.at(-1)?.id !== source.id) return;
-  for (const dep of deps.slice(1)) {
-    if (dep.type !== "sql-text-area" || dep.props.isDirty || dep.props.isRunning || dep.props.error) return;
-    const unordered = dep.props.text.replace(orderByColumn, "");
-    const pass = selectStar.exec(unordered);
-    if (!pass || (pass[2] && !simpleFilter(dep, unordered))) return;
-  }
+  if (deps.at(-1)?.id !== source.id || plotSource(editor, deps)?.table !== data.reusableTable) return;
   const parentSQL = buildRemoteSQLFromDag(source.props.text, deps.slice(0, -1), editor, source.id);
   if (executedSQL(source) !== parentSQL) return;
   const regions = readChartSelections(chartAreaValue(editor, chart), chart.id);
   if (regions.some((area) => area.sourceId !== source.id || area.sourceRevision !== snapshot.revision)) return;
-  return { snapshot, source, deps, table, link: { parent: chart.id, plotId: data.plotId, relation, regions } };
+  return { snapshot, source, deps, link: { parent: chart.id, plotId: data.plotId, relation, regions } };
 }
 
 export async function chartQueryResult(
@@ -284,12 +272,8 @@ export async function chartQueryResult(
   const input = linkedPlotInput(editor, viz, query, plan.orderedDependencies);
   if (!input) return;
   const { data } = input.snapshot;
-  if (data.x.type !== "linear" || data.y.type !== "linear" || data.total !== input.source.props.lastRunStats?.rowCount)
-    return;
-  // Uploads are immutable. For attachments, verify the underlying physical
-  // table even when the immediate input is itself a chart selection.
-  const attachedTable = sourceName === "uploaded_files" ? undefined : input.table;
-  const rowCount = await viz.linkCount({ ...input.link, attachedTable }, signal);
+  if (data.x.type !== "linear" || data.y.type !== "linear") return;
+  const rowCount = await viz.linkCount(input.link, signal);
   if (rowCount === undefined) return;
 
   // A table needs actual rows even when the worker already knows the total.
@@ -454,13 +438,6 @@ export async function linkedPlotSource(
   if (!shape.props.sourceShapeId || shape.props.limit !== null || !snapshots.size) return;
   const query = editor.getShape<SQLTextAreaShape>(shape.props.sourceShapeId as TLShapeId);
   if (query?.type !== "sql-text-area" || query.props.isDirty || query.props.error) return;
-  if (
-    preview &&
-    !query.props.isRunning &&
-    executedSQL(query) === preview.sql &&
-    snapshots.get(preview.chartId)?.data.plotId === preview.parentPlotId
-  )
-    return preview;
   const input = linkedPlotInput(editor, viz, query);
   if (!input) return;
   const { snapshot, deps, link } = input;
@@ -470,6 +447,8 @@ export async function linkedPlotSource(
 
   const sql = buildRemoteSQLFromDag(query.props.text, deps, editor, query.id);
   if (!query.props.isRunning && executedSQL(query) !== sql) return;
+  if (preview && preview.sql === sql && preview.chartId === link.parent && preview.parentPlotId === data.plotId)
+    return preview;
   const plot = await viz.link(
     {
       kind: "link",

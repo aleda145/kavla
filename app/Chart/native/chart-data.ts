@@ -6,7 +6,7 @@ import type { decodeIPC } from "@uwdata/mosaic-core";
 import type { Query } from "@uwdata/mosaic-sql";
 import { barPlot, maxBars } from "./bar-plot.ts";
 import { linePlot } from "./line-plot.ts";
-import { scatterPlot, type ScatterTable } from "./scatter-plot.ts";
+import { readOnlyTable, scatterPlot } from "./scatter-plot.ts";
 import { coordinateLimit, loadPlotCoordinates, type ScatterCoordinates } from "./scatter-coordinates.ts";
 import type { PlotInput } from "./plot-query.ts";
 
@@ -23,6 +23,8 @@ export type XKind = "number" | "time" | "category";
 // Undefined is the shared Other color. SQL NULL remains a distinct color value.
 export type ColorGroup = string | null | undefined;
 export type ChartData = {
+  // Session-only identity of the verified base table behind this overview.
+  reusableTable?: string;
   x: Axis;
   y: Axis;
   marks: Mark[];
@@ -80,8 +82,7 @@ export async function loadChartData(
     sql: string;
     revision?: string;
     rowCount?: number;
-    scatterTable?: ScatterTable;
-    coordinateSource?: boolean;
+    reuse?: { table: string; useView: boolean; sql?: string };
     schema: { name: string; type: string }[];
   },
   props: ChartShape["props"],
@@ -156,14 +157,17 @@ export async function loadChartData(
   const lineNumber = (type: string) => numericLabel.test(type) || /^U?BIGINT$/i.test(type);
   const lineLabels =
     lineNumber(yType) && (lineNumber(xType) || /^(DATE|TIMESTAMP|TIMESTAMP_MS|TIMESTAMP_S)$/i.test(xType));
-  // Only verified local reads and their selection results can supply a reusable row cache.
-  // Large sources, samples and arbitrary SQL stay on the DuckDB grid path.
+  // Document uploads are immutable. For attachments, verify the physical
+  // table once for the overview, before caching rows or allowing any links.
+  const reuse = !options.viewport && props.limit === null && xKind !== "category" ? source.reuse : undefined;
+  const upload = reuse?.table.startsWith("uploaded_files.");
+  const physical =
+    reuse && !upload ? await readOnlyTable(query, reuse.table, { x: props.x, y: yField }, input.source) : null;
+  const reusableTable = upload || physical ? reuse?.table : undefined;
   if (
     (kind === "scatter" || (kind === "line" && lineLabels)) &&
     options.coordinateCache &&
-    (source.scatterTable || source.coordinateSource) &&
-    !options.viewport &&
-    props.limit === null &&
+    reusableTable &&
     !props.color &&
     xKind !== "category" &&
     !xLog &&
@@ -193,7 +197,10 @@ export async function loadChartData(
           }
         : undefined
     );
-    if (plot) return plot;
+    if (plot) {
+      plot.reusableTable = reusableTable;
+      return plot;
+    }
   }
   let plotQuery: Query;
   let table: PlotTable;
@@ -202,9 +209,9 @@ export async function loadChartData(
     ({ table, stats, plotQuery } = await scatterPlot(
       query,
       input,
-      props.limit === null ? source.scatterTable : undefined,
+      reuse?.useView ? null : physical,
       stamp,
-      { x: props.x, y: yField },
+      reuse?.sql,
       colorField
     ));
   } else {
@@ -259,6 +266,7 @@ export async function loadChartData(
   const excluded = Number(stats.excluded);
   const lineBacktracks = stats.line_backtracks === true;
   const cacheKey = JSON.stringify([
+    reusableTable,
     kind,
     barAggregation,
     stacked,
@@ -365,6 +373,7 @@ export async function loadChartData(
     }
   }
   const data: ChartData = {
+    reusableTable,
     x,
     y,
     marks,

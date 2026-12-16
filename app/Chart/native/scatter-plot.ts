@@ -201,7 +201,7 @@ export async function readOnlyTable(
   query: ChartQuery,
   table: string,
   axes: { x: string; y: string },
-  resultSQL?: string
+  resultSQL: string
 ) {
   const parts = table.split(".");
   const [database, schema, name] = parts.length === 2 ? [parts[0], "main", parts[1]] : parts;
@@ -216,7 +216,7 @@ export async function readOnlyTable(
     WHERE d.readonly AND d.type = 'duckdb' AND t.database_name = ${quoteSqlString(database)}
       AND t.schema_name = ${quoteSqlString(schema)} AND t.table_name = ${quoteSqlString(name)}
       AND t.sql NOT ILIKE '%GENERATED%' AND c.column_name IN (${x}, ${y})
-    ${resultSQL ? `UNION ALL (SELECT NULL, NULL FROM (${resultSQL}) result_view LIMIT 0)` : ""}`;
+    UNION ALL (SELECT NULL, NULL FROM (${resultSQL}) result_view LIMIT 0)`;
   const catalog = (await query(Query.from(verbatim(`(${check}) AS chart_source`)).select("*"))).get(0);
   if (typeof catalog.x_type !== "string" || typeof catalog.y_type !== "string") return null;
   return {
@@ -280,23 +280,18 @@ async function canGroupDensity(
   return metadata?.color_bound != null && Number(metadata.color_bound) <= maxColors;
 }
 
-export type ScatterTable = string | { table: string; sql: string };
-
 export async function scatterPlot(
   query: ChartQuery,
   p: PlotInput,
-  table: ScatterTable | undefined,
+  physical: Awaited<ReturnType<typeof readOnlyTable>>,
   stamp: string,
-  axes: { x: string; y: string },
+  filteredSQL: string | undefined,
   colorField?: { name: string; type: string }
 ) {
   if (p.viewport?.density) {
     const result = await zoomDensity(query, p);
     if (result) return result;
   }
-  const tableName = typeof table === "string" ? table : table?.table;
-  const physical =
-    tableName && p.xKind !== "category" && !p.viewport ? await readOnlyTable(query, tableName, axes, p.source) : null;
   if (!physical) {
     const plot = snapshotPlot(p);
     const table = await query(plot);
@@ -304,7 +299,7 @@ export async function scatterPlot(
   }
 
   // Pin the verified table for both reads, including if the shape's result view is replaced.
-  const source = typeof table === "object" ? `(${table.sql})` : physical.source;
+  const source = filteredSQL ? `(${filteredSQL})` : physical.source;
   const xFilter = axisFilter(p.rawX, physical.xType, p.xKind === "time", p.xLog);
   const yFilter = axisFilter(p.rawY, physical.yType, false, p.yLog);
   const nativeFilter = xFilter && yFilter ? `${xFilter} AND ${yFilter}` : null;

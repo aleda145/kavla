@@ -5,7 +5,6 @@ import { scatterZoom } from "./chart-zoom.ts";
 import type { createVisualizationSession } from "./coordinator.ts";
 import { linkedRowCount, linkedScatter } from "./linked-scatter.ts";
 import { linkedLineCoordinates } from "./scatter-coordinates.ts";
-import { readOnlyTable } from "./scatter-plot.ts";
 import { pointSelectionRegion } from "./geometry.ts";
 import type { ChainPlot, ChainRequest, LinkInput, LinkRequest, PlotRequest, VizTransport } from "./viz-session.ts";
 
@@ -23,30 +22,36 @@ export function createVizRuntime(session: ReturnType<typeof createVisualizationS
   const staged = new Map<string, Slot>();
 
   function link(parent: ChartData, task: LinkRequest) {
+    if (!parent.reusableTable) return;
     const { width, height, color, chartType } = task;
+    let data: ChartData | undefined;
     if (parent.kind === "line") {
       if (color !== null) return;
-      return linkedLineCoordinates(
+      data = linkedLineCoordinates(
         coordinateCache,
         parent,
         task,
         scatterGrid(width, height),
         chartType === "line" ? width : undefined
       );
+    } else {
+      data = linkedScatter(
+        parent,
+        task.relation,
+        task.regions,
+        color,
+        width,
+        height,
+        coordinateCache,
+        chartType === "line"
+      );
     }
-    return linkedScatter(
-      parent,
-      task.relation,
-      task.regions,
-      color,
-      width,
-      height,
-      coordinateCache,
-      chartType === "line"
-    );
+    if (data) data.reusableTable = parent.reusableTable;
+    return data;
   }
 
   function countRows(data: ChartData, input: LinkInput) {
+    if (!data.reusableTable) return;
     if (data.kind !== "line") return linkedRowCount(data, input.relation, input.regions);
     if (input.relation.kind === "clustered") return data.total;
     return coordinateCache.lineSelection(data, input)?.count;
@@ -131,15 +136,7 @@ export function createVizRuntime(session: ReturnType<typeof createVisualizationS
       if (task.kind === "linkCount") {
         const parent = overviews.get(task.parent);
         if (parent?.id !== task.plotId) return { count: undefined };
-        const { data } = parent;
-        const count = countRows(data, task);
-        if (count !== undefined && task.attachedTable) {
-          // Mosaic caches the catalog check across selections in this session.
-          const axes = { x: parent.data.x.field, y: parent.data.y.field };
-          const table = await readOnlyTable((sql) => coordinator.queryPlot(sql, signal), task.attachedTable, axes);
-          if (!table || overviews.get(task.parent) !== parent) return { count: undefined };
-        }
-        return { count };
+        return { count: countRows(parent.data, task) };
       }
       if (task.kind === "row") {
         const table = task.live
@@ -155,6 +152,7 @@ export function createVizRuntime(session: ReturnType<typeof createVisualizationS
       if (current && current.id === task.resize) {
         const { width, height } = task.kind === "link" ? task : task.options;
         data = coordinateCache.resize(current.data, scatterGrid(width, height), width);
+        if (data) data.reusableTable = current.data.reusableTable;
       }
       if (!data && task.kind === "link") {
         const parent = overviews.get(task.parent);

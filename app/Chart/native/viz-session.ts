@@ -32,7 +32,6 @@ export type LinkInput = {
   relation: ChartRowsRelation;
   regions: ChartSelection[];
 };
-type LinkCountInput = LinkInput & { attachedTable?: string };
 export type LinkRequest = LinkInput & {
   kind: "link";
   chartType: "line" | "scatter";
@@ -61,7 +60,7 @@ export type VizTask =
   | ChainRequest
   | PlotRequest
   | LinkRequest
-  | (LinkCountInput & { kind: "linkCount" })
+  | (LinkInput & { kind: "linkCount" })
   | { kind: "row"; sql: string; live: boolean };
 export type VizResult =
   | { drag: { id: number; value: DragFrame | DragCommit } | undefined }
@@ -224,20 +223,17 @@ export class VizSession {
     return result.plot;
   }
 
-  async linkCount(input: LinkCountInput, signal: AbortSignal) {
+  async linkCount(input: LinkInput, signal: AbortSignal) {
     signal.throwIfAborted();
     // The first SQL registration normally asks while the batch is in flight.
     // Reuse the exact result instead of queueing a second classification.
-    if (!input.attachedTable) {
-      for (const pending of this.preparing.values()) {
-        if (pending.parent !== input.parent) continue;
-        await pending.ready;
-        signal.throwIfAborted();
-        break;
-      }
+    for (const pending of this.preparing.values()) {
+      if (pending.parent !== input.parent) continue;
+      await pending.ready;
+      signal.throwIfAborted();
+      break;
     }
-    // Attachments still require the worker's catalog check.
-    if (!input.attachedTable && this.snapshots.get(input.parent)?.data.plotId === input.plotId) {
+    if (this.snapshots.get(input.parent)?.data.plotId === input.plotId) {
       for (const item of this.prepared.values()) {
         if (item.step.parent === input.parent && item.current() && item.input === linkKey(input))
           return item.plot.total;
