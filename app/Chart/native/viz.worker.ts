@@ -39,9 +39,6 @@ self.onmessage = ({ data }: MessageEvent<VizMessage>) => {
     case "cancel":
       pending.get(data.id)?.abort();
       return;
-    case "settle":
-      runtime.settle(data.chartId, data.plotId, data.accepted);
-      return;
     case "release":
       runtime.release(data.chartId);
       return;
@@ -63,18 +60,6 @@ async function run({ id, task }: Extract<VizMessage, { kind: "run" }>) {
       else {
         if (value.frame) transfer.push(value.frame.mask.buffer);
         if (value.selected) transfer.push(value.selected.buffer);
-      }
-      reply({ id, result }, transfer);
-      return;
-    }
-    if ("chain" in result) {
-      const transfer: Transferable[] = [];
-      for (const item of result.chain) {
-        const values = packMarks(item.plot);
-        if (!values) continue;
-        item.values = values;
-        item.plot = { ...item.plot, marks: [] };
-        transfer.push(values.buffer);
       }
       reply({ id, result }, transfer);
       return;

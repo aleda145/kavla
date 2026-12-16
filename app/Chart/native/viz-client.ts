@@ -44,12 +44,6 @@ export function createWorkerTransport(
       }
       const { result, values } = data;
       if (values && "plot" in result && result.plot) result.plot.marks = unpackMarks(values, result.plot);
-      if ("chain" in result) {
-        for (const item of result.chain) {
-          if (item.values) item.plot.marks = unpackMarks(item.values, item.plot);
-          delete item.values;
-        }
-      }
       consumer.resolve(result);
     } catch (error) {
       consumer.reject(error);
@@ -94,9 +88,6 @@ export function createWorkerTransport(
         pending.delete(id);
         signal.removeEventListener("abort", abort);
       }
-    },
-    settle(chartId, plotId, accepted) {
-      worker?.postMessage({ kind: "settle", chartId, plotId, accepted } satisfies VizMessage);
     },
     release(chartId) {
       // Cancel before releasing the slot so a slow query can't repopulate it.

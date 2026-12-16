@@ -138,7 +138,7 @@ import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea } from ".
 import { ScatterAxes } from "./ScatterAxes";
 import { matchesScatterBins, rememberScatterMembership, scatterCountPlan, scatterEnclosure } from "./scatter-enclosure";
 import type { DragCommit, DragFrame } from "./viz-drag";
-import type { ChainPreview, VizPlot, VizSession } from "./viz-session";
+import type { VizPlot, VizSession } from "./viz-session";
 import { useVisualizationSession } from "./VisualizationProvider";
 
 const headerHeight = 42;
@@ -474,44 +474,25 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const candidate =
     linkedPreview?.settings === settings && linkedPreview.viz === viz ? linkedPreview.result : undefined;
 
-  const [batch, setBatch] = useState<(ChainPreview & { viz: VizSession; settings: string }) | null>(null);
-  const batchPlot = useValue(
-    "linked chart batch",
-    () => (batch?.viz === viz && batch.settings === settings && batch.current() ? batch.plot : undefined),
-    [batch, viz, settings]
-  );
-
-  useLayoutEffect(() => {
-    if (batch && !batchPlot) batch.viz.discardPreview(shape.id, batch.plot);
-  }, [batch, batchPlot, shape.id]);
-
   // Keep the last plot during resize. Returning to the viewport can also reuse
   // it after Mosaic has evicted its Arrow table, within the same session.
-  const settled = loaded?.viz === viz && loaded.revision === requestKey ? loaded.data : null;
-  const plotReady = Boolean(settled && loaded?.queryWidth === queryWidth && loaded.queryHeight === queryHeight);
-
-  // The next plot can arrive before this chart's own query starts. Keep
-  // the existing request settled while the preview is read-only.
-  const fullPlot = batchPlot && batchPlot !== settled ? null : settled;
+  const fullPlot = loaded?.viz === viz && loaded.revision === requestKey ? loaded.data : null;
+  const plotReady = Boolean(fullPlot && loaded?.queryWidth === queryWidth && loaded.queryHeight === queryHeight);
 
   // Share only the current overview. A zoom, draft drag or pending SQL
   // preview must never become the input to another chart.
   useLayoutEffect(() => {
     if (!source || !plotReady || !fullPlot || fullPlot.kind === "bar" || fullPlot.approximate) return;
-    viz.clearPreview(shape.id, fullPlot);
     const snapshot = {
       data: fullPlot,
       revision: source.revision,
       color: shape.props.color,
-      width: queryWidth,
-      height: queryHeight,
-      preview: (value: ChainPreview | null) => setBatch(value && { ...value, viz, settings }),
     };
     viz.snapshots.set(shape.id, snapshot);
     return () => {
       if (viz.snapshots.get(shape.id) === snapshot) viz.snapshots.delete(shape.id);
     };
-  }, [viz, shape.id, shape.props.color, source, fullPlot, plotReady, settings]);
+  }, [viz, shape.id, shape.props.color, source, fullPlot, plotReady]);
 
   const loadPlot = useCallback(
     (signal: AbortSignal) => {
@@ -523,7 +504,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           setLoaded(null);
           return;
         }
-        if (viz.hasPreview(shape.id)) return;
         // While SQL is running a candidate is visual only. The next request
         // validates it against the executed SQL before publishing it.
         return linkedPlotSource(editor, viz, shape, queryWidth, queryHeight, signal).then(
@@ -560,7 +540,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
             setLinkedPreview(null);
           }
         }
-        viz.clearPreview(shape.id);
         setPlotStatus({ startTime: Date.now() });
         const reuse = kind !== "bar" && shape.props.limit === null ? savedPlotSource(editor, source.id) : undefined;
         const load = () =>
@@ -660,9 +639,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   // fullPlot can publish a snapshot, rebind a drawing or enable interaction.
   const previous = kind !== "bar" && loaded?.viz === viz && loaded.settings === settings ? loaded.data : undefined;
   const provisional =
-    !fullPlot && source !== undefined && !plotCancelled && !error
-      ? (batchPlot ?? candidate?.plot ?? previous)
-      : undefined;
+    !fullPlot && source !== undefined && !plotCancelled && !error ? (candidate?.plot ?? previous) : undefined;
   const currentPlot = useMemo(
     () => provisional ?? (fullPlot && zoomedPlot(fullPlot, view, refined)),
     [fullPlot, view, refined, provisional]
@@ -812,9 +789,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       chartAreaValue(editor, shape) !== areaValue
     )
       return;
-    const rebound = viz.rebound.get(fullPlot);
-    const prepared = rebound && serializeSelections(rebound.before) === areaValue ? rebound.after : undefined;
-    const next = regions.map((area, index) => {
+    const next = regions.map((area) => {
       if (
         fullPlot.xKind !== "category" &&
         matchesPlot(area) &&
@@ -825,8 +800,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         area.y.domain.every((value, i) => value === fullPlot.y.domain[i])
       )
         return area;
-      if (prepared)
-        return { ...prepared[index], sourceId: source.id, sourceRevision: source.revision, sourceSQL: source.sql };
       return areaOnPlot(area, shape, fullPlot, geometry, source);
     });
     if (serializeSelections(next) !== areaValue) {
@@ -1543,10 +1516,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   if (currentPlot && zoomed) {
     rowDetails.push(`${currentPlot.approximate ? "≈" : ""}${currentPlot.inView?.toLocaleString() ?? "…"} in view`);
   }
-  const batchCount = batchPlot && viz.rebound.get(batchPlot)?.selected;
-  if (batchCount !== undefined) {
-    rowDetails.push(`${batchCount.toLocaleString()} selected`);
-  } else if (canSelect && firstRegion && !batchPlot) {
+  if (canSelect && firstRegion) {
     if (drag.draft && localCount === null) rowDetails.push(`${drag.action} selection…`);
     else if (!selectionCurrent) rowDetails.push("Selection out of date");
     else if (count === null) rowDetails.push("Counting…");
@@ -1978,7 +1948,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                   {currentPlot && (
                     <>
                       {provisional
-                        ? batchPlot || candidate
+                        ? candidate
                           ? "Preview · "
                           : "Updating · "
                         : compact && currentPlot.approximate
