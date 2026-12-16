@@ -34,22 +34,24 @@ export function createPlotDrag(start: DragStart, full: ChartData, refined?: Char
   const geometry = chartGeometry(width, height, plot.x, plot.y, padMarks);
   const fixed = chartHighlights(plot, start.fixed).marks;
   const { marks } = plot;
-  let last: { key: string; selected: Uint8Array } | undefined;
+  let last: { key: string; selected: Uint8Array; barHits?: ChartData["marks"] } | undefined;
 
   function membership(area: Outline) {
     const { polygon, holes, inverted } = area;
     const key = JSON.stringify([polygon, holes, Boolean(inverted)]);
-    if (last?.key === key) return last.selected;
+    if (last?.key === key) return last;
     const selected = new Uint8Array(marks.length);
-    if (plot.kind === "bar") {
-      const bars = new Set(hitBars(plot, geometry, polygon, inverted, holes));
+    // Keep layout order for the saved keys. Grouped bars can differ from plot order.
+    const barHits = plot.kind === "bar" ? hitBars(plot, geometry, polygon, inverted, holes) : undefined;
+    if (barHits) {
+      const bars = new Set(barHits);
       for (let i = 0; i < marks.length; i++) selected[i] = Number(bars.has(marks[i]));
     } else {
       const hit = markHitTest(area);
       for (let i = 0; i < marks.length; i++) selected[i] = Number(hit(marks[i]));
     }
-    last = { key, selected };
-    return selected;
+    last = { key, selected, barHits };
+    return last;
   }
 
   return (move: DragMove): DragFrame | DragCommit => {
@@ -59,7 +61,7 @@ export function createPlotDrag(start: DragStart, full: ChartData, refined?: Char
     // inversions save the interior as exclusions, even outside the viewport.
     const exclude = plot.kind === "scatter" && inverted && plot.xKind !== "category";
     const inside = exclude ? { ...area, inverted: false } : area;
-    const selected = membership(inside);
+    const { selected, barHits } = membership(inside);
     // Transfer a separate union. Keep the moving hits intact for release.
     const mask = new Uint8Array(marks.length);
     let rows = 0;
@@ -84,7 +86,7 @@ export function createPlotDrag(start: DragStart, full: ChartData, refined?: Char
     if (plot.kind === "scatter") scatterMembership(marks, inside, selected);
     const bound = {
       ...move.release,
-      ...selectionRegion(plot, geometry, polygon, color, inverted, holes, { drawingId, zoomed: view.k > 1 }),
+      ...selectionRegion(plot, geometry, polygon, color, inverted, holes, { drawingId, zoomed: view.k > 1, barHits }),
     };
     const pending = view.k > 1 && full.reduced && detail?.view !== view;
     const committed = commitDrawing(bound, view, full, plot, detail, pending);
