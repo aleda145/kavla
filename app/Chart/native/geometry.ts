@@ -500,30 +500,19 @@ export function selectionRegion(
   holes?: Point[][],
   capture?: { drawingId: string; zoomed?: boolean; barHits?: Mark[] }
 ) {
-  if (data.kind !== "bar") return pointSelectionRegion(data, polygon, inverted, holes, capture);
-  // Store the selected keys so SQL and both renderers use the same bars.
-  const bars = capture?.barHits ?? hitBars(data, geometry, polygon, inverted, holes);
-  const series: SeriesSelection = {
-    kind: "bar",
-    color,
-    stacked: data.stacked,
-    aggregation: data.barAggregation,
-    keys: bars.map((mark) => [mark.xValue ?? null, mark.colorValue ?? null]),
-  };
-  return { x: data.x, y: data.y, polygon, holes, ...(inverted ? { inverted } : {}), version: 2 as const, series };
-}
-
-// Lines and scatter plots use analytical coordinates. The worker can
-// rebind them without reconstructing the canvas layout or screen scales.
-export function pointSelectionRegion(
-  data: ChartData,
-  polygon: Point[],
-  inverted = false,
-  holes?: Point[][],
-  capture?: { drawingId: string; zoomed?: boolean }
-) {
-  if (data.kind !== "line" && data.kind !== "scatter") throw new Error("Expected a line or scatter plot.");
   const region = { x: data.x, y: data.y, polygon, holes, ...(inverted ? { inverted } : {}) };
+  if (data.kind === "bar") {
+    // Store the selected keys so SQL and both renderers use the same bars.
+    const bars = capture?.barHits ?? hitBars(data, geometry, polygon, inverted, holes);
+    const series: SeriesSelection = {
+      kind: "bar",
+      color,
+      stacked: data.stacked,
+      aggregation: data.barAggregation,
+      keys: bars.map((mark) => [mark.xValue ?? null, mark.colorValue ?? null]),
+    };
+    return { ...region, version: 2 as const, series };
+  }
   if (!capture && data.kind === "scatter" && data.xKind === "number")
     return { ...region, version: 1 as const, series: undefined };
   const series: SeriesSelection =

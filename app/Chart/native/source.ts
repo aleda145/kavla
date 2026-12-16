@@ -5,10 +5,10 @@ import { buildRemoteSQLFromDag, walkSQLDag, type SQLDagExecutionPlan } from "../
 import { supportsChartSelections } from "../../SQLTextArea/restoreRemoteQueryView";
 import { getSelectedAreaSource } from "../../SQLTextArea/selected-area";
 import { chartAreaValue, readChartSelections } from "./chart-selection";
-import type { ChainStep, VizPlot, VizSession } from "./viz-session";
+import type { VizPlot, VizSession } from "./viz-session";
 import { UpstreamChartError } from "./chart-error";
 import { identifier } from "./selection";
-import type { getOrderedDependenciesForSQL, SQLDependencyShape } from "../../SQLTextArea/sqlDependencies";
+import type { SQLDependencyShape } from "../../SQLTextArea/sqlDependencies";
 import { getRemoteSourceMetadata } from "../../DataSource/remote-source-metadata";
 import { ast, Dialect, parse } from "@polyglot-sql/sdk";
 
@@ -254,7 +254,7 @@ function linkedPlotInput(editor: Editor, viz: VizSession, query: SQLTextAreaShap
   if (executedSQL(source) !== parentSQL) return;
   const regions = readChartSelections(chartAreaValue(editor, chart), chart.id);
   if (regions.some((area) => area.sourceId !== source.id || area.sourceRevision !== snapshot.revision)) return;
-  return { snapshot, source, deps, link: { parent: chart.id, plotId: data.plotId, relation, regions } };
+  return { snapshot, deps, link: { parent: chart.id, plotId: data.plotId, relation, regions } };
 }
 
 export async function chartQueryResult(
@@ -293,8 +293,6 @@ export async function chartQueryResult(
   return { rowCount, needsFirstPage };
 }
 
-type Plan = ReturnType<typeof getOrderedDependenciesForSQL>;
-
 function compatibleTarget(shape: ChartShape, data: VizPlot, parentColor: string | null, clustered: boolean) {
   const { x, y, color } = shape.props;
   return (
@@ -308,116 +306,6 @@ function compatibleTarget(shape: ChartShape, data: VizPlot, parentColor: string 
     (shape.meta.nativeYLog === true) === (data.y.type === "log") &&
     shape.props.yAxisScale !== "zero"
   );
-}
-
-// The scheduler has already resolved every affected query, including the
-// branches waiting for an intermediate drawing. Only follow direct SELECT *
-// edges between mounted charts with compatible, confirmed overviews.
-export function prepareChartChain(
-  editor: Editor,
-  viz: VizSession,
-  query: SQLTextAreaShape,
-  plans: Map<TLShapeId, Plan>,
-  signal: AbortSignal
-) {
-  if (plans.size < 2 || viz.snapshots.size < 3 || query.props.isDirty || query.props.error) return;
-  const root = linkedPlotInput(editor, viz, query, plans.get(query.id)?.orderedDependencies);
-  if (!root || root.snapshot.data.x.type !== "linear" || root.snapshot.data.y.type !== "linear") return;
-  const { parent, plotId, regions } = root.link;
-  const rootChart = editor.getShape<ChartShape>(parent);
-  if (!rootChart) return;
-  const initial = chartAreaValue(editor, rootChart);
-  const rootSource = root.source.id;
-  const revision = root.snapshot.revision;
-  const current = new Map<string, () => boolean>();
-  current.set(parent, () => {
-    const chart = editor.getShape<ChartShape>(parent);
-    const source = editor.getShape<SQLTextAreaShape>(rootSource);
-    return (
-      !!chart &&
-      chart.props.sourceShapeId === rootSource &&
-      chartAreaValue(editor, chart) === initial &&
-      !!source &&
-      !source.props.isDirty &&
-      !source.props.isRunning &&
-      !source.props.error &&
-      chartSourceRevision(source, chart.props.limit) === revision &&
-      viz.snapshots.get(parent)?.data.plotId === plotId
-    );
-  });
-  const steps: ChainStep[] = [];
-  const sorted = [...plans].sort((a, b) => a[1].orderedDependencies.length - b[1].orderedDependencies.length);
-  for (const [id, plan] of sorted) {
-    const area = plan.areaInputs[0];
-    const from = area?.chart;
-    if (!from || !plan.immediateUpstreamIds.includes(from.id) || area.bindings.length !== 1) continue;
-    if (from.id === parent && id !== query.id) continue;
-    if (from.id !== parent && !chartAreaValue(editor, from)) continue;
-    const upstream = current.get(from.id);
-    const snapshot = viz.snapshots.get(from.id);
-    const sql = editor.getShape<SQLTextAreaShape>(id);
-    if (!upstream || !snapshot || !sql || sql.props.isDirty || sql.props.isRunning || sql.props.error) continue;
-    const match = selectStar.exec(sql.props.text);
-    if (!match || match[2]) continue;
-    const relation = area.bindings[0];
-    for (const [chartId, target] of viz.snapshots) {
-      if (current.has(chartId)) continue;
-      const chart = editor.getShape<ChartShape>(chartId as TLShapeId);
-      if (!chart || chart.props.sourceShapeId !== id || editor.isShapeOrAncestorLocked(chart.id)) continue;
-      if (!compatibleTarget(chart, snapshot.data, snapshot.color, relation.kind !== "selection")) continue;
-      if (target.data.xKind === "category" || target.revision !== chartSourceRevision(sql, null)) continue;
-      const drawings = readChartSelections(chartAreaValue(editor, chart), chart.id);
-      if (drawings.some((r) => r.sourceRevision !== target.revision || r.series?.kind !== target.data.kind)) continue;
-      if (!drawings.length && editor.getCulledShapes().has(chart.id)) continue;
-      steps.push({
-        chartId,
-        parent: from.id,
-        relation,
-        regions: drawings,
-        chartType: chart.props.chartType === "line" ? "line" : "scatter",
-        color: chart.props.color,
-        width: target.width,
-        height: target.height,
-      });
-      // Rebinding changes domains and source revisions, but the user's
-      // outlines, query text and chart configuration must still match.
-      const outlines = (c: ChartShape) =>
-        JSON.stringify(
-          readChartSelections(chartAreaValue(editor, c), c.id).map((r) => [
-            r.drawingId,
-            r.groupName,
-            r.polygon,
-            r.holes,
-            r.inverted,
-          ])
-        );
-      const original = outlines(chart);
-      const initialDrawing = chartAreaValue(editor, chart);
-      const settings = JSON.stringify(chart.props);
-      current.set(chartId, () => {
-        if (signal.aborted || editor.isDisposed || !upstream()) return false;
-        const live = editor.getShape<ChartShape>(chart.id);
-        const q = editor.getShape<SQLTextAreaShape>(id);
-        return (
-          !!live &&
-          !!q &&
-          !q.props.isDirty &&
-          !q.props.error &&
-          q.props.text === sql.props.text &&
-          q.meta.selectedAreaChartId === sql.meta.selectedAreaChartId &&
-          JSON.stringify(q.meta.chartRows) === JSON.stringify(sql.meta.chartRows) &&
-          JSON.stringify(live.props) === settings &&
-          live.meta.nativeXLog === chart.meta.nativeXLog &&
-          live.meta.nativeYLog === chart.meta.nativeYLog &&
-          !editor.isShapeOrAncestorLocked(chart.id) &&
-          (chartAreaValue(editor, live) === initialDrawing || outlines(live) === original)
-        );
-      });
-    }
-  }
-  if (steps.length >= 2 && !steps.some((s) => viz.hasPreview(s.chartId))) {
-    viz.prepareChain({ kind: "chain", parent, plotId, regions, steps }, current, signal);
-  }
 }
 
 export type LinkedPlot = { plot: VizPlot; sql: string; chartId: TLShapeId; parentPlotId: number };

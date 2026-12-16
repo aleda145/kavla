@@ -39,7 +39,7 @@ Scatter and line charts reuse data automatically. A settled plot has the same po
 
 ### Choosing what to load
 
-Coordinate caching, linked plots, chain previews and query counts share one source check. The canvas traces the executed SQL back to a single unsampled DuckDB source. It accepts direct `SELECT *` reads, simple filters, single-column ordering and chart relations without row limits. Ordered and chart-derived queries always read their result view when loading from SQL, so they retain the ordering, selection and cluster labels.
+Coordinate caching, linked plots and query counts share one source check. The canvas traces the executed SQL back to a single unsampled DuckDB source. It accepts direct `SELECT *` reads, simple filters, single-column ordering and chart relations without row limits. Ordered and chart-derived queries always read their result view when loading from SQL, so they retain the ordering, selection and cluster labels.
 
 Document uploads are immutable. For an attachment, the worker checks the DuckDB catalog when loading the overview. It requires a read-only physical table without generated columns and verifies both axis columns. A view can change its values while keeping the same row count, so it uses ordinary SQL for counts and downstream plots. Mosaic caches the catalog lookup by revision. Verified overviews carry the table name through resizes and linked plots in memory. Each link checks it against the current source chain before reusing data.
 
@@ -61,11 +61,9 @@ A direct selection or named cluster can feed a line or scatter with the same axe
 
 ### Linked chart chains
 
-On drawing release, the [scheduler](../../SQLTextArea/QueryScheduler.ts) already knows which queries depend on the edit. For a cached branch with at least two downstream charts, [source.ts](source.ts) collects compatible direct `SELECT *` links between mounted scatter and line charts. It sends one request with the root plot ID, current drawings and destination settings in dependency order. A single link still uses the individual plot path.
+The [query scheduler](../../SQLTextArea/QueryScheduler.ts) updates each branch in dependency order. In a chain A → B → C → D, changing a drawing on A starts B’s query. B can preview its result from A’s confirmed overview while SQL runs. Once B confirms its plot and updates its drawings against the new axes and bins, C can use B’s result. D waits for C in the same way. Independent branches can run together.
 
-The worker filters or clusters each parent, builds the destination plot, then rebinds that chart’s saved drawings to the new axes and bins. It can use those results immediately for the next step. It returns the plots, selection counts and updated drawing geometry together. A missing cache entry or a split bin that requires approximation ends just that branch of the batch. The remaining queries use the normal scheduler.
-
-The canvas shows the results together as read-only previews. DuckDB still registers each result view in dependency order. The first registration can use the batch count, and tables still request their pages. After each query succeeds, the canvas verifies the executed SQL, source revision, parent plot ID, drawing membership, destination settings and row count before adopting a preview. Only then can that chart publish its rebound drawings or accept editing. A changed input, failed query or mismatched result invalidates the affected preview and its descendants. The worker keeps at most one pending overview per chart separately from the confirmed one. These previews are session-local and never saved in a document.
+Changing a drawing on C updates D directly. A and B keep their plots. D can use C’s cached coordinates or exact bins if available. A cache miss or a need for finer detail can send D back to DuckDB, where the SQL may include upstream expressions. This cache holds chart data in the visualization session. It does not materialize intermediate SQL tables.
 
 ### Selection counts and table pages
 
@@ -125,7 +123,7 @@ See [source eligibility](source.ts), [plot planning](chart-data.ts), [coordinate
 
 ## Mosaic optimization
 
-- Releasing a drawing queues linked queries on the next event loop turn. Each intermediate chart confirms its plot and updates its drawings against the new source before the next linked SQL query runs. Compatible chains can preview all the new plots together before those confirmations finish. The 80 ms batching delay still applies when knob values change. Independent branches can run together. An offscreen chart with a linked drawing can load its overview for this update.
+- Releasing a drawing queues linked queries on the next event loop turn. Each intermediate chart confirms its plot and updates its drawings against the new source before the next linked SQL query runs. The 80 ms batching delay still applies when knob values change. Independent branches can run together. An offscreen chart with a linked drawing can load its overview for this update.
 - `ChartSelectionRuntime` tracks drawing edits, repairs saved links and checks whether each source plot is current. `KnobRuntime` handles knob changes and inference. One page-level `QueryScheduler` collects both inputs and queues each affected SQL shape once per batch. If an input changes during execution, the query finishes before the scheduler runs it with the latest inputs.
 - Other charts wait until they enter the viewport to start queries. Panning away lets in-flight plots, selection counts and column statistics finish. Returning to a mounted chart reuses its pending or completed plot when the session, source revision, chart settings and query dimensions still match, even if Mosaic evicted the Arrow table. Changing the inputs or unmounting the chart withdraws obsolete requests.
 - While a chart shape is being resized, its existing marks scale with it. Releasing the handle requests the final plot. Escape restores the original size. Starting another resize withdraws the previous request, and the CLI interrupts the DuckDB read when its last chart withdraws. Identical plot requests share work and completed results use the document cache.
