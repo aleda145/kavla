@@ -7,7 +7,6 @@ import {
   markHitTest,
   ringHitTest,
   type Axis,
-  type BarKey,
   type ChartSelection,
   type Point,
   type ScatterBounds,
@@ -491,10 +490,6 @@ export function hitBars(
   return hits;
 }
 
-export function hitBarKeys(...args: Parameters<typeof hitBars>): BarKey[] {
-  return hitBars(...args).map((mark) => [mark.xValue ?? null, mark.colorValue ?? null]);
-}
-
 // Drawing and moving an outline both bind it to the currently plotted axes.
 export function selectionRegion(
   data: ChartData,
@@ -503,16 +498,17 @@ export function selectionRegion(
   color: string | null,
   inverted = false,
   holes?: Point[][],
-  capture?: { drawingId: string; zoomed?: boolean }
+  capture?: { drawingId: string; zoomed?: boolean; barHits?: Mark[] }
 ) {
   if (data.kind !== "bar") return pointSelectionRegion(data, polygon, inverted, holes, capture);
   // Store the selected keys so SQL and both renderers use the same bars.
+  const bars = capture?.barHits ?? hitBars(data, geometry, polygon, inverted, holes);
   const series: SeriesSelection = {
     kind: "bar",
     color,
     stacked: data.stacked,
     aggregation: data.barAggregation,
-    keys: hitBarKeys(data, geometry, polygon, inverted, holes),
+    keys: bars.map((mark) => [mark.xValue ?? null, mark.colorValue ?? null]),
   };
   return { x: data.x, y: data.y, polygon, holes, ...(inverted ? { inverted } : {}), version: 2 as const, series };
 }
