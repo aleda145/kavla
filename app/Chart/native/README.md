@@ -6,7 +6,11 @@ The right-hand action bar contains the chart types, Options, and Query. With one
 
 ## Navigating a plot
 
-With the Select tool, hover over a scatter or line plot with a numeric or time X axis for half a second. Once **Enable Zoom** fills, scroll to zoom around the pointer. Ctrl/Cmd-scroll stays with the canvas. Drag empty plot space to pan, click the percentage beside the legends at the bottom right to reset to 100%, or use **Zoom to drawing** on a selected outline. Lines keep a fixed Y axis. Bar charts and categorical axes retain canvas scrolling.
+With the Select tool, drag from empty plot space to preview a rectangle on any chart that allows drawing. This works immediately at any zoom level, including on bar charts and categorical axes. Release to add it alongside existing selections, or press Escape to cancel. Each rectangle is an editable chart drawing with the same handles, naming, undo and linked queries as a lasso. Dragging an existing drawing still moves it.
+
+While zoomed in, hold Alt/Option and drag empty plot space to pan immediately. Plain drag also pans when drawing is unavailable. Click the percentage beside the legends at the bottom right to reset to 100%, or use **Zoom to drawing** on a selected outline.
+
+Only wheel zoom has a hover delay. Hover over a scatter or line plot with a numeric or time X axis for half a second. Once **Enable Zoom** fills, scroll to zoom around the pointer. Ctrl/Cmd-scroll stays with the canvas. Lines keep a fixed Y axis. Bar charts and categorical axes retain canvas scrolling.
 
 The chart previews existing marks immediately. When a pan ends or the wheel has been idle for 150 ms, reduced plots request any missing detail through the document coordinator. Scatter bins cover the visible range and switch to points at 10,000 visible observations or fewer. Lines recalculate extrema per visible pixel and keep neighboring points for segments crossing the edges. **Stop** during refinement returns to the overview.
 
@@ -27,11 +31,11 @@ Drawings remain in full-chart coordinates. Zooming preserves their stored bounds
 
 ### Editing a selection
 
-Moving, resizing or rotating a drawing starts a [worker drag](viz-drag.ts) on the first movement. The canvas sends the overview and detail IDs, viewport, dimensions and stationary drawings once. The worker reconstructs the displayed plot and classifies those stationary drawings once. Subsequent previews carry just the drag ID and moving outline. One request runs at a time and only the newest waiting position survives.
+Creating a rectangle or moving, resizing or rotating a drawing starts a [worker drag](viz-drag.ts) on the first movement. The canvas sends the overview and detail IDs, viewport, dimensions and stationary drawings once. The worker reconstructs the displayed plot and classifies those stationary drawings once. Subsequent previews carry just the drag ID and moving outline. One request runs at a time and only the newest waiting position survives.
 
 The worker returns one byte per displayed mark in plot order and the sum of the highlighted contributors. Overlaps count once. The canvas paints scatter masks directly and maps line and bar masks back to their displayed marks. The footer only uses the live count when the unzoomed marks can account for the selected rows. No preview writes editor history or triggers linked SQL.
 
-Release replaces any waiting preview. The worker checks the final polygon and holes against the last computed hits, then binds the drawing to the plot and generates scatter bounds and eligible SQL masks. It keeps the moving membership separate from the union so other drawings cannot leak into the saved selection. Only a matching overview can seed the canvas membership cache. Zoomed drawings keep their existing multi-grid rules. A missing worker snapshot falls back to the same calculation on the grabbed plot in the canvas. Cancellation discards outstanding replies. Creating a new drawing and keyboard edits still bind synchronously.
+Release replaces any waiting preview. The worker checks the final polygon and holes against the last computed hits, then binds the drawing to the plot and generates scatter bounds and eligible SQL masks. It keeps the moving membership separate from the union so other drawings cannot leak into the saved selection. Only a matching overview can seed the canvas membership cache. Zoomed drawings keep their existing multi-grid rules. A missing worker snapshot falls back to the same calculation on the grabbed plot in the canvas. Cancellation discards outstanding replies. Capturing a tldraw shape and keyboard edits still bind synchronously.
 
 The headless browser benchmark injects the same runtime in-process so it can instrument the benchmark connector. Its timings exclude worker scheduling and message transfers.
 

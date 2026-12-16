@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type SVGAttributes } from "react";
 import { atom, react, useValue, type Editor, type TLShapeId } from "tldraw";
 import { useTldrawScrollArea } from "../../DataSource/useTldrawScrollArea";
 import { TldrawScrollAreaIndicator } from "../../DataSource/TldrawScrollAreaIndicator";
@@ -29,6 +29,8 @@ type Props = {
   plotOffset: Point;
   view: ChartZoom;
   onZoom?: (view: ChartZoom, gesture: "wheel" | "pan") => void;
+  draggingDrawing: boolean;
+  rectangle?: SVGAttributes<SVGGraphicsElement>;
   avoid?: ReturnType<typeof selectionBounds>;
   children: ReactNode;
 };
@@ -53,6 +55,8 @@ export function LazyChartPlot({
   plotOffset,
   view,
   onZoom,
+  draggingDrawing,
+  rectangle,
   avoid,
   children,
 }: Props) {
@@ -69,6 +73,14 @@ export function LazyChartPlot({
   function pagePoint(event: { clientX: number; clientY: number }) {
     return editor.screenToPage({ x: event.clientX, y: event.clientY });
   }
+  // Loose strokes are hit-tested by tldraw even when the plot is the DOM target.
+  function hitOtherShape(page: Point) {
+    const hit = editor.getShapeAtPoint(page, {
+      renderingOnly: true,
+      margin: editor.options.hitTestMargin / editor.getZoomLevel(),
+    });
+    return hit && hit.id !== shapeId;
+  }
   function position(point: Point) {
     const local = editor.getPointInShapeSpace(shapeId, point);
     return geometry.toAnalytical({ x: local.x - plotOffset.x, y: local.y - plotOffset.y });
@@ -80,6 +92,7 @@ export function LazyChartPlot({
       if (
         !canZoom ||
         !onZoom ||
+        draggingDrawing ||
         pan.current ||
         event.ctrlKey ||
         event.metaKey ||
@@ -167,6 +180,8 @@ export function LazyChartPlot({
           !canZoom ||
           !onZoom ||
           view.k === 1 ||
+          draggingDrawing ||
+          (rectangle && !event.altKey && event.pointerType !== "touch") ||
           event.button !== 0 ||
           !event.isPrimary ||
           editor.inputs.isPanning ||
@@ -175,14 +190,7 @@ export function LazyChartPlot({
           return;
         const page = pagePoint(event);
         const start = position(page);
-        if (!inside(start)) return;
-        // Loose strokes are hit-tested by tldraw even when the plot is the DOM target.
-        // Let the Select tool handle them before capturing a drag for chart panning.
-        const hit = editor.getShapeAtPoint(page, {
-          renderingOnly: true,
-          margin: editor.options.hitTestMargin / editor.getZoomLevel(),
-        });
-        if (hit && hit.id !== shapeId) return;
+        if (!inside(start) || hitOtherShape(page)) return;
         event.stopPropagation();
         event.currentTarget.setPointerCapture(event.pointerId);
         pan.current = { start, view, pointerId: event.pointerId };
@@ -211,11 +219,29 @@ export function LazyChartPlot({
       onPointerDownCapture={clearHover}
       onPointerCancel={clearHover}
     >
-      <TldrawScrollAreaIndicator indicator={scroll.indicator} action="Zoom" />
+      {!panning && !draggingDrawing && <TldrawScrollAreaIndicator indicator={scroll.indicator} action="Zoom" />}
       {data.kind === "scatter" ? (
         <ScatterMarks {...marksProps} marks={data.marks} plan={data.plan} mask={mask} />
       ) : (
         <SeriesMarks {...marksProps} data={data} />
+      )}
+      {rectangle && !panning && (
+        <svg width={width} height={height} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
+          <rect
+            {...rectangle}
+            x={geometry.plot.left}
+            y={geometry.plot.top}
+            width={geometry.plot.width}
+            height={geometry.plot.height}
+            fill="transparent"
+            style={{ pointerEvents: "all", cursor: "crosshair" }}
+            onPointerDown={(event) => {
+              if (event.altKey || event.ctrlKey || event.metaKey || event.pointerType === "touch") return;
+              if (!editor.isIn("select.idle") || hitOtherShape(pagePoint(event))) return;
+              rectangle.onPointerDown?.(event);
+            }}
+          />
+        </svg>
       )}
       {children}
       {canHover && hoverActive && !scroll.indicator.isVisible && (

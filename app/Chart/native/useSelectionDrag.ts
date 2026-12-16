@@ -20,7 +20,7 @@ type Geometry = ReturnType<typeof chartGeometry>;
 type DrawingEvent = PointerEvent<SVGGraphicsElement>;
 
 export type DrawingDragProfile = {
-  action: "move" | "resize" | "rotate";
+  action: "create" | "move" | "resize" | "rotate";
   pointerUpdates: number;
   samples: number[];
   releasedAt?: number;
@@ -151,14 +151,16 @@ export function useSelectionDrag(
   focusedId: string | null,
   onFocus: (drawingId: string | null) => void,
   onCommit: (next: ChartSelection | DragCommit, profile?: DrawingDragProfile) => void,
-  onError: (error: unknown) => void
+  onError: (error: unknown) => void,
+  newRectangle?: () => ChartSelection
 ) {
   const [gesture, setGesture] = useState<{
     target: SVGGraphicsElement;
     pointerId: number;
     start: Point;
     screen: Point;
-    clickId: string;
+    clickId: string | null; // No existing drawing to focus when starting a rectangle.
+    selections: ChartSelection[];
     handle?: SelectionHandle;
     center?: Point;
     selection: ChartSelection;
@@ -171,7 +173,8 @@ export function useSelectionDrag(
     selection: ChartSelection;
     handle?: ResizeHandle;
   } | null>(null);
-  const active = gesture && selections.includes(gesture.selection) && gesture.geometry === geometry ? gesture : null;
+  const active = gesture && gesture.selections === selections && gesture.geometry === geometry ? gesture : null;
+  const creating = active?.clickId === null;
 
   function clear() {
     setFrame(null);
@@ -221,6 +224,19 @@ export function useSelectionDrag(
     if (Math.hypot(event.clientX - active.screen.x, event.clientY - active.screen.y) < 3) return null;
     const selection = active.selection;
     const end = plotPoint(event, geometry);
+    if (creating) {
+      const { start } = active;
+      const x = Math.max(0, Math.min(1, end.x));
+      const y = Math.max(0, Math.min(1, end.y));
+      const scale = editor.getZoomLevel();
+      if (
+        Math.abs(x - start.x) * geometry.plot.width * scale < 2 ||
+        Math.abs(y - start.y) * geometry.plot.height * scale < 2
+      )
+        return null;
+      const polygon = [start, { x, y: start.y }, { x, y }, { x: start.x, y }];
+      return { selection: { ...selection, polygon } };
+    }
     let edit: ReturnType<typeof rotateSelection>;
     let handle: ResizeHandle | undefined;
     if (isRotationHandle(active.handle)) {
@@ -314,25 +330,36 @@ export function useSelectionDrag(
           onFocus(event.key === "Escape" ? null : selection.drawingId);
         }
       },
+      ...pointerHandlers(selection, handle),
+    };
+  }
+
+  function pointerHandlers(selection?: ChartSelection, handle?: SelectionHandle): SVGAttributes<SVGGraphicsElement> {
+    return {
       onPointerDown(event) {
         if (!geometry || !plot || !event.isPrimary || event.button !== 0 || editor.inputs.isPanning || active) return;
+        let grabbed = selection ?? newRectangle?.();
+        if (!grabbed) return;
         event.stopPropagation();
         event.preventDefault();
-        event.currentTarget.focus({ preventScroll: true });
+        if (selection) event.currentTarget.focus({ preventScroll: true });
         const start = plotPoint(event, geometry);
         // Repeated clicks cycle through overlapping drawings. Drag the one already in focus.
-        let grabbed = selection;
         let clicked = selection;
-        if (!handle) {
+        if (selection && !handle) {
           const hits = selections.filter((r) => r === selection || selectsPoint(start, r)).reverse();
           const index = hits.findIndex((r) => r.drawingId === focusedId);
           grabbed = hits[index] ?? selection;
           clicked = index < 0 ? selection : hits[(index + 1) % hits.length];
         }
-        onFocus(grabbed.drawingId);
+        onFocus(selection ? grabbed.drawingId : null);
         event.currentTarget.setPointerCapture(event.pointerId);
         const profile: DrawingDragProfile | undefined = editor.getInstanceState().isDebugMode
-          ? { action: isRotationHandle(handle) ? "rotate" : handle ? "resize" : "move", pointerUpdates: 0, samples: [] }
+          ? {
+              action: !selection ? "create" : isRotationHandle(handle) ? "rotate" : handle ? "resize" : "move",
+              pointerUpdates: 0,
+              samples: [],
+            }
           : undefined;
         const queue = dragQueue(
           plot,
@@ -353,7 +380,8 @@ export function useSelectionDrag(
           target: event.currentTarget,
           pointerId: event.pointerId,
           start,
-          clickId: clicked.drawingId,
+          clickId: clicked?.drawingId ?? null,
+          selections,
           handle,
           center: isRotationHandle(handle) ? rotationCenter(grabbed.polygon, geometry) : undefined,
           screen: { x: event.clientX, y: event.clientY },
@@ -395,9 +423,17 @@ export function useSelectionDrag(
     };
   }
   return {
+    rectangle: newRectangle ? pointerHandlers() : undefined,
+    creating,
     draft: active ? draft?.selection : null,
     frame: active && draft ? frame : null,
-    action: isRotationHandle(active?.handle) ? "Rotating" : active?.handle ? "Resizing" : "Moving",
+    action: creating
+      ? "Drawing"
+      : isRotationHandle(active?.handle)
+        ? "Rotating"
+        : active?.handle
+          ? "Resizing"
+          : "Moving",
     handlersFor,
   };
 }

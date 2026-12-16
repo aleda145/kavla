@@ -2,6 +2,7 @@ import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo
 import { createPortal } from "react-dom";
 import {
   HTMLContainer,
+  createShapeId,
   getDefaultColorTheme,
   STROKE_SIZES,
   useToasts,
@@ -875,11 +876,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     return zoomed ? regions.map((r) => projectDrawing(r, view, currentPlot)) : regions;
   }, [selectionCurrent, pendingDrawings, regions, zoomed, view, currentPlot]);
   const placed = pendingDrawings ? [] : projected;
-  const canMove = useValue(
-    "move chart selection",
-    () => canEditChart && placed.length > 0 && editor.isIn("select.idle"),
-    [editor, canEditChart, placed.length]
-  );
+  const canDraw = useValue("edit chart selection", () => canEditChart && editor.isIn("select.idle"), [
+    editor,
+    canEditChart,
+  ]);
+  const editable = canDraw && canSelect && !slice && !settingsOpen && !resizing && !pendingDrawings;
+  const canMove = editable && placed.length > 0;
   const chartRotation = useValue(
     "chart drawing cursor angle",
     () => (canMove && focusedId ? editor.getShapePageTransform(shape.id).rotation() : 0),
@@ -940,7 +942,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         selected: result.selected,
       });
     }
-    const updated = regions.map((r) => (r.drawingId === committed.drawingId ? committed : r));
+    const updated = regions.slice();
+    const index = updated.findIndex((r) => r.drawingId === committed.drawingId);
+    if (index < 0) {
+      updated.push(committed);
+      setFocusedId(committed.drawingId);
+    } else updated[index] = committed;
     setChartArea(editor, shape.id, updated);
     const value = chartAreaValue(editor, shape);
     if (result?.frame && typeof value === "string") setLastEdit({ plot: fullPlot, value, frame: result.frame });
@@ -967,32 +974,55 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       });
     }
   }
+  function newSelection(
+    drawingId: string,
+    polygon: Point[],
+    outline: ChartSelection["outline"],
+    holes?: Point[][]
+  ): ChartSelection {
+    if (!currentPlot || !geometry || !source) throw new Error("No plot for drawing.");
+    return {
+      ...selectionRegion(currentPlot, geometry, polygon, shape.props.color, false, holes),
+      semantics: "observations",
+      policy: "live",
+      sourceId: source.id,
+      sourceRevision: source.revision,
+      sourceSQL: source.sql,
+      chartId: shape.id,
+      drawingId,
+      outline,
+    };
+  }
   const drag = useSelectionDrag(
     editor,
-    canMove && !slice && !settingsOpen ? placed : [],
+    editable ? placed : [],
     geometry,
     fullPlot ? { viz, full: fullPlot, view, detail: refined, width, height, color: shape.props.color } : null,
     chartRotation,
     focusedId,
     setFocusedId,
     updateDrawing,
-    (error) => setSelectionError(message(error))
+    (error) => setSelectionError(message(error)),
+    editable && visible && fullPlot && !saved.error && (!firstRegion || selectionCurrent)
+      ? () => newSelection(createShapeId(), [], { color: "#000", width: 2, opacity: 1, dash: "solid" })
+      : undefined
   );
   const displayed = useMemo(() => {
     if (hoveredSelection) return [...placed, hoveredSelection];
     const draft = drag.draft;
+    if (draft && drag.creating) return [...placed, draft];
     if (draft) return placed.map((r) => (r.drawingId === draft.drawingId ? draft : r));
     return placed;
-  }, [placed, hoveredSelection, drag.draft]);
+  }, [placed, hoveredSelection, drag.draft, drag.creating]);
   const outlines = pendingDrawings ? projected : displayed;
   // Count each highlighted mark once, including all contributors to a bar or density cell.
   // A reduced line can still retain every observation when its runs are short.
   const canCountMarks = useMemo(() => {
-    if (!fullPlot || !selectionCurrent) return false;
+    if (!fullPlot || (!selectionCurrent && firstRegion)) return false;
     if (!fullPlot.reduced) return true;
     if (fullPlot.kind === "line") return fullPlot.marks.length === fullPlot.valid;
     return regions.every((region) => matchesScatterBins(fullPlot, region));
-  }, [fullPlot, selectionCurrent, regions]);
+  }, [fullPlot, selectionCurrent, firstRegion, regions]);
   // Keep the last confirmed paint while the first drag frame is in flight.
   const counted = useMemo(() => {
     if (!fullPlot || !selectionCurrent || !canCountMarks) return null;
@@ -1199,19 +1229,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           dash: drawing.props.dash,
         };
         const makeSelection = (region: Point[], holes?: Point[][]): ChartSelection => {
-          return legacy
-            ? { ...legacy, outline }
-            : {
-                ...selectionRegion(currentPlot, geometry, validatePolygon(region), shape.props.color, false, holes),
-                semantics: "observations",
-                policy: "live",
-                sourceId: source.id,
-                sourceRevision: source.revision,
-                sourceSQL: source.sql,
-                chartId: shape.id,
-                drawingId: drawing.id,
-                outline,
-              };
+          return legacy ? { ...legacy, outline } : newSelection(drawing.id, validatePolygon(region), outline, holes);
         };
         if (drawing.type !== "geo" && !loop && !legacy) {
           const stroke = limitLassoVertices(polygon, 508);
@@ -1515,9 +1533,9 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   if (currentPlot && zoomed) {
     rowDetails.push(`${currentPlot.approximate ? "≈" : ""}${currentPlot.inView?.toLocaleString() ?? "…"} in view`);
   }
-  if (canSelect && firstRegion) {
+  if (canSelect && (firstRegion || drag.draft)) {
     if (drag.draft && localCount === null) rowDetails.push(`${drag.action} selection…`);
-    else if (!selectionCurrent) rowDetails.push("Selection out of date");
+    else if (!selectionCurrent && firstRegion) rowDetails.push("Selection out of date");
     else if (count === null) rowDetails.push("Counting…");
     else if (count > 0) rowDetails.push(`${count.toLocaleString()} selected`);
   }
@@ -1656,13 +1674,13 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       yLabel={chartYLabel(currentPlot) + (yLog ? " · log" : "")}
       selections={outlines}
       debugBounds={debugBounds}
-      previewId={hoveredSelection?.drawingId}
+      previewId={hoveredSelection?.drawingId ?? (drag.creating ? drag.draft?.drawingId : undefined)}
       previewOutlines={highlights?.outlines}
       focusedId={focused?.drawingId}
       zoom={zoomLevel}
       xKind={currentPlot.xKind}
       categories={currentPlot.categories}
-      handlersFor={canMove && !slice && !settingsOpen ? drag.handlersFor : undefined}
+      handlersFor={canMove ? drag.handlersFor : undefined}
       onRename={
         canRename
           ? (drawingId, name) => {
@@ -1788,9 +1806,11 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 previewing={previewKey !== null}
                 visible={visible}
                 editing={resizing || settingsOpen || pickerOpen || Boolean(slice || focused || drag.draft)}
-                enableHover={!provisional && !settingsOpen && !slice && !resizing && !needsDetail}
+                enableHover={!provisional && !settingsOpen && !slice && !resizing && !needsDetail && !drag.creating}
+                rectangle={drag.rectangle}
                 view={view}
-                onZoom={zoomEnabled && !settingsOpen && !zoomDisabled ? changeView : undefined}
+                onZoom={zoomEnabled && !settingsOpen && !slice && !resizing ? changeView : undefined}
+                draggingDrawing={Boolean(drag.draft)}
                 avoid={focused?.inverted ? { left: 0, right: 1, bottom: 0, top: 1 } : bounds}
                 plotOffset={{ x: 4, y: 4 + headerHeight }}
               >
@@ -1993,7 +2013,11 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 <button
                   type="button"
                   className="kavla-scatter__button kavla-chart__zoom-level"
-                  title="Reset zoom to 100%"
+                  title={
+                    drag.rectangle
+                      ? "Reset zoom to 100% · Drag to select · Alt/Option-drag to pan"
+                      : "Reset zoom to 100%"
+                  }
                   aria-label={`Chart zoom ${zoomLabel}, reset to 100%`}
                   disabled={zoomDisabled}
                   onKeyDown={(event) => event.stopPropagation()}
