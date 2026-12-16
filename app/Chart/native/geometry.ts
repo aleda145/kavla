@@ -499,41 +499,49 @@ export function selectionRegion(
   holes?: Point[][],
   capture?: { drawingId: string; zoomed?: boolean }
 ) {
+  if (data.kind !== "bar") return pointSelectionRegion(data, polygon, inverted, holes, capture);
+  // Store the selected keys so SQL and both renderers use the same bars.
+  const series: SeriesSelection = {
+    kind: "bar",
+    color,
+    stacked: data.stacked,
+    aggregation: data.barAggregation,
+    keys: hitBarKeys(data, geometry, polygon, inverted, holes),
+  };
+  return { x: data.x, y: data.y, polygon, holes, ...(inverted ? { inverted } : {}), version: 2 as const, series };
+}
+
+// Lines and scatter plots use analytical coordinates. The worker can
+// rebind them without reconstructing the canvas layout or screen scales.
+export function pointSelectionRegion(
+  data: ChartData,
+  polygon: Point[],
+  inverted = false,
+  holes?: Point[][],
+  capture?: { drawingId: string; zoomed?: boolean }
+) {
+  if (data.kind !== "line" && data.kind !== "scatter") throw new Error("Expected a line or scatter plot.");
   const region = { x: data.x, y: data.y, polygon, holes, ...(inverted ? { inverted } : {}) };
-  let series: SeriesSelection;
-  if (data.kind === "bar") {
-    // Store the selected keys so SQL and both renderers use the same bars.
-    series = {
-      kind: "bar",
-      color,
-      stacked: data.stacked,
-      aggregation: data.barAggregation,
-      keys: hitBarKeys(data, geometry, polygon, inverted, holes),
-    };
-  } else if (data.kind === "line" || data.kind === "scatter") {
-    if (!capture && data.kind === "scatter" && data.xKind === "number")
-      return { ...region, version: 1 as const, series: undefined };
-    series =
-      data.xKind === "category"
-        ? { kind: data.kind, xKind: "category", categories: data.categories.map((category) => category.key) }
-        : { kind: data.kind, xKind: data.xKind };
-    if (capture && series.kind === "scatter") {
-      // Exclude the inside bins when inverted so offscreen rows remain selected.
-      // Older drawings already stored the included boxes even when inverted.
-      if (inverted && series.xKind !== "category") series.excludeBoxes = true;
-      const { boxes, selected } = scatterMembership(data.marks, {
-        polygon,
-        holes,
-        drawingId: capture.drawingId,
-        inverted: inverted && !series.excludeBoxes,
-      });
-      series.boxes = boxes;
-      // Zoomed drawings can span multiple grids. Short range filters are
-      // cheap and can skip whole row groups without computing cell IDs.
-      if (!capture.zoomed && boxes.length > 4) series.mask = scatterMask(data, selected);
-    }
-  } else {
-    throw new Error("This chart does not support selections.");
+  if (!capture && data.kind === "scatter" && data.xKind === "number")
+    return { ...region, version: 1 as const, series: undefined };
+  const series: SeriesSelection =
+    data.xKind === "category"
+      ? { kind: data.kind, xKind: "category", categories: data.categories.map((category) => category.key) }
+      : { kind: data.kind, xKind: data.xKind };
+  if (capture && series.kind === "scatter") {
+    // Exclude the inside bins when inverted so offscreen rows remain selected.
+    // Older drawings already stored the included boxes even when inverted.
+    if (inverted && series.xKind !== "category") series.excludeBoxes = true;
+    const { boxes, selected } = scatterMembership(data.marks, {
+      polygon,
+      holes,
+      drawingId: capture.drawingId,
+      inverted: inverted && !series.excludeBoxes,
+    });
+    series.boxes = boxes;
+    // Zoomed drawings can span multiple grids. Short range filters are
+    // cheap and can skip whole row groups without computing cell IDs.
+    if (!capture.zoomed && boxes.length > 4) series.mask = scatterMask(data, selected);
   }
   return { ...region, version: 2 as const, series };
 }

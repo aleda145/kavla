@@ -5,7 +5,8 @@ import type { createVisualizationSession } from "./coordinator.ts";
 import { linkedRowCount, linkedScatter } from "./linked-scatter.ts";
 import { linkedLineCoordinates } from "./scatter-coordinates.ts";
 import { readOnlyTable } from "./scatter-plot.ts";
-import type { PlotRequest, VizTransport } from "./viz-session.ts";
+import { pointSelectionRegion } from "./geometry.ts";
+import type { ChainPlot, ChainRequest, LinkInput, LinkRequest, PlotRequest, VizTransport } from "./viz-session.ts";
 
 // Keep at most the last overview and zoom detail per mounted chart. The
 // coordinate LRU owns the rows separately, so a displayed plot can't pin them.
@@ -14,6 +15,75 @@ export function createVizRuntime(session: ReturnType<typeof createVisualizationS
   const { coordinator, chartCache, coordinateCache } = session;
   const overviews = new Map<string, Slot>();
   const details = new Map<string, Slot>();
+
+  // Speculative results never displace a confirmed plot on failure or cancellation.
+  const staged = new Map<string, Slot>();
+
+  function link(parent: ChartData, task: LinkRequest) {
+    const { width, height, color, chartType } = task;
+    if (parent.kind === "line") {
+      if (color !== null) return;
+      return linkedLineCoordinates(
+        coordinateCache,
+        parent,
+        task,
+        scatterGrid(width, height),
+        chartType === "line" ? width : undefined
+      );
+    }
+    return linkedScatter(
+      parent,
+      task.relation,
+      task.regions,
+      color,
+      width,
+      height,
+      coordinateCache,
+      chartType === "line"
+    );
+  }
+
+  function countRows(data: ChartData, input: LinkInput) {
+    if (data.kind !== "line") return linkedRowCount(data, input.relation, input.regions);
+    if (input.relation.kind === "clustered") return data.total;
+    return coordinateCache.lineSelection(data, input)?.count;
+  }
+
+  function chain(id: number, task: ChainRequest) {
+    const root = overviews.get(task.parent);
+    const results: ChainPlot[] = [];
+    if (root?.id !== task.plotId) return results;
+    const parents = new Map([[task.parent, { ...root, regions: task.regions }]]);
+    for (const step of task.steps) {
+      const parent = parents.get(step.parent);
+      if (!parent) continue;
+      const data = link(parent.data, { ...step, kind: "link", plotId: parent.id, regions: parent.regions });
+      // A split bin can be useful for one preview, but never feed it into a chain.
+      if (!data || data.approximate) continue;
+      const regions = step.regions.map((area) => ({
+        ...area,
+        ...pointSelectionRegion(
+          data,
+          area.polygon,
+          area.inverted,
+          area.holes,
+          area.series?.kind === "scatter" && area.series.boxes ? { drawingId: area.drawingId } : undefined
+        ),
+      }));
+      parents.set(step.chartId, { id, data, regions });
+      staged.set(step.chartId, { id, data });
+      const selected = regions.length
+        ? countRows(data, {
+            parent: step.chartId,
+            plotId: id,
+            regions,
+            relation: { kind: "selection", name: "" },
+          })
+        : undefined;
+      results.push({ chartId: step.chartId, plot: { ...data, plotId: id }, regions, selected });
+    }
+    return results;
+  }
 
   async function load(task: PlotRequest, signal: AbortSignal) {
     const { chartId, source, props, options, zoom } = task;
@@ -40,16 +110,12 @@ export function createVizRuntime(session: ReturnType<typeof createVisualizationS
 
   return {
     async run(id, task, signal) {
+      if (task.kind === "chain") return { chain: chain(id, task) };
       if (task.kind === "linkCount") {
         const parent = overviews.get(task.parent);
         if (parent?.id !== task.plotId) return { count: undefined };
         const { data } = parent;
-        const count =
-          data.kind === "line"
-            ? task.relation.kind === "clustered"
-              ? data.total
-              : coordinateCache.lineSelection(data, task)?.count
-            : linkedRowCount(data, task.relation, task.regions);
+        const count = countRows(data, task);
         if (count !== undefined && task.attachedTable) {
           // Mosaic caches the catalog check across selections in this session.
           const axes = { x: parent.data.x.field, y: parent.data.y.field };
@@ -76,28 +142,7 @@ export function createVizRuntime(session: ReturnType<typeof createVisualizationS
       if (!data && task.kind === "link") {
         const parent = overviews.get(task.parent);
         if (parent?.id === task.plotId) {
-          const { width, height, color, chartType } = task;
-          if (parent.data.kind === "line") {
-            if (color === null)
-              data = linkedLineCoordinates(
-                coordinateCache,
-                parent.data,
-                task,
-                scatterGrid(width, height),
-                chartType === "line" ? width : undefined
-              );
-          } else {
-            data = linkedScatter(
-              parent.data,
-              task.relation,
-              task.regions,
-              color,
-              width,
-              height,
-              coordinateCache,
-              chartType === "line"
-            );
-          }
+          data = link(parent.data, task);
         }
       } else if (!data && task.kind === "plot") {
         data = await load(task, signal);
@@ -113,11 +158,21 @@ export function createVizRuntime(session: ReturnType<typeof createVisualizationS
       }
       return { plot: { ...data, plotId: id } };
     },
+    settle(chartId, plotId, accepted) {
+      const slot = staged.get(chartId);
+      if (slot?.id !== plotId) return;
+      staged.delete(chartId);
+      if (!accepted || (overviews.get(chartId)?.id ?? 0) >= plotId) return;
+      details.delete(chartId);
+      overviews.set(chartId, slot);
+    },
     release(chartId) {
+      staged.delete(chartId);
       overviews.delete(chartId);
       details.delete(chartId);
     },
     dispose() {
+      staged.clear();
       overviews.clear();
       details.clear();
       session.dispose();

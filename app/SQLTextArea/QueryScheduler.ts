@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useEditor, useValue, type TLShapeId } from "tldraw";
 import { useData } from "../client/useLocalServer";
+import { prepareChartChain } from "../Chart/native/source";
 import { createChartSelectionRuntime } from "../Chart/native/ChartSelectionRuntime";
 import { useVisualizationSession } from "../Chart/native/VisualizationProvider";
 import { createKnobRuntime } from "../Knob/KnobRuntime";
@@ -97,6 +98,14 @@ export function QueryScheduler() {
         pending.delete(id);
         const controller = new AbortController();
         running.set(id, controller);
+        if (input === "area" && !knobs.hasPendingChanges()) {
+          try {
+            prepareChartChain(editor, vizRef.current, query, plans, controller.signal);
+          } catch (error) {
+            // A draft or broken dependency still needs its normal query error.
+            console.warn("Could not prepare linked charts.", error);
+          }
+        }
         const history = input === "area" ? "ignore" : undefined;
         void executeSQLShape(editor, dataRef.current, id, query.props.text, controller.signal, {
           createMissingKnobs: false,
