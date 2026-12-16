@@ -51,8 +51,7 @@ export function createScatterPainter(
       points[2 * i + 1] = y;
     }
     return (ctx, highlighted, _previewing, changes) => {
-      // Repaint overlapping points in source order. The clip prevents unchanged
-      // portions of translucent circles from darkening with each drag event.
+      // Repaint overlapping points in source order within the changed region.
       const pad = padding + 1 / dpr;
       let left = Infinity,
         top = Infinity,
@@ -86,7 +85,6 @@ export function createScatterPainter(
         const selected =
           changes?.current[i] ?? (highlighted instanceof Uint8Array ? highlighted[i] : highlighted?.has(marks[i]));
         ctx.fillStyle = selected ? "#fde047" : (fills?.[i] ?? defaultFill);
-        ctx.globalAlpha = highlighted && !selected ? 0.3 : 1;
         ctx.beginPath();
         ctx.arc(x, y, point.radius, 0, 2 * Math.PI);
         ctx.fill();
