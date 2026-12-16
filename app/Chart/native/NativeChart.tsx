@@ -134,7 +134,7 @@ import {
   scatterSource,
   type LinkedPlot,
 } from "./source";
-import { areaOnPlot, cacheSelectionMasks, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
+import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
 import { ScatterAxes } from "./ScatterAxes";
 import { matchesScatterBins, rememberScatterMembership, scatterCountPlan, scatterEnclosure } from "./scatter-enclosure";
 import type { DragCommit, DragFrame } from "./viz-drag";
@@ -1021,10 +1021,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (fullPlot.kind === "line") return fullPlot.marks.length === fullPlot.valid;
     return regions.every((region) => matchesScatterBins(fullPlot, region));
   }, [fullPlot, selectionCurrent, regions]);
-  useLayoutEffect(() => {
-    if (!fullPlot || !selectionCurrent || !source || typeof areaValue !== "string") return;
-    return cacheSelectionMasks(editor, shape.id, areaValue, regions, fullPlot, source.revision);
-  }, [editor, shape.id, areaValue, regions, fullPlot, selectionCurrent, source]);
   // Keep the last confirmed paint while the first drag frame is in flight.
   const counted = useMemo(() => {
     if (!fullPlot || !selectionCurrent || !canCountMarks) return null;
