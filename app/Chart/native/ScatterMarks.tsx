@@ -77,7 +77,7 @@ export const ScatterMarks = memo(function ScatterMarks({
       height,
       ratio,
       (ctx, retained) => {
-        paint(ctx, highlighted, previewing, retained ? changes : undefined);
+        paint(ctx, mask ?? highlighted, previewing, retained ? changes : undefined);
       },
       Boolean(changes)
     );
@@ -107,7 +107,7 @@ export const ScatterMarks = memo(function ScatterMarks({
       <g clipPath={`url(#${clipId})`}>
         {marks.map((mark, i) => {
           const p = geometry.fromAnalytical(mark);
-          const selected = highlighted?.has(mark);
+          const selected = mask ? mask[i] : highlighted?.has(mark);
           if (plan.mode === "density" && colors?.size && mark.groups) {
             let start = p.x - geometry.plot.width / plan.columns / 2;
             return (
@@ -150,7 +150,7 @@ export const ScatterMarks = memo(function ScatterMarks({
               fill={selected ? "#fde047" : groupColor(mark.group, colors)}
               stroke="#000"
               strokeWidth={point.stroke}
-              opacity={highlighted && !selected ? 0.3 : 1}
+              opacity={(highlighted || mask) && !selected ? 0.3 : 1}
             />
           );
         })}

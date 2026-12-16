@@ -366,16 +366,18 @@ export function resizeSelection(
 
 export function transformSelection(
   selection: ChartSelection,
-  edit: { polygon: Point[]; transform: (p: Point) => Point },
-  data: ChartData,
-  geometry: ReturnType<typeof chartGeometry>,
-  color: string | null
+  edit: { polygon: Point[]; transform: (p: Point) => Point }
 ): ChartSelection {
   const holes = selection.holes?.map((ring) => ring.map(edit.transform));
   const band = selection.strokeBand;
   return {
     ...selection,
-    ...selectionRegion(data, geometry, edit.polygon, color, selection.inverted, holes),
+    // Only the outline moves synchronously. The worker binds the new
+    // polygon to marks, so never reuse stale bar keys or scatter boxes.
+    polygon: edit.polygon,
+    holes,
+    version: 1,
+    series: undefined,
     ...(band && {
       strokeBand: {
         ...band,
@@ -461,17 +463,17 @@ function barRing(ring: Point[], geometry: ReturnType<typeof chartGeometry>, incl
   return { contains, crosses };
 }
 
-export function hitBarKeys(
+export function hitBars(
   data: ChartData,
   geometry: ReturnType<typeof chartGeometry>,
   polygon: Point[],
   inverted = false,
   holes?: Point[][]
-): BarKey[] {
+): Mark[] {
   const outer = barRing(polygon, geometry, true);
   const cutouts = holes?.map((ring) => barRing(ring, geometry, false));
   const { plot } = geometry;
-  const keys: BarKey[] = [];
+  const hits: Mark[] = [];
   for (const bar of barRectangles(data, geometry)) {
     const min = { x: Math.max(plot.left, bar.x), y: Math.max(plot.top, bar.y) };
     const max = {
@@ -484,9 +486,13 @@ export function hitBarKeys(
       max.y > min.y &&
       (outer.contains(center) || outer.crosses(min, max)) &&
       !cutouts?.some((hole) => hole.contains(center) && !hole.crosses(min, max));
-    if (hit !== inverted) keys.push([bar.mark.xValue ?? null, bar.mark.colorValue ?? null]);
+    if (hit !== inverted) hits.push(bar.mark);
   }
-  return keys;
+  return hits;
+}
+
+export function hitBarKeys(...args: Parameters<typeof hitBars>): BarKey[] {
+  return hitBars(...args).map((mark) => [mark.xValue ?? null, mark.colorValue ?? null]);
 }
 
 // Drawing and moving an outline both bind it to the currently plotted axes.

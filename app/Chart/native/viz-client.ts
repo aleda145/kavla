@@ -89,9 +89,7 @@ export function createWorkerTransport(
           instance.postMessage({ kind: "run", id, task } satisfies VizMessage);
         });
       try {
-        return await (task.kind === "chain" || task.kind === "link" || task.kind === "linkCount"
-          ? send()
-          : withActivity(send));
+        return await (task.kind === "plot" || task.kind === "row" ? withActivity(send) : send());
       } finally {
         pending.delete(id);
         signal.removeEventListener("abort", abort);
