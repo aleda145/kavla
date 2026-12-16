@@ -4,7 +4,7 @@ import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { buildRemoteSQLFromDag, walkSQLDag, type SQLDagExecutionPlan } from "../../SQLTextArea/walkSQLDag";
 import { supportsChartSelections } from "../../SQLTextArea/restoreRemoteQueryView";
 import { getSelectedAreaSource } from "../../SQLTextArea/selected-area";
-import { chartAreaValue, chartSelectionsForSQL, readChartSelections } from "./chart-selection";
+import { chartAreaValue, readChartSelections } from "./chart-selection";
 import { coordinateLimit } from "./scatter-coordinates";
 import type { ChainStep, VizPlot, VizSession } from "./viz-session";
 import { UpstreamChartError } from "./chart-error";
@@ -264,7 +264,7 @@ function linkedPlotInput(editor: Editor, viz: VizSession, query: SQLTextAreaShap
   }
   const parentSQL = buildRemoteSQLFromDag(source.props.text, deps.slice(0, -1), editor, source.id);
   if (executedSQL(source) !== parentSQL) return;
-  const regions = chartSelectionsForSQL(editor, chart);
+  const regions = readChartSelections(chartAreaValue(editor, chart), chart.id);
   if (regions.some((area) => area.sourceId !== source.id || area.sourceRevision !== snapshot.revision)) return;
   return { snapshot, source, deps, table, link: { parent: chart.id, plotId: data.plotId, relation, regions } };
 }
