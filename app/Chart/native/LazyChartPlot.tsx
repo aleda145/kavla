@@ -28,7 +28,7 @@ type Props = {
   enableHover: boolean;
   plotOffset: Point;
   view: ChartZoom;
-  onZoom?: (view: ChartZoom) => void;
+  onZoom?: (view: ChartZoom, gesture: "wheel" | "pan") => void;
   avoid?: ReturnType<typeof selectionBounds>;
   children: ReactNode;
 };
@@ -91,7 +91,7 @@ export function LazyChartPlot({
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
       const delta = Math.min(300, Math.max(-300, event.deltaY * unit));
       const next = zoomBy(view, Math.exp(-delta * 0.003), data.kind === "line", point);
-      if (next !== view) onZoom(next);
+      if (next !== view) onZoom(next, "wheel");
       return true;
     },
   });
@@ -184,7 +184,7 @@ export function LazyChartPlot({
         const point = position(event);
         const x = view.x + (start.x - point.x) / view.k;
         const y = view.y + (start.y - point.y) / view.k;
-        onZoom(chartZoom(x, y, view.k, data.kind === "line"));
+        onZoom(chartZoom(x, y, view.k, data.kind === "line"), "pan");
       }}
       onPointerUp={(event) => {
         if (event.pointerId === pan.current?.pointerId) event.stopPropagation();

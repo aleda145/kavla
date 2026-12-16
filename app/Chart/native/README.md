@@ -8,11 +8,13 @@ The right-hand action bar contains the chart types, Options, and Query. With one
 
 With the Select tool, hover over a scatter or line plot with a numeric or time X axis for half a second. Once **Enable Zoom** fills, scroll to zoom around the pointer. Ctrl/Cmd-scroll stays with the canvas. Drag empty plot space to pan, click the percentage beside the legends at the bottom right to reset to 100%, or use **Zoom to drawing** on a selected outline. Lines keep a fixed Y axis. Bar charts and categorical axes retain canvas scrolling.
 
-The chart previews existing marks immediately. After 150 ms without movement, reduced plots request any missing detail through the document coordinator. Scatter bins cover the visible range and switch to points at 10,000 visible observations or fewer. Lines recalculate extrema per visible pixel and keep neighboring points for segments crossing the edges. **Stop** during refinement returns to the overview.
+The chart previews existing marks immediately. When a pan ends or the wheel has been idle for 150 ms, reduced plots request any missing detail through the document coordinator. Scatter bins cover the visible range and switch to points at 10,000 visible observations or fewer. Lines recalculate extrema per visible pixel and keep neighboring points for segments crossing the edges. **Stop** during refinement returns to the overview.
 
 The footer shows visible source rows while zoomed and counts selected rows across the whole chart.
 
-Editable charts save the settled view in optional `meta.nativeZoom` alongside the source and axis identity. Drawings remain in full-chart coordinates. Zooming preserves their stored bounds, linked SQL and selected row count, including rows outside the view. Editing a scatter drawing uses the detailed bins in view and the cached overview bins for the rest of the outline. During a zoom update the chart uses the full snapshot behind the preview. If the drawing matches the zoomed grid, the chart can count those bins directly even when they split overview bins.
+Editable charts save the settled view in `meta.nativeZoom`. Each wheel gesture, pan, reset or **Zoom to drawing** action is one undo step. Locked and read-only charts keep navigation local. A parent selection change keeps the zoom percentage and relative position through the preview and the confirmed result. A different source query, chart type, axis field or scale starts at 100%. Older saved zooms still work when the data range changes.
+
+Drawings remain in full-chart coordinates. Zooming preserves their stored bounds, linked SQL and selected row count, including rows outside the view. Editing a scatter drawing uses the detailed bins in view and the cached overview bins for the rest of the outline. During a zoom update the chart uses the full snapshot behind the preview. If the drawing matches the zoomed grid, the chart can count those bins directly even when they split overview bins.
 
 ## Visualization worker
 

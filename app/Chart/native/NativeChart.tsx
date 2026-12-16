@@ -583,17 +583,24 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     setPlotStatus("cancelled");
   }
 
+  // Keep the viewport on the old plot and the linked preview while SQL runs.
+  // Only fullPlot can publish a snapshot, rebind a drawing or enable interaction.
+  const previous = kind !== "bar" && loaded?.viz === viz && loaded.settings === settings ? loaded.data : undefined;
+  const provisional =
+    !fullPlot && source !== undefined && !plotCancelled && !error ? (candidate?.plot ?? previous) : undefined;
+  const overview = fullPlot ?? provisional ?? null;
   const { runRemoteQuery } = data;
-  const { view, changeView, moving, enabled: zoomEnabled } = useChartZoom(editor, shape, fullPlot);
+  const { view, changeView, moving, enabled } = useChartZoom(editor, shape, overview);
+  const zoomEnabled = enabled && !!fullPlot;
   const zoomed = view.k > 1;
   const zoomLabel = `${Math.round(view.k * 100)}%`;
   const [detail, setDetail] = useState<{ full: VizPlot; view: ChartZoom; data: VizPlot } | null>(null);
   const [refiningSince, setRefiningSince] = useState<number | null>(null);
-  const refined = detail && detail.full === fullPlot ? detail : null;
+  const refined = detail && detail.full === overview ? detail : null;
   const needsDetail = Boolean(zoomed && fullPlot?.reduced && refined?.view !== view);
   const refinementFailed = useEffectEvent((error: unknown) => {
     addToast({ title: "Could not refine chart", description: message(error), severity: "error" });
-    changeView(fullView);
+    changeView(fullView, "error");
   });
   const refinePlot = useCallback(
     (signal: AbortSignal) => {
@@ -635,15 +642,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   useEffect(() => {
     if (!zoomed || !refined) setDetail(null);
   }, [zoomed, refined]);
-  // Keep the canvas mounted across SQL start and the preview effect. Only
-  // fullPlot can publish a snapshot, rebind a drawing or enable interaction.
-  const previous = kind !== "bar" && loaded?.viz === viz && loaded.settings === settings ? loaded.data : undefined;
-  const provisional =
-    !fullPlot && source !== undefined && !plotCancelled && !error ? (candidate?.plot ?? previous) : undefined;
-  const currentPlot = useMemo(
-    () => provisional ?? (fullPlot && zoomedPlot(fullPlot, view, refined)),
-    [fullPlot, view, refined, provisional]
-  );
+  const currentPlot = useMemo(() => overview && zoomedPlot(overview, view, refined), [overview, view, refined]);
   const [columnStats, setColumnStats] = useState<{
     source: NonNullable<typeof source>;
     viz: VizSession;
