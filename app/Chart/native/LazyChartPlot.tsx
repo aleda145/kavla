@@ -66,8 +66,11 @@ export function LazyChartPlot({
   ]);
   const pan = useRef<{ start: Point; view: ChartZoom; pointerId: number } | null>(null);
   const [panning, setPanning] = useState(false);
-  function position(event: { clientX: number; clientY: number }) {
-    const local = editor.getPointInShapeSpace(shapeId, editor.screenToPage({ x: event.clientX, y: event.clientY }));
+  function pagePoint(event: { clientX: number; clientY: number }) {
+    return editor.screenToPage({ x: event.clientX, y: event.clientY });
+  }
+  function position(point: Point) {
+    const local = editor.getPointInShapeSpace(shapeId, point);
     return geometry.toAnalytical({ x: local.x - plotOffset.x, y: local.y - plotOffset.y });
   }
   const inside = ({ x, y }: Point) => x >= 0 && x <= 1 && y >= 0 && y <= 1;
@@ -86,7 +89,7 @@ export function LazyChartPlot({
         !editor.isIn("select.idle")
       )
         return false;
-      const point = position(event);
+      const point = position(pagePoint(event));
       if (!inside(point)) return false;
       const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? height : 1;
       const delta = Math.min(300, Math.max(-300, event.deltaY * unit));
@@ -170,8 +173,16 @@ export function LazyChartPlot({
           !editor.isIn("select.idle")
         )
           return;
-        const start = position(event);
+        const page = pagePoint(event);
+        const start = position(page);
         if (!inside(start)) return;
+        // Loose strokes are hit-tested by tldraw even when the plot is the DOM target.
+        // Let the Select tool handle them before capturing a drag for chart panning.
+        const hit = editor.getShapeAtPoint(page, {
+          renderingOnly: true,
+          margin: editor.options.hitTestMargin / editor.getZoomLevel(),
+        });
+        if (hit && hit.id !== shapeId) return;
         event.stopPropagation();
         event.currentTarget.setPointerCapture(event.pointerId);
         pan.current = { start, view, pointerId: event.pointerId };
@@ -181,7 +192,7 @@ export function LazyChartPlot({
         if (!onZoom || event.pointerId !== pan.current?.pointerId) return;
         event.stopPropagation();
         const { start, view } = pan.current;
-        const point = position(event);
+        const point = position(pagePoint(event));
         const x = view.x + (start.x - point.x) / view.k;
         const y = view.y + (start.y - point.y) / view.k;
         onZoom(chartZoom(x, y, view.k, data.kind === "line"), "pan");
