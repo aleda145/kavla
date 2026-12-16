@@ -106,36 +106,44 @@ export function scatterEnclosure(marks: Mark[], area: Drawing) {
   return scatterMembership(marks, area).boxes;
 }
 
-export function scatterMembership(marks: Mark[], area: Drawing): Enclosure {
+export function scatterMembership(marks: Mark[], area: Drawing, selected?: Uint8Array): Enclosure {
   if (area.drawingId === undefined) return buildEnclosure(marks, area);
+  const key = JSON.stringify([area.polygon, area.holes, Boolean(area.inverted)]);
+  const cached = enclosures.get(marks)?.get(area.drawingId);
+  if (cached?.key === key) return cached;
+
+  const result = buildEnclosure(marks, area, selected);
+  rememberScatterMembership(marks, area, result);
+  return result;
+}
+
+// A worker commit already computed both the bounds and the membership.
+// Seed the same cache used when reading the drawing back from the editor.
+export function rememberScatterMembership(marks: Mark[], area: Drawing, result: Enclosure) {
+  if (area.drawingId === undefined || result.selected.length !== marks.length) return;
+  const key = JSON.stringify([area.polygon, area.holes, Boolean(area.inverted)]);
   let cache = enclosures.get(marks);
   if (!cache) {
     cache = new Map();
     enclosures.set(marks, cache);
   }
-  const key = JSON.stringify([area.polygon, area.holes, Boolean(area.inverted)]);
-  const cached = cache.get(area.drawingId);
-  if (cached?.key === key) return cached;
-
-  const result = buildEnclosure(marks, area);
   // Keep just the latest outline per drawing and bound retention of deleted drawings.
   cache.delete(area.drawingId);
   if (cache.size >= 32) cache.delete(cache.keys().next().value!);
   cache.set(area.drawingId, { key, ...result });
-  return result;
 }
 
 // Points have zero-width bounds. Density marks carry the actual data extrema of their bin.
 // Splitting between distinct columns or rows keeps the child boxes disjoint in data space.
-function buildEnclosure(marks: Mark[], area: Drawing) {
-  const hit = markHitTest(area);
+function buildEnclosure(marks: Mark[], area: Drawing, membership?: Uint8Array) {
+  const hit = membership ? null : markHitTest(area);
   const indices = new Uint32Array(marks.length);
-  const selected = new Uint8Array(marks.length);
+  const selected = membership ?? new Uint8Array(marks.length);
   const coordinates = new Float64Array(marks.length);
   for (let i = 0; i < marks.length; i++) {
     if (!marks[i].bounds) throw new Error("Missing scatter mark bounds.");
     indices[i] = i;
-    selected[i] = Number(hit(marks[i]));
+    if (hit) selected[i] = Number(hit(marks[i]));
   }
 
   const result: ScatterBounds[] = [];

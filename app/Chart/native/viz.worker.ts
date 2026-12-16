@@ -56,6 +56,17 @@ async function run({ id, task }: Extract<VizMessage, { kind: "run" }>) {
   try {
     const result = await runtime.run(id, task, controller.signal);
     if (controller.signal.aborted) return;
+    if ("drag" in result && result.drag) {
+      const { value } = result.drag;
+      const transfer: Transferable[] = [];
+      if ("mask" in value) transfer.push(value.mask.buffer);
+      else {
+        if (value.frame) transfer.push(value.frame.mask.buffer);
+        if (value.selected) transfer.push(value.selected.buffer);
+      }
+      reply({ id, result }, transfer);
+      return;
+    }
     if ("chain" in result) {
       const transfer: Transferable[] = [];
       for (const item of result.chain) {

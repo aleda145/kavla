@@ -1,3 +1,4 @@
+import { createPlotDrag } from "./viz-drag.ts";
 import { Priority } from "@uwdata/mosaic-core";
 import { loadChartData, scatterGrid, type ChartData } from "./chart-data.ts";
 import { scatterZoom } from "./chart-zoom.ts";
@@ -15,6 +16,8 @@ export function createVizRuntime(session: ReturnType<typeof createVisualizationS
   const { coordinator, chartCache, coordinateCache } = session;
   const overviews = new Map<string, Slot>();
   const details = new Map<string, Slot>();
+  // Only the latest primary-pointer gesture can reuse its fixed selections.
+  let drag: { chartId: string; id: number; run: ReturnType<typeof createPlotDrag> } | undefined;
 
   // Speculative results never displace a confirmed plot on failure or cancellation.
   const staged = new Map<string, Slot>();
@@ -110,6 +113,20 @@ export function createVizRuntime(session: ReturnType<typeof createVisualizationS
 
   return {
     async run(id, task, signal) {
+      if (task.kind === "drag") {
+        const { chartId, start, move } = task;
+        if (typeof start === "number") {
+          if (drag?.id !== start || drag.chartId !== chartId) return { drag: undefined };
+        } else {
+          const full = overviews.get(chartId);
+          const detail = start.detail && details.get(chartId);
+          if (full?.id !== start.plotId || detail?.id !== start.detail?.plotId) return { drag: undefined };
+          drag = { chartId, id, run: createPlotDrag(start, full.data, detail?.data) };
+        }
+        const current = drag;
+        if ("release" in move) drag = undefined;
+        return { drag: { id: current.id, value: current.run(move) } };
+      }
       if (task.kind === "chain") return { chain: chain(id, task) };
       if (task.kind === "linkCount") {
         const parent = overviews.get(task.parent);
@@ -153,8 +170,8 @@ export function createVizRuntime(session: ReturnType<typeof createVisualizationS
       const slots = detail ? details : overviews;
       if (!data.approximate && (slots.get(task.chartId)?.id ?? 0) < id) {
         if (!detail) details.delete(task.chartId);
-        if (data.kind === "scatter" || data.kind === "line") slots.set(task.chartId, { id, data });
-        else slots.delete(task.chartId);
+        if (drag?.chartId === task.chartId) drag = undefined;
+        slots.set(task.chartId, { id, data });
       }
       return { plot: { ...data, plotId: id } };
     },
@@ -164,14 +181,17 @@ export function createVizRuntime(session: ReturnType<typeof createVisualizationS
       staged.delete(chartId);
       if (!accepted || (overviews.get(chartId)?.id ?? 0) >= plotId) return;
       details.delete(chartId);
+      if (drag?.chartId === chartId) drag = undefined;
       overviews.set(chartId, slot);
     },
     release(chartId) {
+      if (drag?.chartId === chartId) drag = undefined;
       staged.delete(chartId);
       overviews.delete(chartId);
       details.delete(chartId);
     },
     dispose() {
+      drag = undefined;
       staged.clear();
       overviews.clear();
       details.clear();

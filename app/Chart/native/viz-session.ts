@@ -1,3 +1,4 @@
+import type { DragCommit, DragFrame, DragRequest } from "./viz-drag.ts";
 import type { ChartRowsRelation } from "../../SQLTextArea/selected-area";
 import type { ChartData, loadChartData } from "./chart-data.ts";
 import type { ChartZoom } from "./chart-zoom.ts";
@@ -56,12 +57,14 @@ export type ChainPlot = {
   values?: Float64Array;
 };
 export type VizTask =
+  | DragRequest
   | ChainRequest
   | PlotRequest
   | LinkRequest
   | (LinkCountInput & { kind: "linkCount" })
   | { kind: "row"; sql: string; live: boolean };
 export type VizResult =
+  | { drag: { id: number; value: DragFrame | DragCommit } | undefined }
   | { chain: ChainPlot[] }
   | { plot: VizPlot | undefined }
   | { row: Record<string, number> }
@@ -184,6 +187,12 @@ export class VizSession {
         if (next.step.parent === chartId && next.plot.plotId === item.plot.plotId) this.clearPreview(child);
       }
     }
+  }
+
+  async drag(task: DragRequest, signal: AbortSignal) {
+    const result = await this.request(task, signal);
+    if (!("drag" in result)) throw new Error("Missing chart drag result.");
+    return result.drag;
   }
 
   async load(task: PlotRequest, signal: AbortSignal) {

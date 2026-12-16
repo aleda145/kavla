@@ -22,7 +22,7 @@ type ScatterContext = Pick<
 type Changes = { previous: Uint8Array; current: Uint8Array };
 type ScatterPainter = (
   ctx: ScatterContext,
-  highlighted: ReadonlySet<Mark> | null,
+  highlighted: ReadonlySet<Mark> | Uint8Array | null,
   previewing: boolean,
   changes?: Changes
 ) => void;
@@ -83,7 +83,8 @@ export function createScatterPainter(
         const x = points[2 * i],
           y = points[2 * i + 1];
         if (changes && (x + pad < left || x - pad > right || y + pad < top || y - pad > bottom)) continue;
-        const selected = changes ? changes.current[i] : highlighted?.has(marks[i]);
+        const selected =
+          changes?.current[i] ?? (highlighted instanceof Uint8Array ? highlighted[i] : highlighted?.has(marks[i]));
         ctx.fillStyle = selected ? "#fde047" : (fills?.[i] ?? defaultFill);
         ctx.globalAlpha = highlighted && !selected ? 0.3 : 1;
         ctx.beginPath();
@@ -149,7 +150,8 @@ export function createScatterPainter(
     clipPlot(ctx);
     for (let i = 0; i < marks.length; i++) {
       if (changes && changes.current[i] === changes.previous[i]) continue;
-      const selected = changes ? changes.current[i] : highlighted?.has(marks[i]);
+      const selected =
+        changes?.current[i] ?? (highlighted instanceof Uint8Array ? highlighted[i] : highlighted?.has(marks[i]));
       const alpha = previewing && !selected ? 0.25 : 1;
       const left = rects[4 * i];
       const top = rects[4 * i + 1];
