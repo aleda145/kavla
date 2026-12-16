@@ -503,7 +503,7 @@ export function selectionRegion(
   const region = { x: data.x, y: data.y, polygon, holes, ...(inverted ? { inverted } : {}) };
   if (data.kind === "bar") {
     // Store the selected keys so SQL and both renderers use the same bars.
-    const bars = capture?.barHits ?? hitBars(data, geometry, polygon, inverted, holes);
+    const bars = capture?.barHits ?? (polygon.length ? hitBars(data, geometry, polygon, inverted, holes) : []);
     const series: SeriesSelection = {
       kind: "bar",
       color,
