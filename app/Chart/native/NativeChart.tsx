@@ -23,6 +23,7 @@ import {
   CircleAlert,
   Contrast,
   Spline,
+  MoveHorizontal,
   Tag,
   Lasso,
   Play,
@@ -899,10 +900,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   ]);
   const editable = canDraw && canSelect && !slice && !settingsOpen && !resizing && !pendingDrawings;
   const canMove = editable && placed.length > 0;
+  // The drawing toolbar also stays available immediately after choosing Along stroke.
+  const canEditDrawing = canMove || (capturing && canEditChart && selectionCurrent && !resizing);
   const chartRotation = useValue(
     "chart drawing cursor angle",
-    () => (canMove && focusedId ? editor.getShapePageTransform(shape.id).rotation() : 0),
-    [editor, shape.id, canMove, focusedId]
+    () => (canEditDrawing && focusedId ? editor.getShapePageTransform(shape.id).rotation() : 0),
+    [editor, shape.id, canEditDrawing, focusedId]
   );
   function bindDrawing(next: ChartSelection, useVisualMarks = true) {
     if (!source || !currentPlot || !fullPlot || !geometry) throw new Error("No plot for drawing.");
@@ -1012,7 +1015,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }
   const drag = useSelectionDrag(
     editor,
-    editable ? placed : [],
+    editable || canEditDrawing ? placed : [],
     geometry,
     fullPlot ? { viz, full: fullPlot, view, detail: refined, width, height, color: shape.props.color } : null,
     chartRotation,
@@ -1670,16 +1673,20 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     editor.markHistoryStoppingPoint("chart drawing deleted");
   }
   // Anchor the choices to the same band that becomes the selected drawing on commit.
-  const toolbarDrawing = focused ?? slice?.choices[0].selection;
+  const strokeWidth = canEditDrawing && focused?.strokeBand?.width;
+  const toolbarDrawing = drag.adjustingWidth
+    ? placed.find((area) => area.drawingId === focusedId)
+    : (focused ?? slice?.choices[0].selection);
   const zoomDisabled = Boolean(slice || resizing || drag.draft);
   const bounds = toolbarDrawing && selectionBounds(toolbarDrawing.polygon);
   let drawingActionsPosition;
   if (bounds && geometry && bounds.right >= 0 && bounds.left <= 1 && bounds.bottom <= 1 && bounds.top >= 0) {
     const corner = geometry.fromAnalytical({ x: bounds.right, y: bounds.top });
     const left = geometry.fromAnalytical({ x: bounds.left, y: bounds.top }).x;
+    const actionsHeight = (slice || groupDrawing ? (zoomEnabled ? 112 : 80) : 48) + (strokeWidth ? 31 : 0);
     drawingActionsPosition = {
       x: corner.x + 44 <= width ? corner.x + 12 : Math.max(2, left - 40),
-      y: Math.max(14, Math.min(corner.y, height - (slice || groupDrawing ? (zoomEnabled ? 112 : 80) : 48))),
+      y: Math.max(14, Math.min(corner.y, height - actionsHeight)),
     };
   }
   const axes = geometry && currentPlot && (
@@ -1868,6 +1875,24 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 >
                   <Contrast size={14} aria-hidden />
                 </button>
+                {strokeWidth && (
+                  <svg
+                    {...drag.widthHandlers(focused)}
+                    className="kavla-scatter__button kavla-scatter__button--icon"
+                    viewBox="0 0 24 24"
+                  >
+                    <title>
+                      Stroke width · Drag right to widen, left to narrow. Click to widen or Shift-click to narrow.
+                    </title>
+                    {drag.adjustingWidth ? (
+                      <text x={12} y={16} textAnchor="middle" fontSize={strokeWidth >= 100 ? 9 : 11}>
+                        {strokeWidth}
+                      </text>
+                    ) : (
+                      <MoveHorizontal x={4} y={4} size={16} aria-hidden />
+                    )}
+                  </svg>
+                )}
                 {groupDrawing && (
                   <DrawingLabel
                     key={groupDrawing.drawingId}
