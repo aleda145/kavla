@@ -591,7 +591,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     !fullPlot && source !== undefined && !plotCancelled && !error ? (candidate?.plot ?? previous) : undefined;
   const overview = fullPlot ?? provisional ?? null;
   const { runRemoteQuery } = data;
-  const { view, changeView, moving, enabled } = useChartZoom(editor, shape, overview);
+  const { view, changeView, gesture, enabled } = useChartZoom(editor, shape, overview);
   const zoomEnabled = enabled && !!fullPlot;
   const zoomed = view.k > 1;
   const zoomLabel = `${Math.round(view.k * 100)}%`;
@@ -599,13 +599,27 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const [refiningSince, setRefiningSince] = useState<number | null>(null);
   const refined = detail && detail.full === overview ? detail : null;
   const needsDetail = Boolean(zoomed && fullPlot?.reduced && refined?.view !== view);
+  // Reproject on every move, but let each pan query finish before sampling
+  // the latest position. Release goes straight to the final viewport.
+  const [panTarget, setPanTarget] = useState<ChartZoom | null>(null);
+  const samplePan = useEffectEvent(() => setPanTarget(view));
+  useEffect(() => {
+    if (gesture !== "pan") {
+      if (panTarget) setPanTarget(null);
+      return;
+    }
+    if (!needsDetail || (panTarget && panTarget !== refined?.view)) return;
+    const timer = setTimeout(samplePan, 80);
+    return () => clearTimeout(timer);
+  }, [gesture, needsDetail, panTarget, refined]);
+  const target = gesture === "wheel" ? null : gesture === "pan" ? panTarget : view;
   const refinementFailed = useEffectEvent((error: unknown) => {
     addToast({ title: "Could not refine chart", description: message(error), severity: "error" });
     changeView(fullView, "error");
   });
   const refinePlot = useCallback(
     (signal: AbortSignal) => {
-      if (!source || !fullPlot || !needsDetail || moving || resizing || !plotReady) return;
+      if (!source || !fullPlot || !needsDetail || !target || target === refined?.view || resizing || !plotReady) return;
       setRefiningSince(Date.now());
       const load = () =>
         viz.load(
@@ -619,15 +633,18 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
               yLog,
               width: queryWidth,
               height: queryHeight,
-              viewport: { ...zoomAxes(fullPlot, view), groups: fullPlot.groups },
+              viewport: { ...zoomAxes(fullPlot, target), groups: fullPlot.groups },
             },
-            zoom: fullPlot.kind !== "bar" ? { full: fullPlot.plotId, view, previous: refined?.data.plotId } : undefined,
+            zoom:
+              fullPlot.kind !== "bar"
+                ? { full: fullPlot.plotId, view: target, previous: refined?.data.plotId }
+                : undefined,
           },
           signal
         );
       return withResultView(load, source.id, editor, runRemoteQuery, () => !signal.aborted)
         .then((data) => {
-          if (!signal.aborted) setDetail({ full: fullPlot, view, data });
+          if (!signal.aborted) setDetail({ full: fullPlot, view: target, data });
         })
         .catch((error) => {
           if (!signal.aborted) refinementFailed(error);
@@ -636,7 +653,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           if (!signal.aborted) setRefiningSince(null);
         });
     },
-    [fullPlot, view, needsDetail, refined, moving, resizing, plotReady, viz, queryWidth, queryHeight]
+    [fullPlot, target, needsDetail, refined, resizing, plotReady, viz, queryWidth, queryHeight]
   );
   useEffect(() => setRefiningSince(null), [refinePlot]);
   const pendingRefinement = useChartRequest(visible, refinePlot);
@@ -2015,8 +2032,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                   className="kavla-scatter__button kavla-chart__zoom-level"
                   title={
                     drag.rectangle
-                      ? "Reset zoom to 100% · Drag to select · Alt/Option-drag to pan"
-                      : "Reset zoom to 100%"
+                      ? "Reset zoom to 100% · Drag to select · Right-drag to pan"
+                      : "Reset zoom to 100% · Right-drag to pan"
                   }
                   aria-label={`Chart zoom ${zoomLabel}, reset to 100%`}
                   disabled={zoomDisabled}

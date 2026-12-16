@@ -48,7 +48,10 @@ export function useChartZoom(editor: Editor, shape: ChartShape, data: ChartData 
   }, [saved, key, data]);
   const [draft, setDraft] = useState<Draft | null>(null);
   const local = draft?.key === key && data && validView(data, draft.view) ? draft : null;
-  const view = enabled ? (local?.view ?? stored) : fullView;
+  const { x, y, k } = enabled ? (local?.view ?? stored) : fullView;
+  // The same viewport can move from a live pan to saved metadata. Keep its
+  // identity so the matching detail request survives pointer release.
+  const view = useMemo(() => ({ x, y, k }), [x, y, k]);
 
   function commit(next: ChartZoom, record = true) {
     const view = settledZoom(next);
@@ -93,13 +96,14 @@ export function useChartZoom(editor: Editor, shape: ChartShape, data: ChartData 
     const wheel = local.gesture === "wheel";
     const timer = wheel ? setTimeout(finish, 150) : undefined;
     const end = wheel ? "pointerdown" : "lostpointercapture";
-    window.addEventListener(end, finish, true);
+    const capture = { capture: true };
+    window.addEventListener(end, finish, capture);
     return () => {
       clearTimeout(timer);
-      window.removeEventListener(end, finish, true);
+      window.removeEventListener(end, finish, capture);
       editor.off("before-event", beforeEvent);
     };
   }, [editor, draft, local]);
 
-  return { enabled, view, changeView, moving: !!local?.gesture };
+  return { enabled, view, changeView, gesture: local?.gesture };
 }

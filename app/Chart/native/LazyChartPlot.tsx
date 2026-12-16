@@ -1,5 +1,16 @@
-import { useEffect, useRef, useState, type PointerEvent, type ReactNode, type SVGAttributes } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type PointerEvent,
+  type ReactNode,
+  type SVGAttributes,
+} from "react";
 import { atom, react, useValue, type Editor, type TLShapeId } from "tldraw";
+import { rightDragPanTargets } from "../../client/canvas/enableRightClickDragPan";
 import { useTldrawScrollArea } from "../../DataSource/useTldrawScrollArea";
 import { TldrawScrollAreaIndicator } from "../../DataSource/TldrawScrollAreaIndicator";
 import { chartZoom, zoomBy, type ChartZoom } from "./chart-zoom";
@@ -112,6 +123,36 @@ export function LazyChartPlot({
     },
   });
   const canHover = visible && enableHover && !panning;
+  const plot = useRef<HTMLDivElement | null>(null);
+  const { ref: scrollRef } = scroll;
+  const setPlotRef = useCallback(
+    (node: HTMLDivElement | null) => {
+      plot.current = node;
+      scrollRef(canZoom ? node : null);
+    },
+    [canZoom, scrollRef]
+  );
+
+  const canPan = visible && !!onZoom && view.k > 1 && !draggingDrawing;
+  function startPan(event: globalThis.PointerEvent) {
+    if (!canPan || pan.current || !event.isPrimary) return false;
+    const page = pagePoint(event);
+    const start = position(page);
+    if (!inside(start) || (event.button === 0 && hitOtherShape(page))) return false;
+    pan.current = { start, view, pointerId: event.pointerId };
+    setPanning(true);
+    return true;
+  }
+
+  const startRightPan = useEffectEvent(startPan);
+  useLayoutEffect(() => {
+    const node = plot.current;
+    if (!node || !canPan) return;
+    rightDragPanTargets.set(node, (event) => (startRightPan(event) ? node : null));
+    return () => {
+      rightDragPanTargets.delete(node);
+    };
+  }, [canPan]);
 
   useEffect(() => {
     if (!canHover) {
@@ -169,7 +210,7 @@ export function LazyChartPlot({
   const marksProps = { geometry, width, height, renderer, colors, highlighted, previewing, pixelRatio: zoom };
   return (
     <div
-      ref={canZoom ? scroll.ref : undefined}
+      ref={setPlotRef}
       style={{
         position: "absolute",
         inset: 0,
@@ -178,23 +219,15 @@ export function LazyChartPlot({
       onPointerDown={(event) => {
         if (
           !canZoom ||
-          !onZoom ||
-          view.k === 1 ||
-          draggingDrawing ||
           (rectangle && !event.altKey && event.pointerType !== "touch") ||
           event.button !== 0 ||
-          !event.isPrimary ||
           editor.inputs.isPanning ||
-          !editor.isIn("select.idle")
+          !editor.isIn("select.idle") ||
+          !startPan(event.nativeEvent)
         )
           return;
-        const page = pagePoint(event);
-        const start = position(page);
-        if (!inside(start) || hitOtherShape(page)) return;
         event.stopPropagation();
         event.currentTarget.setPointerCapture(event.pointerId);
-        pan.current = { start, view, pointerId: event.pointerId };
-        setPanning(true);
       }}
       onPointerMove={(event) => {
         if (!onZoom || event.pointerId !== pan.current?.pointerId) return;

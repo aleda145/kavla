@@ -1,5 +1,8 @@
 import type { Editor } from "tldraw";
 
+// A nested plot can take the drag while the canvas still handles ordinary right clicks.
+export const rightDragPanTargets = new WeakMap<EventTarget, (event: PointerEvent) => HTMLElement | null>();
+
 export function enableRightClickDragPan(editor: Editor): () => void {
   const container = editor.getContainer();
   const dragThreshold = Math.sqrt(editor.options.dragDistanceSquared);
@@ -19,6 +22,7 @@ export function enableRightClickDragPan(editor: Editor): () => void {
   let hasRightDragged = false;
   let shouldSwallowTrustedContextMenu = false;
   let activePointerId: number | null = null;
+  let captureTarget: HTMLElement = container;
   let clearContextMenuSwallowTimeout: number | null = null;
   let startX = 0;
   let startY = 0;
@@ -47,9 +51,10 @@ export function enableRightClickDragPan(editor: Editor): () => void {
       return;
     }
 
-    if (container.hasPointerCapture(activePointerId)) {
-      container.releasePointerCapture(activePointerId);
+    if (captureTarget.hasPointerCapture(activePointerId)) {
+      captureTarget.releasePointerCapture(activePointerId);
     }
+    captureTarget = container;
     activePointerId = null;
   };
 
@@ -122,7 +127,14 @@ export function enableRightClickDragPan(editor: Editor): () => void {
     lastX = event.clientX;
     lastY = event.clientY;
     editor.menus.clearOpenMenus();
-    container.setPointerCapture(event.pointerId);
+    for (const node of event.composedPath()) {
+      const target = rightDragPanTargets.get(node)?.(event);
+      if (target) {
+        captureTarget = target;
+        break;
+      }
+    }
+    captureTarget.setPointerCapture(event.pointerId);
     stopRightClickEvent(event);
   };
 
@@ -146,6 +158,9 @@ export function enableRightClickDragPan(editor: Editor): () => void {
       container.classList.add(rightDragCursorClass);
       editor.menus.clearOpenMenus();
     }
+
+    // Past the click threshold, let the capturing plot receive its normal pointer moves.
+    if (captureTarget !== container) return;
 
     const dx = hasRightDragged && lastX === startX && lastY === startY ? totalDx : event.clientX - lastX;
     const dy = hasRightDragged && lastX === startX && lastY === startY ? totalDy : event.clientY - lastY;
