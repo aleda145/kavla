@@ -3,7 +3,7 @@ import { backendRevision } from "../client/backendCompute";
 import { getActiveLocalSession } from "../client/local/localSession";
 import { buildColumnStatsQuery, parseColumnStatsRows } from "../src/duckdb/column-stats-sql";
 import type { ColumnStats } from "../src/duckdb/column-stats-types";
-import { quoteDottedIdentifier, quoteIdentifier } from "../src/duckdb/sql";
+import { quoteDottedIdentifier, quoteIdentifier, stripTrailingSemicolons } from "../src/duckdb/sql";
 
 export type RunRemoteQueryFn = (payload: {
   sql: string;
@@ -137,13 +137,24 @@ export function buildRemoteColumnStatsQuery(
   tableSql?: string
 ) {
   const quotedCol = quoteIdentifier(columnName);
-  const quotedTable = tableSql ? `(${tableSql.replace(/;+\s*$/, "")})` : quoteDottedIdentifier(fullTableRef);
-  return buildColumnStatsQuery({
-    quotedTable,
-    quotedColumn: quotedCol,
+  const profile = buildColumnStatsQuery({
+    quotedTable: tableSql ? "kavla_profile_input" : quoteDottedIdentifier(fullTableRef),
+    quotedColumn: tableSql ? "profile_value" : quotedCol,
     columnType: colType,
     sourceType,
   });
+  if (!tableSql) return profile;
+  // Both summary counts and distributions read the same upstream result. Expose only
+  // the chosen value so user-defined names like "bucket" cannot shadow histogram aliases.
+  const analysis = profile.sql.trimStart();
+  const input = `kavla_profile_input AS (
+    SELECT ${quotedCol} AS profile_value FROM (${stripTrailingSemicolons(tableSql)}
+    ) AS kavla_profile_source
+  )`;
+  return {
+    ...profile,
+    sql: analysis.startsWith("WITH ") ? `WITH ${input},\n${analysis.slice(5)}` : `WITH ${input}\n${analysis}`,
+  };
 }
 
 export function clearColumnStatsCache(): void {

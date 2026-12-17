@@ -22,6 +22,7 @@ import {
 
 interface ColumnHoverTooltipProps {
   columnName: string;
+  displayName?: string;
   type: string;
   tableName: string;
   precomputedStats?: ColumnStats | null;
@@ -34,6 +35,7 @@ const ctaButtonClass =
 
 export const ColumnHoverTooltip: React.FC<ColumnHoverTooltipProps> = ({
   columnName,
+  displayName = columnName,
   type,
   tableName,
   precomputedStats,
@@ -337,7 +339,7 @@ export const ColumnHoverTooltip: React.FC<ColumnHoverTooltipProps> = ({
     <div className="border-2 border-black rounded bg-white shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] w-[280px] max-w-[280px] flex flex-col pointer-events-auto font-sans">
       <div className="bg-gray-100 p-2 border-b-2 border-black flex justify-between items-center gap-2">
         <div className="flex flex-col mr-auto">
-          <span className="font-black uppercase tracking-wider text-xs">{columnName}</span>
+          <span className="font-black uppercase tracking-wider text-xs break-words">{displayName}</span>
           <span
             className={`font-mono text-[10px] ${
               getColumnTypeColor(type)
