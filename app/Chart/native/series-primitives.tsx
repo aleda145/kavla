@@ -1,3 +1,4 @@
+import { defaultChartColor } from "./appearance";
 import { linePath, barBands, type chartGeometry } from "./geometry";
 import type { Point } from "./selection";
 
@@ -17,7 +18,7 @@ export function LineMarks({
           key={i}
           d={linePath(points, geometry.project) ?? undefined}
           fill="none"
-          stroke="#3b82f6"
+          stroke={defaultChartColor}
           strokeWidth={thin ? 1 : 3}
         />
       ))}
@@ -49,7 +50,7 @@ export function BarMarks({
           y={Math.min(baseline, projectY(row.value))}
           width={bands.bandwidth()}
           height={Math.abs(projectY(row.value) - baseline)}
-          fill="#3b82f6"
+          fill={defaultChartColor}
         />
       ))}
     </g>
