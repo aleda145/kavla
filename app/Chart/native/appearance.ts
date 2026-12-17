@@ -2,8 +2,10 @@ import { interpolateRgbBasis, scaleSequentialLog } from "d3";
 import type { ChartShape } from "../chart-shape-types";
 import type { ColorGroup } from "./chart-data";
 
+export const defaultChartColor = "#8b5cf6";
+
 // The legend and both renderers share the same count-to-color mapping.
-export const densityColors = ["#bfdbfe", "#60a5fa", "#2563eb", "#1e3a8a"];
+export const densityColors = ["#ddd6fe", defaultChartColor, "#6d28d9", "#4c1d95"];
 export function densityScale(maximum: number, selected = false) {
   return scaleSequentialLog(interpolateRgbBasis(selected ? ["#fef08a", "#eab308", "#854d0e"] : densityColors))
     .domain([1, Math.max(2, maximum)])
@@ -18,7 +20,7 @@ export function pointStyle(count: number) {
       : { radius: 2, stroke: 0.75 };
 }
 
-const chartPalette = ["#2563eb", "#ea580c", "#166534", "#6b21a8", "#eab308", "#b91c1c", "#00a99a", "#ec4899"];
+const chartPalette = [defaultChartColor, "#ea580c", "#166534", "#3b82f6", "#eab308", "#b91c1c", "#00a99a", "#ec4899"];
 export type GroupColors = ReadonlyMap<ColorGroup, string>;
 
 export function groupLabel(group: ColorGroup) {
@@ -52,7 +54,7 @@ export function createGroupColors(
 }
 
 export function groupColor(group: ColorGroup, colors?: GroupColors) {
-  return colors?.get(group) ?? "#3b82f6";
+  return colors?.get(group) ?? defaultChartColor;
 }
 
 export function densityOpacity(count: number, maximum: number) {

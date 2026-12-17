@@ -204,7 +204,7 @@
       "vertices": 0,
       "median": 4.61215900000002,
       "p95": 5.03531299999986,
-      "signature": "e35f1fca1df9f631f61c719e4f7d0d043348c0aeb71fd55fce7cea09ea118a1e"
+      "signature": "9a11de50bbf38506d32eb2495dd72a476661b33f7c5b4f5ba84c93ee28d90e34"
     },
     {
       "name": "Redraw, density",
@@ -212,7 +212,7 @@
       "vertices": 128,
       "median": 4.776654000000008,
       "p95": 5.389190000000099,
-      "signature": "e35f1fca1df9f631f61c719e4f7d0d043348c0aeb71fd55fce7cea09ea118a1e"
+      "signature": "9a11de50bbf38506d32eb2495dd72a476661b33f7c5b4f5ba84c93ee28d90e34"
     },
     {
       "name": "First draw, colored",
@@ -220,7 +220,7 @@
       "vertices": 0,
       "median": 6.715679500000078,
       "p95": 7.428126000000248,
-      "signature": "a25c7f254d18bed42d662a2ba0233415736f37487fcb243be5223a74f77a4636"
+      "signature": "fd000b9ad5911d55330f8f86f6d4d36a17d2a3583f37df62d2b05820c1cc4679"
     },
     {
       "name": "Redraw, colored",
@@ -228,7 +228,7 @@
       "vertices": 128,
       "median": 6.951338000000078,
       "p95": 7.251412999999957,
-      "signature": "a25c7f254d18bed42d662a2ba0233415736f37487fcb243be5223a74f77a4636"
+      "signature": "fd000b9ad5911d55330f8f86f6d4d36a17d2a3583f37df62d2b05820c1cc4679"
     },
     {
       "name": "First draw, points",
@@ -236,7 +236,7 @@
       "vertices": 0,
       "median": 0.23903850000010607,
       "p95": 0.2596720000001369,
-      "signature": "0633c206482e7c88c3a925edc97904551f6ff27d0613b36e2ab5f0ce60e84f2e"
+      "signature": "3e93a1cdcd4b0b36e4c29677045766373f1cba0bc375b95819794bfd1e3013a2"
     },
     {
       "name": "Redraw, points",
@@ -244,7 +244,7 @@
       "vertices": 128,
       "median": 0.39712199999985387,
       "p95": 0.4504629999996723,
-      "signature": "0633c206482e7c88c3a925edc97904551f6ff27d0613b36e2ab5f0ce60e84f2e"
+      "signature": "3e93a1cdcd4b0b36e4c29677045766373f1cba0bc375b95819794bfd1e3013a2"
     },
     {
       "name": "Release, points",
@@ -300,7 +300,7 @@
       "vertices": 128,
       "median": 0.47123899999996866,
       "p95": 0.5679230000000643,
-      "signature": "072e1cdf6cc7fa352855604f509f3e845c5b3f0f7afae17fc7670b031bd0ff74"
+      "signature": "32640cf2d695fdc4c5fd20e049e9954bc8e92b48e6259276b538d6d1b7be180f"
     },
     {
       "name": "Drag, colored",
@@ -308,7 +308,7 @@
       "vertices": 128,
       "median": 1.2491950000000998,
       "p95": 1.6213550000002215,
-      "signature": "017c24acbdf6ee582465037d3f7b4e0f2d902af2316392c0340b2f69fd8d64e6"
+      "signature": "91415073c2692adb2959ab3990caebe564476942dd8710c852d1081a85b95083"
     },
     {
       "name": "Drag, points",
@@ -316,7 +316,7 @@
       "vertices": 128,
       "median": 0.3592269999999189,
       "p95": 0.5062269999998534,
-      "signature": "911e8c3fca2040dce923f0d5d62fc16cf8d42102edab975197105e5600865829"
+      "signature": "d5781ce5a338016e5d1678fc17ed22033516e799903039f113e9a64020850f03"
     },
     {
       "name": "DuckDB, stacked bars",
