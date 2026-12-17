@@ -217,7 +217,7 @@ export class KavlaArrowShapeUtil extends ConfiguredArrow {
   }
 
   override indicator(shape: TLArrowShape) {
-    const arrow = super.indicator(shape);
+    const arrow = super.indicator(this.shapeForCrossingStroke(shape));
     return arrow && this.drawCrossings(shape, arrow, "indicator");
   }
 

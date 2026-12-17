@@ -137,13 +137,7 @@ const LineageOutline = track(function LineageOutline({ shape }: { shape: TLShape
   return editor.getShapeUtil(shape).indicator(shape);
 });
 
-const LineageHighlight = track(function LineageHighlight({
-  shapeId,
-  focused,
-}: {
-  shapeId: TLShapeId;
-  focused?: boolean;
-}) {
+const LineageHighlight = track(function LineageHighlight({ shapeId }: { shapeId: TLShapeId }) {
   const editor = useEditor();
   const shape = editor.getShape(shapeId);
   if (!shape) return null;
@@ -155,12 +149,7 @@ const LineageHighlight = track(function LineageHighlight({
     const upstreamId = getArrowBindings(editor, arrow).start?.toId;
     colorShape = (upstreamId && editor.getShape(upstreamId)) || shape;
 
-    const zoom = editor.getZoomLevel();
-    const normalWidth = STROKE_SIZES[arrow.props.size] * arrow.props.scale;
-    // Clamp the added emphasis in screen pixels, while following the original
-    // stroke at high zoom so the highlight never disappears underneath it.
-    const extraScreenWidth = focused ? 3 : Math.min(1.25, Math.max(0.5, zoom));
-    arrowStrokeWidth = Math.max(1, normalWidth * zoom + extraScreenWidth) / zoom;
+    arrowStrokeWidth = STROKE_SIZES[arrow.props.size] * arrow.props.scale;
   }
 
   return (
@@ -209,7 +198,10 @@ export function LineageHighlights() {
       {visibleIds.map((shapeId) => (
         <LineageHighlight key={shapeId} shapeId={shapeId} />
       ))}
-      <ConnectorLineageMenu onSelect={selectBranch} highlight={(id) => <LineageHighlight shapeId={id} focused />} />
+      <ConnectorLineageMenu
+        onSelect={selectBranch}
+        highlight={(id) => (lineageIds.has(id) ? null : <LineageHighlight shapeId={id} />)}
+      />
     </>
   );
 }

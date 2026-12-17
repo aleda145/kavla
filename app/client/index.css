@@ -39,16 +39,10 @@ body.room-canvas-active {
 }
 
 .kavla-lineage-arrow .kavla-lineage-outline {
-  stroke: #000;
   opacity: 1;
-  filter: drop-shadow(
-      0 0 clamp(calc(1px * var(--tl-scale)), 1.5px, calc(2px * var(--tl-scale)))
-        color-mix(in srgb, currentColor 85%, transparent)
-    )
-    drop-shadow(
-      0 0 clamp(calc(1.75px * var(--tl-scale)), 2.25px, calc(3.5px * var(--tl-scale)))
-        color-mix(in srgb, currentColor 40%, transparent)
-    );
+  filter: blur(clamp(calc(1px * var(--tl-scale)), 1.5px, calc(2px * var(--tl-scale))))
+    drop-shadow(0 0 clamp(calc(1.75px * var(--tl-scale)), 2.25px, calc(3.5px * var(--tl-scale))) currentColor)
+    drop-shadow(0 0 0 color-mix(in srgb, currentColor 20%, transparent));
 }
 
 .kavla-connector-menu {
