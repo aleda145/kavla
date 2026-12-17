@@ -10,7 +10,7 @@ With the Select tool, drag from empty plot space to preview a rectangle on any c
 
 While zoomed in, right-drag anywhere inside the plot to pan the chart, including over a selection. At 100% or outside the plot, right-drag pans the canvas. A right-click without dragging opens the context menu. Alt/Option-drag on empty plot space also pans the chart, as does plain drag when drawing is unavailable. Click the percentage beside the legends at the bottom right to reset to 100%, or use **Zoom to drawing** on a selected outline.
 
-Only wheel zoom has a hover delay. Hover over a scatter or line plot with a numeric or time X axis for half a second. Once **Enable Zoom** fills, scroll to zoom around the pointer. Ctrl/Cmd-scroll stays with the canvas. Lines keep a fixed Y axis. Bar charts and categorical axes retain canvas scrolling.
+Wheel zoom works with any canvas tool. Hover over a scatter or line plot with a numeric or time X axis for half a second. Once **Enable Zoom** fills, scroll to zoom around the pointer. Ctrl/Cmd-scroll stays with the canvas. Lines keep a fixed Y axis. Bar charts and categorical axes retain canvas scrolling.
 
 The chart previews existing marks immediately. During a pan, reduced plots sample the latest viewport after 80 ms and load missing detail while the button stays down. Each request finishes before the next 80 ms interval starts. Release requests the final viewport immediately if it differs from the last request. Wheel zoom waits for 150 ms of inactivity. Scatter bins cover the visible range and switch to points at 10,000 visible observations or fewer. Lines recalculate extrema per visible pixel and keep neighboring points for segments crossing the edges. **Stop** during refinement returns to the overview.
 

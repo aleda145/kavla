@@ -74,11 +74,7 @@ export function LazyChartPlot({
   const [pointer] = useState(() => atom<Point | null>("chart hover pointer", null));
   const [hoverActive, setHoverActive] = useState(false);
   const hoverTimeout = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const canZoom = useValue("chart navigation", () => !!onZoom && visible && editor.getCurrentToolId() === "select", [
-    editor,
-    visible,
-    Boolean(onZoom),
-  ]);
+  const canZoom = visible && !!onZoom;
   const pan = useRef<{ start: Point; view: ChartZoom; pointerId: number } | null>(null);
   const [panning, setPanning] = useState(false);
   function pagePoint(event: { clientX: number; clientY: number }) {
@@ -110,7 +106,7 @@ export function LazyChartPlot({
         !event.deltaY ||
         event.buttons ||
         editor.inputs.isPanning ||
-        !editor.isIn("select.idle")
+        editor.inputs.isPointing
       )
         return false;
       const point = position(pagePoint(event));
@@ -133,7 +129,11 @@ export function LazyChartPlot({
     [canZoom, scrollRef]
   );
 
-  const canPan = visible && !!onZoom && view.k > 1 && !draggingDrawing;
+  const canPan = canZoom && view.k > 1 && !draggingDrawing;
+  const showPanCursor = useValue("chart pan cursor", () => canPan && editor.getCurrentToolId() === "select", [
+    editor,
+    canPan,
+  ]);
   function startPan(event: globalThis.PointerEvent) {
     if (!canPan || pan.current || !event.isPrimary) return false;
     const page = pagePoint(event);
@@ -214,11 +214,10 @@ export function LazyChartPlot({
       style={{
         position: "absolute",
         inset: 0,
-        cursor: canZoom && view.k > 1 ? (panning ? "grabbing" : "grab") : undefined,
+        cursor: showPanCursor ? (panning ? "grabbing" : "grab") : undefined,
       }}
       onPointerDown={(event) => {
         if (
-          !canZoom ||
           (rectangle && !event.altKey && event.pointerType !== "touch") ||
           event.button !== 0 ||
           editor.inputs.isPanning ||
