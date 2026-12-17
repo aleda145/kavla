@@ -278,7 +278,9 @@ export function ColumnPicker({
     "Can use a live wildcard",
     () => {
       if (mode !== "select" || !inputId || !columns.length || (!sourceStar && parsed.stars.length)) return false;
-      const route = describeQueryExecution(getOrderedDependenciesForSQL(editor, parsed.sql, shapeId).orderedDependencies);
+      const route = describeQueryExecution(
+        getOrderedDependenciesForSQL(editor, parsed.sql, shapeId).orderedDependencies
+      );
       return !route.sourceNativePreview || route.sourceType === "duckdb" || route.sourceType === "bigquery";
     },
     [editor, shapeId, inputId, columns, parsed, sourceStar, mode]

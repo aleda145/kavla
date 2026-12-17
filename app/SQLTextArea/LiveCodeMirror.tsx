@@ -403,10 +403,8 @@ export const LiveCodeMirror = ({
     [onChange, onFormat]
   );
 
-  const { schemaConfig, tableNames, fullSchemaConfig, allColumns, sources, queries, columnMapping, tableNameToId } = useMemo(
-    () => buildSqlSchemaIndex(registry),
-    [registry]
-  );
+  const { schemaConfig, tableNames, fullSchemaConfig, allColumns, sources, queries, columnMapping, tableNameToId } =
+    useMemo(() => buildSqlSchemaIndex(registry), [registry]);
 
   const { remoteSourceMap, localTableLoaders } = useMemo(() => {
     const remoteMap = new Map<string, RemoteSourceInfo>();
