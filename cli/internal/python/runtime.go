@@ -137,6 +137,10 @@ func uvPath(home string) string {
 	return ""
 }
 
+func venvRoot(home, documentID string) string {
+	return filepath.Join(home, ".kavla", "python", "venvs", fmt.Sprintf("%x", sha256.Sum256([]byte(documentID))))
+}
+
 // Ensure prepares a per-document venv only on Run or an explicit package edit.
 // A completed environment is immutable and usable without network access.
 func Ensure(ctx context.Context, documentID string, config Config, logf func(string, ...interface{})) (string, Config, error) {
@@ -147,7 +151,7 @@ func Ensure(ctx context.Context, documentID string, config Config, logf func(str
 	if err != nil {
 		return "", config, err
 	}
-	root := filepath.Join(home, ".kavla", "python", "venvs", fmt.Sprintf("%x", sha256.Sum256([]byte(documentID))))
+	root := venvRoot(home, documentID)
 	path := interpreter(filepath.Join(root, config.Key()))
 	if override := os.Getenv("KAVLA_PYTHON"); override != "" {
 		if !filepath.IsAbs(override) {

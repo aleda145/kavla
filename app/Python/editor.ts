@@ -12,6 +12,7 @@ import { Decoration, EditorView } from "@codemirror/view";
 import type { SchemaRegistry } from "../hooks/useSchemaRegistry";
 import { getErrorHoverSource, schemaTooltip } from "../SQLTextArea/editor-tooltips";
 import { gracePeriodHoverTooltip, type HoverSource } from "../SQLTextArea/grace-period-hover";
+import { languageService } from "./languageService";
 import { analyzePython, pythonInputs, referenceClass } from "./references";
 import { isPythonAttribute, pythonReference } from "./types";
 
@@ -141,6 +142,7 @@ export function pythonExtensions(
     indentUnit.of("    "),
     pythonLanguage.data.of({ autocomplete: complete }),
     autocompletion(),
+    ...languageService([...sources.keys()], (state, pos) => !!analysis(state).at(pos)),
     EditorView.decorations.of((view) => analysis(view.state).decorations),
     gracePeriodHoverTooltip([getErrorHoverSource(onTooltipActive), hover], { hoverTime: 0, hideDelay: 300 }),
     EditorView.domEventHandlers({

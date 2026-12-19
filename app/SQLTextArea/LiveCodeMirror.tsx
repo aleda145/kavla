@@ -2,6 +2,8 @@ import { isSQLShape } from "../QueryNode/types.ts";
 import { useMemo, useRef, useCallback, useEffect } from "react";
 import "./query-code.css";
 import CodeMirror from "@uiw/react-codemirror";
+import { closePythonSignature } from "../Python/languageService";
+import { formatPython } from "../Python/formatPython";
 import { pythonExtensions } from "../Python/editor";
 import { pythonResultTable, type PythonShape } from "../Python/types";
 import { javascript } from "@codemirror/lang-javascript";
@@ -14,7 +16,7 @@ import { HighlightStyle, syntaxHighlighting, syntaxTree } from "@codemirror/lang
 import { tags } from "@lezer/highlight";
 import { useSchemaRegistry } from "../hooks/useSchemaRegistry";
 import { linter, Diagnostic } from "@codemirror/lint";
-import { useEditor, TLShapeId } from "tldraw";
+import { useEditor, useToasts, TLShapeId } from "tldraw";
 import { DataSourceShape } from "../DataSource/data-source-types";
 import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
 import type { RemoteSourceInfo } from "./remote-column-stats";
@@ -291,6 +293,7 @@ export const LiveCodeMirror = ({
   readOnly = false,
 }: LiveCodeMirrorProps) => {
   const registry = useSchemaRegistry();
+  const { addToast } = useToasts();
   const editor = useEditor();
   const areaNames = useSelectedAreaNames(editor, language === "sql" ? shapeId : undefined);
   const { runRemoteQuery, cancelRemoteQuery } = useData();
@@ -308,7 +311,10 @@ export const LiveCodeMirror = ({
         const cmEl = el.querySelector(".cm-editor") as HTMLElement | null;
         if (cmEl) {
           const view = EditorView.findFromDOM(cmEl);
-          if (view) closeCompletion(view);
+          if (view) {
+            closeCompletion(view);
+            closePythonSignature(view);
+          }
         }
         e.stopPropagation();
         e.stopImmediatePropagation();
@@ -591,7 +597,24 @@ export const LiveCodeMirror = ({
       return [
         ...pythonExtensions(registry, shapeId, onNavigateTable, upstreamTableNames, onTooltipActive),
         ...queryExtensions,
-        Prec.highest(keymap.of(runKeys)),
+        Prec.highest(
+          keymap.of([
+            ...runKeys,
+            {
+              key: "Shift-Alt-f",
+              run: (view) => {
+                void formatPython(editor, shapeId, view).catch((error) =>
+                  addToast({
+                    title: "Could not format Python",
+                    severity: "error",
+                    description: error instanceof Error ? error.message : String(error),
+                  })
+                );
+                return true;
+              },
+            },
+          ])
+        ),
       ];
     }
 
@@ -722,6 +745,7 @@ export const LiveCodeMirror = ({
     ];
   }, [
     areaNames,
+    addToast,
     schemaConfig,
     tableNames,
     onRun,

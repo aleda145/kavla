@@ -13,6 +13,7 @@ import { sqlPageShapes } from "../SQLTextArea/sqlPageShapes";
 import { buildRemoteSQLFromDag, walkSQLDag } from "../SQLTextArea/walkSQLDag";
 import { quoteIdentifier } from "../src/duckdb/sql";
 import { setShapeUpstreamConnections } from "../util/shapeConnections";
+import { autoFormatPython } from "./formatPython";
 import { hasPythonInput, type PythonShape } from "./types";
 import { isPythonShape, isSQLShape, isQueryNode, resultLanguage } from "../QueryNode/types";
 
@@ -137,7 +138,7 @@ export async function runPython(editor: Editor, id: TLShapeId) {
   active.set(id, controller);
   const revision = backendRevision.get();
   const started = Date.now();
-  const { name, text: code } = shape.props;
+  const { name, text } = shape.props;
   const output = pythonConsole(editor, id);
   const current = () => {
     if (editor.isDisposed || revision !== backendRevision.get() || active.get(id) !== controller) return;
@@ -156,7 +157,16 @@ export async function runPython(editor: Editor, id: TLShapeId) {
   update({ isRunning: true, queryStartTime: started, runnerName: "Preparing Python", error: null });
   output.set({ output: "", line: 0 });
   try {
-    if (!code.trim()) throw new Error("Write a Python script that assigns a DataFrame to result.");
+    if (!text.trim()) throw new Error("Write a Python script that assigns a DataFrame to result.");
+    const code = await autoFormatPython(editor, id, text, signal);
+    signal.throwIfAborted();
+    const draft = current();
+    if (!draft || editor.getIsReadonly() || editor.isShapeOrAncestorLocked(id)) return;
+    if (draft.props.text !== text || draft.props.name !== name) throw new Error("This node changed. Run it again.");
+    if (code !== text) {
+      editor.markHistoryStoppingPoint("Format Python");
+      editor.updateShape<PythonShape>({ id, type: "query-node", props: { text: code } });
+    }
     const names = sqlPageShapes(editor)
       .filter(isTable)
       .map((source) => source.props.name);

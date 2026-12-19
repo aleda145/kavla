@@ -5,6 +5,7 @@ import { useTldrawScrollArea } from "../DataSource/useTldrawScrollArea";
 import { LazySQLEditor } from "../SQLTextArea/LazySQLEditor";
 import { QueryFrame } from "../QueryNode/QueryFrame";
 import { useData } from "../client/useLocalServer";
+import { formatPython } from "./formatPython";
 import { pythonSyntaxIssue } from "./references";
 import { pythonConsole, runPython, stopPython } from "./execution";
 import type { PythonShape } from "./types";
@@ -16,8 +17,15 @@ export function PythonQuery({ shape }: { shape: PythonShape }) {
   const { cancelRemoteQuery } = useData();
   const [expanded, setExpanded] = useState(true);
   const { line, output } = useValue("Python output", () => pythonConsole(editor, id).get(), [editor, id]);
-  const update = (changes: Partial<PythonShape["props"]>) =>
-    editor.updateShape<PythonShape>({ id, type: shape.type, props: changes });
+  const changeText = useCallback(
+    (text: string) => {
+      editor.updateShape<PythonShape>({ id, type: "query-node", props: { text, isDirty: true, error: null } });
+    },
+    [editor, id]
+  );
+  const formatOnBlur = useCallback(() => {
+    void formatPython(editor, id);
+  }, [editor, id]);
   const run = useCallback(() => {
     setExpanded(true);
     void runPython(editor, id);
@@ -47,7 +55,8 @@ export function PythonQuery({ shape }: { shape: PythonShape }) {
             language="python"
             shapeId={id}
             text={props.text}
-            onChange={(text) => update({ text, isDirty: true, error: null })}
+            onChange={changeText}
+            onFormat={formatOnBlur}
             onRun={run}
             onScrollAreaChange={scroll.ref}
             validator={validate}

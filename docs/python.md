@@ -40,7 +40,15 @@ Type a table name or drag the name from a source, query or result header into th
 
 - Type `orders.` or `orders["` to see columns and their types. Choosing a column like `net sales` after the dot inserts `orders["net sales"]`. Suggestions also work for simple aliases and copies such as `df = orders.copy()`.
 - Hover over a highlighted input while editing to inspect its last known schema. Ctrl+click (⌘+click on Mac) a highlighted reference to jump to the input, even when the editor is unfocused.
-- Kavla flags syntax errors locally as you type. Completion, highlighting and syntax checks use the canvas schema and the editor's parser. They never run your script.
+- Type a dot after a variable to see methods, including after transformations like `orders.groupby("shop").`. Hover over a method for its documentation. Open a call or press Ctrl+Shift+Space inside it for argument hints.
+- Kavla flags syntax errors, undefined names and type errors as you edit. These checks use a separate language server and never run your script. Dynamic DataFrame operations can change the columns in ways the editor cannot infer.
+- Ruff formats your Python draft when you leave the editor and before a run. You can also press Shift+Alt+F (Shift+Option+F on Mac). If formatting fails, Kavla keeps the original code and you can still run it.
+
+### Editor tools
+
+The CLI uses `uv` to fetch ty and pandas type stubs on the first language request, and Ruff the first time you format. The tools are cached under `~/.kavla/python/editor`, separately from the document packages. If `uv` is unavailable, the CLI looks for `ty` and `ruff` on its PATH.
+
+Before a managed environment exists, ty uses pandas stubs. After the first run or package installation it reads the document's environment, including installed libraries. With `KAVLA_PYTHON`, it uses that interpreter's environment. The language server stops after five minutes of inactivity. If it is unavailable, canvas completions and local syntax highlighting still work. Check the Python panel in the top right for errors.
 
 ## Inputs and outputs
 

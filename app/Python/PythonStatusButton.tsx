@@ -5,6 +5,8 @@ import { RuntimeButton } from "../client/local/RuntimeButton";
 import { isPythonShape, resultLanguage, type PythonShape } from "../QueryNode/types";
 import { sqlPageShapes } from "../SQLTextArea/sqlPageShapes";
 import { ElapsedTime } from "../util/ElapsedTime";
+import { pythonFormatError } from "./formatPython";
+import { pythonEditorError } from "./languageService";
 import { PythonIcon } from "./PythonIcon";
 import { PythonPackages } from "./PythonPackages";
 
@@ -64,6 +66,8 @@ function PythonRuns({ close }: { close: () => void }) {
 
 export function PythonStatusButton({ lit, active }: { lit: boolean; active: boolean }) {
   const trigger = useRef<HTMLButtonElement>(null);
+  const formatError = useValue("Python formatter error", () => pythonFormatError.get(), []);
+  const editorError = useValue("Python editor error", () => pythonEditorError.get(), []);
   const [packagesOpen, setPackagesOpen] = useState(false);
   return (
     <>
@@ -101,6 +105,16 @@ export function PythonStatusButton({ lit, active }: { lit: boolean; active: bool
                   {active ? "Busy" : "Idle"}
                 </span>
               </div>
+              {formatError && (
+                <p className="mt-2 break-words text-red-700" role="alert">
+                  Could not auto-format Python. {formatError}
+                </p>
+              )}
+              {editorError && (
+                <p className="mt-2 break-words text-red-700" role="alert">
+                  Python language server unavailable. {editorError}
+                </p>
+              )}
               <p className="mt-1 text-slate-600">Only run code and install packages you trust.</p>
             </div>
             <PythonRuns close={close} />

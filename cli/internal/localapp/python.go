@@ -40,7 +40,7 @@ func (d *Document) setPythonConfig(id string, config python.Config) error {
 
 // These endpoints run code with the CLI user's privileges. Require a local
 // connection and a local Host in addition to the editor and origin checks.
-func (s *Server) pythonOperation(w http.ResponseWriter, r *http.Request, id, name string, run func(context.Context, *session.Session) (any, error)) {
+func allowLocalPython(w http.ResponseWriter, r *http.Request) bool {
 	peer, _, err := net.SplitHostPort(r.RemoteAddr)
 	host, _, hostErr := net.SplitHostPort(r.Host)
 	if hostErr != nil {
@@ -48,6 +48,45 @@ func (s *Server) pythonOperation(w http.ResponseWriter, r *http.Request, id, nam
 	}
 	if err != nil || !net.ParseIP(peer).IsLoopback() || (!strings.EqualFold(host, "localhost") && !net.ParseIP(host).IsLoopback()) {
 		writeAPIError(w, http.StatusForbidden, fmt.Errorf("Python is only available in a local Kavla session"))
+		return false
+	}
+	return true
+}
+
+// Editor requests have a separate process and never queue behind a running script.
+func (s *Server) handlePythonEditor(w http.ResponseWriter, r *http.Request) {
+	if !allowLocalPython(w, r) {
+		return
+	}
+	var req python.EditorRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&req); err != nil {
+		writeAPIError(w, http.StatusBadRequest, err)
+		return
+	}
+	_, done, err := s.beginQueryOperation()
+	if err != nil {
+		writeAPIError(w, http.StatusServiceUnavailable, err)
+		return
+	}
+	defer done()
+	ctx, cancel := context.WithTimeout(r.Context(), 60*time.Second)
+	defer cancel()
+	var result any
+	if req.Action == "format" {
+		result, err = python.Format(ctx, s.transientDir, req.Code)
+	} else {
+		id, config := s.pythonConfig()
+		result, err = s.pythonEditor.Query(ctx, s.transientDir, id, config, req)
+	}
+	if err != nil {
+		writeAPIError(w, http.StatusUnprocessableEntity, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
+func (s *Server) pythonOperation(w http.ResponseWriter, r *http.Request, id, name string, run func(context.Context, *session.Session) (any, error)) {
+	if !allowLocalPython(w, r) {
 		return
 	}
 	queries, done, err := s.beginQueryOperation()

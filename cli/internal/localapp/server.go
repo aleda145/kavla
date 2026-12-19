@@ -28,6 +28,7 @@ import (
 	"github.com/aleda145/kavla/cli/internal/compute"
 	kavlaconfig "github.com/aleda145/kavla/cli/internal/config"
 	"github.com/aleda145/kavla/cli/internal/logging"
+	"github.com/aleda145/kavla/cli/internal/python"
 	"github.com/aleda145/kavla/cli/internal/runner"
 	"github.com/aleda145/kavla/cli/internal/session"
 	"github.com/aleda145/kavla/cli/internal/sources"
@@ -86,6 +87,7 @@ type Server struct {
 	queriesMu        sync.RWMutex
 	statsDir         string
 	pythonGate       chan struct{}
+	pythonEditor     python.LanguageServer
 	transientDir     string
 	transientMu      sync.Mutex
 	transientResults map[string]transientResult
@@ -394,6 +396,7 @@ func (s *Server) Close(ctx context.Context) error {
 			}
 		}
 		s.workers.Wait()
+		s.pythonEditor.Close()
 		s.connections.Wait()
 		if err := s.queries.Close(); closeErr == nil && err != nil {
 			closeErr = err
@@ -420,6 +423,7 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/session/python", s.handlePythonEnvironment)
 	mux.HandleFunc("PUT /api/session/python", s.sameOriginMutation(s.handlePythonEnvironment))
+	mux.HandleFunc("POST /api/session/python/editor", s.sameOriginMutation(s.handlePythonEditor))
 	mux.HandleFunc("POST /api/session/python/restart", s.sameOriginMutation(s.handlePythonRestart))
 	mux.HandleFunc("POST /api/session/python/analyze", s.sameOriginMutation(s.handlePythonAnalyze))
 	mux.HandleFunc("POST /api/session/python/run", s.sameOriginMutation(s.handlePythonRun))
