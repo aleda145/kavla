@@ -53,7 +53,7 @@ export async function pythonRequest<T>(
       body: body === undefined ? undefined : JSON.stringify(body),
     });
     return (await response.json()) as T;
-  });
+  }, "python");
 }
 
 // Keep process handles and console text out of both the document and its undo history.

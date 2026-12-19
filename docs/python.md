@@ -53,9 +53,11 @@ Restarting either the Python kernel or the DuckDB worker keeps the results avail
 
 ## Python kernel
 
+Hover over the Python icon in the top right to see activity, row counts and run times. Click the icon to keep the panel open. Select a query in the panel to jump to it on the canvas.
+
 The first run starts a Python process for the document. Later runs reuse it, so pandas, PyArrow and other imported libraries stay loaded. Each node still runs its whole script in a new namespace and a temporary working directory. To pass data between nodes, assign it to `result` and reference the node by name.
 
-Library settings such as `pd.options` and changes to imported modules can carry over between nodes. The laptop icon beside the language tabs shows where Python runs. Open the package icon in the Python header and choose **Restart kernel** to clear that state. Existing result tables stay available to SQL. The next run starts a new kernel.
+Library settings such as `pd.options` and changes to imported modules can carry over between nodes. To clear that state, click the Python icon next to DuckDB in the top right and choose **Packages & kernel → Restart kernel**. Existing result tables stay available to SQL. The next run starts a new kernel.
 
 Kavla also releases the kernel after five minutes of Python inactivity, when the document session closes, when you install packages, or when you stop an executing Python script. If the kernel crashes, run the node again. Kavla never retries scripts automatically.
 
@@ -63,7 +65,7 @@ Kavla also releases the kernel after five minutes of Python inactivity, when the
 
 Python runs with the local CLI user's access to files, environment variables, and the network. Only run code and install packages you trust. Use a local connection to Kavla via localhost or a loopback address.
 
-Make `uv` available to the Kavla CLI. On first run, Kavla uses it to set up Python 3.13, pandas, NumPy, and PyArrow. The first setup may need internet access. **Packages** manages the environment shared by all Python nodes in that document. Enter one package per line, for example `scipy>=1.14`. Packages must be available as wheels.
+Make `uv` available to the Kavla CLI. On first run, Kavla uses it to set up Python 3.13, pandas, NumPy, and PyArrow. The first setup may need internet access. **Packages & kernel** manages the environment shared by all Python nodes in that document. Enter one package per line, for example `scipy>=1.14`. Packages must be available as wheels.
 
 To use an existing environment, set `KAVLA_PYTHON` to the absolute path of its Python executable before launching Kavla. That environment needs pandas 2.2 or newer, NumPy, and PyArrow. Manage its dependencies externally.
 

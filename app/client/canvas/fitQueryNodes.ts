@@ -59,17 +59,15 @@ export function fitQueryNodes(editor: Editor, ids: TLShapeId[] = editor.getSelec
     const headerWidth =
       measure(props.name, "800 14.4px Inter, sans-serif") +
       props.name.length * 0.5 +
-      132 +
-      (props.isDirty ? 20 : 0) +
-      (props.stale ? 70 : 0);
+      (isSQLShape(shape) ? 132 + (props.isDirty ? 20 : 0) + (props.stale ? 70 : 0) : 99);
     let footerWidth = 0;
     let footerHeight = 0;
-    if (props.isRunning && props.queryStartTime) {
+    if (isSQLShape(shape) && props.isRunning && props.queryStartTime) {
       footerWidth = measure(`${props.runnerName ?? "CLI"} is running (999.9s)`, "700 12px Inter, sans-serif") + 24;
       footerHeight = 38;
     } else if (props.error) {
       footerHeight = Math.max(72, (props.error.split("\n").length + 1) * 18 + 20);
-    } else if (props.lastRunStats) {
+    } else if (isSQLShape(shape) && props.lastRunStats) {
       const { runnerName, executionTime, rowCount } = props.lastRunStats;
       footerWidth =
         measure(

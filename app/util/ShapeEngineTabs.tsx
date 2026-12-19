@@ -1,15 +1,6 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import {
-  Database,
-  FileJson,
-  FileSpreadsheet,
-  FileTerminal,
-  FileText,
-  Folder,
-  Laptop,
-  type LucideIcon,
-} from "lucide-react";
+import { Database, FileJson, FileSpreadsheet, FileTerminal, FileText, Folder, type LucideIcon } from "lucide-react";
 import { siDuckdb, siGooglebigquery, siPostgresql, siPython } from "simple-icons";
 
 export type ShapeEngineTab = {
@@ -38,10 +29,6 @@ export function getEngineAppearance(type: string | null | undefined): EngineAppe
 
   if (type === "python") {
     return { label: "Python", backgroundColor: "#dcfce7", iconSvg: siPython.path, IconComponent: FileTerminal };
-  }
-
-  if (type === "local-python") {
-    return { label: "Local Python", backgroundColor: "#dbeafe", iconSvg: null, IconComponent: Laptop };
   }
 
   if (type === "duckdb") {

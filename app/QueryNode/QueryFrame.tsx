@@ -13,7 +13,7 @@ import { isSQLShape, type QueryNodeShape } from "./types";
 
 interface QueryFrameProps {
   shape: QueryNodeShape;
-  engines: ShapeEngineTab[];
+  engines?: ShapeEngineTab[];
   beforeEditor?: ReactNode;
   children: ReactNode;
   estimate?: ReactNode;
@@ -24,7 +24,7 @@ interface QueryFrameProps {
 
 export function QueryFrame({
   shape,
-  engines,
+  engines = [],
   beforeEditor,
   children,
   estimate,
@@ -52,7 +52,7 @@ export function QueryFrame({
       onSelect: () => switchLanguage(editor, id, language),
     };
   });
-  const hasFooter = Boolean(props.isRunning || props.lastRunStats || props.error || estimate);
+  const hasFooter = Boolean(props.error || (isSQLShape(shape) && (props.isRunning || props.lastRunStats || estimate)));
   // Only an explicit Run can execute local Python code.
   const toggleTable = async () => {
     const table = props.linkedTableId as TLShapeId | null;
@@ -130,7 +130,7 @@ export function QueryFrame({
             onCreateChart={createChart}
           />
         </div>
-        <QueryFooter shape={shape} estimate={estimate} />
+        {hasFooter && <QueryFooter shape={shape} estimate={estimate} />}
         <div
           style={{
             position: "absolute",

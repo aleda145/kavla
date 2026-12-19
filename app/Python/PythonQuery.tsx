@@ -6,18 +6,7 @@ import { LazySQLEditor } from "../SQLTextArea/LazySQLEditor";
 import { QueryFrame } from "../QueryNode/QueryFrame";
 import { useData } from "../client/useLocalServer";
 import { pythonConsole, runPython, stopPython } from "./execution";
-import { pythonResultTable, type PythonShape } from "./types";
-
-const pythonEngines = [
-  {
-    key: "query-execution-python-local",
-    type: "local-python",
-    active: true,
-    layerZIndex: 0,
-    title: "Python runs locally",
-    details: ["This document’s kernel runs on the computer running the Kavla CLI."],
-  },
-];
+import type { PythonShape } from "./types";
 
 export function PythonQuery({ shape }: { shape: PythonShape }) {
   const editor = useEditor();
@@ -42,7 +31,6 @@ export function PythonQuery({ shape }: { shape: PythonShape }) {
   return (
     <QueryFrame
       shape={shape}
-      engines={pythonEngines}
       isRemoteRunning
       onRun={run}
       onCancel={() => {
@@ -87,11 +75,6 @@ export function PythonQuery({ shape }: { shape: PythonShape }) {
                 onWheel={(event) => event.stopPropagation()}
               />
             )}
-          </div>
-        )}
-        {!props.error && !props.isRunning && !output && !pythonResultTable(shape) && (
-          <div className="bg-slate-100 px-2 py-1 text-left text-[11px] text-slate-700">
-            Python runs locally. Only run code and packages you trust.
           </div>
         )}
       </div>

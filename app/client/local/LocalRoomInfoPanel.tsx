@@ -3,13 +3,15 @@ import { createPortal } from "react-dom";
 import { BriefcaseBusiness, Code2, LayoutDashboard, Loader2, Pin, Scan, Terminal } from "lucide-react";
 import { siGithub } from "simple-icons";
 import { createShapeId, useActions, useEditor, useValue } from "tldraw";
-import { isBackendComputing } from "../backendCompute";
+import { isBackendComputing, isPythonComputing } from "../backendCompute";
 import { getBizModeSelection, isSelectionBizMode } from "../canvas/bizMode";
 import { getLayoutActionAvailability, getLayoutInProgress } from "../canvas/layoutActions";
 import { getCliTerminalDisplay } from "../cliTerminalDisplay";
 import { useJustIcons } from "../justIcons";
 import { useCliOutput, useCliStatus } from "../localServer/runtimeStore";
 
+import { RuntimeButtonGroup } from "./RuntimeButton";
+import { PythonStatusButton } from "../../Python/PythonStatusButton";
 import { DuckDBStatsButton } from "../../DuckDBStats/DuckDBStatsButton";
 
 const DISCORD_INVITE_URL = "https://discord.gg/aeBGuDdhtP";
@@ -76,6 +78,15 @@ function BizModeButton() {
   );
 }
 
+function useActivityLight(active: boolean) {
+  const [lit, setLit] = useState(false);
+  useEffect(() => {
+    const timer = window.setTimeout(() => setLit(active), active ? 50 : 500);
+    return () => window.clearTimeout(timer);
+  }, [active]);
+  return lit;
+}
+
 export function LocalRoomInfoPanel() {
   const editor = useEditor();
   const actions = useActions();
@@ -87,20 +98,16 @@ export function LocalRoomInfoPanel() {
   const cliConnected = useCliStatus();
   const cliOutput = useCliOutput();
   const cliTerminalDisplay = getCliTerminalDisplay(cliConnected, cliOutput);
-  const isComputingRaw = useValue("is DuckDB computing", () => isBackendComputing.get(), []);
-  const [isComputing, setIsComputing] = useState(false);
+  const duckdbActive = useValue("DuckDB activity", () => isBackendComputing.get(), []);
+  const pythonActive = useValue("Python activity", () => isPythonComputing.get(), []);
+  const duckdbLit = useActivityLight(duckdbActive);
+  const pythonLit = useActivityLight(pythonActive);
   const [terminalOpen, setTerminalOpen] = useState(false);
   const [terminalPosition, setTerminalPosition] = useState({ left: 0, top: 0 });
   const terminalTriggerRef = useRef<HTMLButtonElement>(null);
   const terminalPopoverRef = useRef<HTMLDivElement>(null);
   const terminalOutputRef = useRef<HTMLDivElement>(null);
   const terminalCloseTimerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    const timer = window.setTimeout(() => setIsComputing(isComputingRaw), isComputingRaw ? 50 : 500);
-
-    return () => window.clearTimeout(timer);
-  }, [isComputingRaw]);
 
   const cancelTerminalClose = useCallback(() => {
     if (terminalCloseTimerRef.current === null) return;
@@ -344,8 +351,12 @@ export function LocalRoomInfoPanel() {
               )}
           </div>
 
-          <DuckDBStatsButton isComputing={isComputing} />
-
+          <RuntimeButtonGroup>
+            <DuckDBStatsButton isComputing={duckdbLit} />
+            <PythonStatusButton lit={pythonLit} active={pythonActive} />
+          </RuntimeButtonGroup>
+        </div>
+        <div className="flex items-center gap-2">
           <a
             aria-label="View Kavla on GitHub"
             data-allow-middle-click

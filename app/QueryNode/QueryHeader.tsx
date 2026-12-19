@@ -1,8 +1,6 @@
-import { useState } from "react";
-import { Package, Asterisk, BriefcaseBusiness, Code2, Scan } from "lucide-react";
+import { Asterisk, BriefcaseBusiness, Code2, Scan } from "lucide-react";
 import { type Editor, useToasts } from "tldraw";
 import EditableText from "../util/EditableText";
-import { PythonPackages } from "../Python/PythonPackages";
 import { isPythonShape, type QueryNodeShape } from "./types";
 import { setQueryBizMode, useBizMode } from "../client/canvas/bizMode";
 import { fitQueryNodes } from "../client/canvas/fitQueryNodes";
@@ -16,7 +14,6 @@ interface QueryHeaderProps {
 
 export function QueryHeader({ editor, shape, onNameChange, canEdit }: QueryHeaderProps) {
   const python = isPythonShape(shape);
-  const [packagesOpen, setPackagesOpen] = useState(false);
   const bizMode = useBizMode(editor, shape.id);
   const { addToast } = useToasts();
   return (
@@ -38,7 +35,7 @@ export function QueryHeader({ editor, shape, onNameChange, canEdit }: QueryHeade
         <EditableText text={shape.props.name} onSave={onNameChange} editor={editor} shapeId={shape.id} />
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0 }}>
-        {shape.props.isDirty && (
+        {!python && shape.props.isDirty && (
           <span
             title="Query has been updated and not yet run"
             style={{ color: "#d97706", fontSize: 12, fontWeight: "bold" }}
@@ -46,7 +43,7 @@ export function QueryHeader({ editor, shape, onNameChange, canEdit }: QueryHeade
             <Asterisk size={12} />
           </span>
         )}
-        {shape.props.stale && (
+        {!python && shape.props.stale && (
           <span
             title="Run this draft to refresh the result"
             style={{ color: "#d97706", fontSize: 12, fontWeight: "bold" }}
@@ -77,18 +74,7 @@ export function QueryHeader({ editor, shape, onNameChange, canEdit }: QueryHeade
         >
           <Scan size={14} aria-hidden />
         </button>
-        {python ? (
-          <button
-            type="button"
-            aria-label="Python packages and kernel"
-            title="Manage packages or restart this document’s Python kernel"
-            className="flex h-6 w-7 cursor-pointer items-center justify-center rounded border-2 border-black bg-white hover:bg-slate-200"
-            onPointerDown={(event) => event.stopPropagation()}
-            onClick={() => setPackagesOpen(true)}
-          >
-            <Package size={14} />
-          </button>
-        ) : (
+        {!python && (
           <button
             type="button"
             aria-label="Biz mode for this query"
@@ -103,7 +89,6 @@ export function QueryHeader({ editor, shape, onNameChange, canEdit }: QueryHeade
           </button>
         )}
       </div>
-      {python && packagesOpen && <PythonPackages close={() => setPackagesOpen(false)} />}
     </div>
   );
 }

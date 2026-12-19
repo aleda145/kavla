@@ -19,27 +19,29 @@ const footerStyle: CSSProperties = {
 };
 
 export function QueryFooter({ shape, estimate }: { shape: QueryNodeShape; estimate?: ReactNode }) {
+  const python = isPythonShape(shape);
   const started = shape.props.isRunning ? shape.props.queryStartTime : null;
-  const showProgress = useDelayedRunning(!isPythonShape(shape) && shape.meta.selectedAreaChartId ? started : null);
-  const running = started !== null && (isPythonShape(shape) || !shape.meta.selectedAreaChartId || showProgress);
+  const showProgress = useDelayedRunning(!python && shape.meta.selectedAreaChartId ? started : null);
+  if (python) {
+    return shape.props.error && !shape.props.isRunning ? (
+      <div style={footerStyle}>
+        <ErrorPanel label="Python error" maxRows={5} errorMessage={shape.props.error} />
+      </div>
+    ) : null;
+  }
+  const running = started !== null && (!shape.meta.selectedAreaChartId || showProgress);
   const published = resultLanguage(shape);
   const stats = shape.props.lastRunStats;
   const errorContent = shape.props.error && !running && (
-    <ErrorPanel
-      label={isPythonShape(shape) ? "Python error" : "Query error"}
-      maxRows={isPythonShape(shape) ? 5 : undefined}
-      errorMessage={isPythonShape(shape) ? shape.props.error : getErrorMessage(shape.props.error)}
-    />
+    <ErrorPanel label="Query error" errorMessage={getErrorMessage(shape.props.error)} />
   );
 
   if (!running && !errorContent && !stats && !estimate) return null;
 
   return (
     <div style={footerStyle}>
-      {!running && published && published !== shape.props.language && (
-        <div className="bg-amber-100 px-2 py-1 text-amber-900">
-          Previous {published === "python" ? "Python" : "SQL"} result · Run to replace
-        </div>
+      {!running && published === "python" && (
+        <div className="bg-amber-100 px-2 py-1 text-amber-900">Previous Python result · Run to replace</div>
       )}
       {errorContent}
       {!errorContent && (running || stats || estimate) && (
@@ -57,10 +59,7 @@ export function QueryFooter({ shape, estimate }: { shape: QueryNodeShape; estima
             <span title={stats?.runnerName}>
               {running ? (
                 <>
-                  {isPythonShape(shape) && shape.props.runnerName === "Preparing Python"
-                    ? "Preparing Python"
-                    : "Running"}
-                  {" · "}
+                  Running{" · "}
                   <ElapsedTime startTime={shape.props.queryStartTime!} />
                 </>
               ) : stats ? (

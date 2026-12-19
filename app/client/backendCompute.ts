@@ -5,7 +5,8 @@ import { canvasApiURL, editorToken } from "./canvasConnection";
 
 export const backendRevision = atom("backendRevision", 0);
 export const isBackendComputing = atom("isBackendComputing", false);
-let activeOperations = 0;
+export const isPythonComputing = atom("isPythonComputing", false);
+const activeOperations = { duckdb: 0, python: 0 };
 let documentId: string | null = null;
 export function setBackendDocument(id: string | null): void {
   documentId = id;
@@ -22,26 +23,31 @@ export function sessionFetch(path: string, init?: RequestInit): Promise<Response
   return request;
 }
 export function hasPendingBackendOperations(): boolean {
-  return pendingRequests.size > 0 || activeOperations > 0;
+  return pendingRequests.size > 0 || activeOperations.duckdb > 0 || activeOperations.python > 0;
 }
 export async function waitForBackendOperations(): Promise<void> {
   do {
     await Promise.all([...pendingRequests]);
     await new Promise<void>((resolve) => setTimeout(resolve, 0));
-  } while (pendingRequests.size > 0 || activeOperations > 0);
+  } while (hasPendingBackendOperations());
 }
 export function resetBackendCaches(): void {
   backendRevision.set(backendRevision.get() + 1);
   window.dispatchEvent(new Event("kavla:backend-reset"));
 }
 
-export async function withBackendActivity<T>(operation: () => Promise<T>): Promise<T> {
-  activeOperations++;
-  isBackendComputing.set(true);
+export async function withBackendActivity<T>(
+  operation: () => Promise<T>,
+  engine: "duckdb" | "python" = "duckdb"
+): Promise<T> {
+  const activity = engine === "python" ? isPythonComputing : isBackendComputing;
+  activeOperations[engine]++;
+  activity.set(true);
   try {
     return await operation();
   } finally {
-    isBackendComputing.set(--activeOperations > 0);
+    activeOperations[engine]--;
+    activity.set(activeOperations[engine] > 0);
   }
 }
 
