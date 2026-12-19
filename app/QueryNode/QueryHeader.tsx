@@ -32,7 +32,7 @@ export function QueryHeader({ editor, shape, onNameChange, canEdit }: QueryHeade
       }}
     >
       <div className="min-w-0 flex-1 overflow-hidden">
-        <EditableText text={shape.props.name} onSave={onNameChange} editor={editor} shapeId={shape.id} />
+        <EditableText tableName text={shape.props.name} onSave={onNameChange} editor={editor} shapeId={shape.id} />
       </div>
       <div style={{ display: "flex", alignItems: "center", gap: "5px", flexShrink: 0 }}>
         {!python && shape.props.isDirty && (

@@ -1,5 +1,6 @@
 import { isSQLShape } from "../QueryNode/types.ts";
 import { useMemo, useRef, useCallback, useEffect } from "react";
+import "./query-code.css";
 import CodeMirror from "@uiw/react-codemirror";
 import { pythonExtensions } from "../Python/editor";
 import { pythonResultTable, type PythonShape } from "../Python/types";
@@ -225,6 +226,11 @@ const typescriptHighlightStyle = HighlightStyle.define([
   { tag: [tags.operator, tags.punctuation, tags.bracket], color: "#374151" },
   { tag: tags.invalid, color: "#991b1b", backgroundColor: "#fee2e2" },
 ]);
+
+const queryEditorTheme = EditorView.theme({
+  ".cm-scroller": { lineHeight: "1.43", fontFamily: "monospace" },
+  "&": { color: "#000", backgroundColor: "#fff", fontSize: "14px" },
+});
 
 const typescriptEditorTheme = EditorView.theme({
   "&": {
@@ -553,59 +559,39 @@ export const LiveCodeMirror = ({
   }, [validator]);
 
   const extensions = useMemo(() => {
-    if (language !== "sql") {
+    const runKeys = ["Mod-Enter", "Ctrl-Enter", "Alt-Enter"].map((key) => ({
+      key,
+      run: () => {
+        if (!onRun) return false;
+        onRun();
+        return true;
+      },
+      preventDefault: true,
+    }));
+    if (language === "typescript") {
       return [
-        ...(language === "python"
-          ? [
-              ...pythonExtensions(registry, shapeId, onNavigateTable),
-              sqlLinter,
-              errorLineGutterHighlighter,
-              errorHoverPlugin(onTooltipActive),
-              errorTooltipField,
-              linterTheme,
-              tooltips({ parent: document.body, position: "absolute" }),
-            ]
-          : [javascript({ jsx: true, typescript: true })]),
+        javascript({ jsx: true, typescript: true }),
         syntaxHighlighting(typescriptHighlightStyle, { fallback: true }),
         EditorView.lineWrapping,
         typescriptEditorTheme,
-        Prec.highest(
-          keymap.of([
-            {
-              key: "Mod-Enter",
-              run: () => {
-                if (onRun) {
-                  onRun();
-                  return true;
-                }
-                return false;
-              },
-              preventDefault: true,
-            },
-            {
-              key: "Ctrl-Enter",
-              run: () => {
-                if (onRun) {
-                  onRun();
-                  return true;
-                }
-                return false;
-              },
-              preventDefault: true,
-            },
-            {
-              key: "Alt-Enter",
-              run: () => {
-                if (onRun) {
-                  onRun();
-                  return true;
-                }
-                return false;
-              },
-              preventDefault: true,
-            },
-          ])
-        ),
+        Prec.highest(keymap.of(runKeys)),
+      ];
+    }
+
+    const queryExtensions = [
+      queryEditorTheme,
+      sqlLinter, // TODO tiny white border here, looks ugly but nbd
+      errorLineGutterHighlighter,
+      errorHoverPlugin(onTooltipActive), // Add our custom gutter error hover
+      errorTooltipField,
+      linterTheme,
+      tooltips({ parent: document.body, position: "absolute" }),
+    ];
+    if (language === "python") {
+      return [
+        ...pythonExtensions(registry, shapeId, onNavigateTable, upstreamTableNames, onTooltipActive),
+        ...queryExtensions,
+        Prec.highest(keymap.of(runKeys)),
       ];
     }
 
@@ -684,47 +670,10 @@ export const LiveCodeMirror = ({
         ],
         { hoverTime: 0, hideDelay: 300 }
       ),
-      sqlLinter, // TODO tiny white border here, looks ugly but nbd
-      errorLineGutterHighlighter,
-      errorHoverPlugin(onTooltipActive), // Add our custom gutter error hover
-      errorTooltipField,
-      linterTheme,
-      tooltips({ parent: document.body, position: "absolute" }),
+      ...queryExtensions,
       Prec.highest(
         keymap.of([
-          {
-            key: "Mod-Enter",
-            run: () => {
-              if (onRun) {
-                onRun();
-                return true;
-              }
-              return false;
-            },
-            preventDefault: true,
-          },
-          {
-            key: "Ctrl-Enter",
-            run: () => {
-              if (onRun) {
-                onRun();
-                return true;
-              }
-              return false;
-            },
-            preventDefault: true,
-          },
-          {
-            key: "Alt-Enter",
-            run: () => {
-              if (onRun) {
-                onRun();
-                return true;
-              }
-              return false;
-            },
-            preventDefault: true,
-          },
+          ...runKeys,
           {
             key: "Shift-Alt-f",
             run: (view) => {
@@ -781,7 +730,6 @@ export const LiveCodeMirror = ({
     sqlLinter,
     onTooltipActive,
     allColumns,
-    allColumns,
     upstreamTableNames,
     validator,
     sources,
@@ -812,19 +760,6 @@ export const LiveCodeMirror = ({
         .cm-gutter {
           border-bottom-left-radius: 8px !important;
         }
-        .cm-spatial-link {
-          background-color: rgba(59, 130, 246, 0.1);
-          border-bottom: 2px solid #3b82f6; /* Blue for Sources */
-        }
-        .cm-spatial-link-query {
-          background-color: #fef9c3; /* Yellow 100 */
-          border-bottom: 2px solid #ca8a04; /* Yellow 600 - darker for contrast */
-        }
-        /* Column colors override syntax spans nested inside quoted identifiers. */
-        .cm-editor .cm-sql-column,
-        .cm-editor .cm-sql-column * {
-          color: black;
-        }
         /* Hover pointer only when ctrl is pressed */
         .cm-ctrl-pressed .cm-spatial-link:hover,
         .cm-ctrl-pressed .cm-knob-reference:hover,
@@ -843,7 +778,7 @@ export const LiveCodeMirror = ({
         readOnly={readOnly}
         editable={!readOnly}
         style={
-          language !== "sql"
+          language === "typescript"
             ? { height: "100%", fontSize: 12, fontFamily: "'JetBrains Mono', 'Fira Code', monospace" }
             : { height: "100%", fontSize: 14, fontFamily: "monospace" }
         }

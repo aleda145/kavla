@@ -1,0 +1,14 @@
+.cm-spatial-link {
+  background-color: rgba(59, 130, 246, 0.1);
+  border-bottom: 2px solid #3b82f6; /* Blue for Sources */
+}
+.cm-spatial-link-query {
+  background-color: #fef9c3; /* Yellow 100 */
+  border-bottom: 2px solid #ca8a04; /* Yellow 600 - darker for contrast */
+}
+/* Column colors override syntax spans nested inside quoted identifiers. */
+.cm-editor .cm-sql-column,
+.cm-editor .cm-sql-column *,
+.kavla-query-preview .cm-sql-column {
+  color: black;
+}

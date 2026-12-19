@@ -15,15 +15,24 @@ export function hasPythonInput(shape: SQLTextAreaShape, id?: PythonShape["id"]) 
 }
 
 // Builtins and Python keywords remain usable when canvas names collide.
-const reserved = new Set(
+const keywords = new Set(
   `False None True and as assert async await break class continue def del elif else except finally for from global if
-  import in is lambda nonlocal not or pass raise return try while with yield result shapes pd np __name__ __builtins__
+  import in is lambda nonlocal not or pass raise return try while with yield`.split(/\s+/)
+);
+
+const reserved = new Set([
+  ...keywords,
+  ...`result shapes pd np __name__ __builtins__
   abs aiter all any anext ascii bin bool breakpoint bytearray bytes callable chr classmethod compile complex delattr
   copyright credits exit help license quit
   dict dir divmod enumerate eval exec filter float format frozenset getattr globals hasattr hash hex id input
   int isinstance issubclass iter len list locals map max memoryview min next object oct open ord pow print property
-  range repr reversed round set setattr slice sorted staticmethod str sum super tuple type vars zip`.split(/\s+/)
-);
+  range repr reversed round set setattr slice sorted staticmethod str sum super tuple type vars zip`.split(/\s+/),
+]);
+
+export function isPythonAttribute(name: string) {
+  return /^[a-zA-Z_]\w*$/.test(name) && !keywords.has(name);
+}
 
 export function pythonReference(name: string) {
   return /^[a-z_]\w*$/.test(name) && !name.startsWith("__") && !reserved.has(name)

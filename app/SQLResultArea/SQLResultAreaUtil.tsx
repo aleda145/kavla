@@ -720,7 +720,7 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
           fontFamily: "Inter, sans-serif",
         }}
       >
-        <SQLResultAreaHeader resultName={sourceShape?.props.name || "Result"}>
+        <SQLResultAreaHeader sourceId={sourceShape?.id} resultName={sourceShape?.props.name || "Result"}>
           {sourceShape?.props.lastRunStats && (sourceShape.props.stale || sourceShape.props.isDirty) && (
             <span
               className="shrink-0 text-xs font-bold text-amber-800"

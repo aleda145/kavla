@@ -34,6 +34,14 @@ Use **Chain** to add a step that reads the current node's output. Kavla creates 
 
 The result is 20 for shop a and 4 for shop b. You can also join `adjusted` with another query or source, chart it directly, or use it as an input to another Python node.
 
+## Editing Python
+
+Type a table name or drag the name from a source, query or result header into the Python editor. Kavla inserts a reference to the input. Press Ctrl+Space to open suggestions. Connected inputs appear first.
+
+- Type `orders.` or `orders["` to see columns and their types. Choosing a column like `net sales` after the dot inserts `orders["net sales"]`. Suggestions also work for simple aliases and copies such as `df = orders.copy()`.
+- Hover over a highlighted input while editing to inspect its last known schema. Ctrl+click (⌘+click on Mac) a highlighted reference to jump to the input, even when the editor is unfocused.
+- Kavla flags syntax errors locally as you type. Completion, highlighting and syntax checks use the canvas schema and the editor's parser. They never run your script.
+
 ## Inputs and outputs
 
 - For a standalone Python node, choose **Query** in the toolbar or press **C**, place the node, then select its **Python** tab. The **Python** button on a data source creates a linked node.

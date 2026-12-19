@@ -1,3 +1,4 @@
+import { StaticQueryCode } from "./StaticQueryCode";
 import { highlightTree } from "@lezer/highlight";
 import { defaultHighlightStyle } from "@codemirror/language";
 import React, { memo, useMemo } from "react";
@@ -17,7 +18,6 @@ import {
 } from "./sql-identifiers";
 
 const parser = DuckDBDialect.language.parser;
-const syntaxStyles = defaultHighlightStyle.module?.getRules();
 
 export type SQLHighlightTarget =
   | { kind: "column"; column: SqlColumnDefinition }
@@ -225,103 +225,7 @@ export const StaticSQLHighlighter = memo(
       shapeId,
     ]);
 
-    const styles = (
-      <style href="kavla-sql-highlighting" precedence="default">
-        {syntaxStyles}
-      </style>
-    );
-    if (inline) {
-      return (
-        <span style={{ fontFamily: "monospace", color: "#000" }}>
-          {styles}
-          {spansByLine.map((line, index) => (
-            <React.Fragment key={index}>
-              {index > 0 && <br />}
-              {line}
-            </React.Fragment>
-          ))}
-        </span>
-      );
-    }
-
-    const lineCount = spansByLine.length;
-    // Match CodeMirror's gutter padding while allowing for every line-number digit.
-    const gutterWidth = `calc(${String(lineCount).length}ch + 11px)`;
-
-    return (
-      <div
-        ref={scrollRef}
-        style={{
-          width: "100%",
-          height: "100%",
-          overflow: scrollRef ? "auto" : "hidden",
-          backgroundColor: "#fff",
-          color: "#000",
-          fontFamily: "monospace",
-          fontSize: 14,
-          lineHeight: 1.43,
-          display: "flex",
-          flexDirection: "column",
-          borderBottomLeftRadius: "inherit",
-        }}
-      >
-        {styles}
-        <div style={{ display: "flex", flexDirection: "row", minHeight: "2px" }}>
-          <div
-            style={{
-              minWidth: gutterWidth,
-              backgroundColor: "#f5f5f5",
-              borderRight: "1px solid #ddd",
-              marginRight: "4px",
-            }}
-          />
-          <div style={{ flex: 1 }} />
-        </div>
-        {spansByLine.map((lineContent, i) => (
-          <div key={i} style={{ display: "flex", flexDirection: "row" }}>
-            <div
-              style={{
-                minWidth: gutterWidth,
-                textAlign: "right",
-                paddingRight: "3px",
-                color: "gray",
-                backgroundColor: "#f5f5f5",
-                borderRight: "1px solid #ddd",
-                userSelect: "none",
-                marginRight: "4px",
-              }}
-            >
-              {i + 1}
-            </div>
-            <div
-              style={{
-                flex: 1,
-                whiteSpace: "pre",
-                paddingLeft: "4px",
-              }}
-            >
-              {lineContent}
-            </div>
-          </div>
-        ))}
-        <div style={{ flex: 1, display: "flex", flexDirection: "row", borderBottomLeftRadius: "inherit" }}>
-          <div
-            style={{
-              minWidth: gutterWidth,
-              backgroundColor: "#f5f5f5",
-              borderRight: "1px solid #ddd",
-              marginRight: "4px",
-              borderBottomLeftRadius: "inherit",
-            }}
-          />
-          <div
-            style={{
-              flex: 1,
-            }}
-          />
-        </div>
-      </div>
-    );
+    return <StaticQueryCode lines={spansByLine} inline={inline} scrollRef={scrollRef} />;
   }
 );
 

@@ -5,6 +5,7 @@ import { useTldrawScrollArea } from "../DataSource/useTldrawScrollArea";
 import { LazySQLEditor } from "../SQLTextArea/LazySQLEditor";
 import { QueryFrame } from "../QueryNode/QueryFrame";
 import { useData } from "../client/useLocalServer";
+import { pythonSyntaxIssue } from "./references";
 import { pythonConsole, runPython, stopPython } from "./execution";
 import type { PythonShape } from "./types";
 
@@ -17,14 +18,16 @@ export function PythonQuery({ shape }: { shape: PythonShape }) {
   const { line, output } = useValue("Python output", () => pythonConsole(editor, id).get(), [editor, id]);
   const update = (changes: Partial<PythonShape["props"]>) =>
     editor.updateShape<PythonShape>({ id, type: shape.type, props: changes });
-  const run = () => {
+  const run = useCallback(() => {
     setExpanded(true);
     void runPython(editor, id);
-  };
+  }, [editor, id]);
   const validate = useCallback(
     async (code: string) => {
-      if (!props.error || !line || editor.getShape<PythonShape>(id)?.props.text !== code) return null;
-      return { line, message: props.error };
+      if (props.error && line && editor.getShape<PythonShape>(id)?.props.text === code) {
+        return { line, message: props.error };
+      }
+      return pythonSyntaxIssue(code);
     },
     [props.error, line, editor, id]
   );

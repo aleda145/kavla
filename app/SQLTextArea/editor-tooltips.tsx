@@ -67,177 +67,190 @@ export const getSchemaHoverSource = (
 
     if (!columns || !actualName) return null;
 
-    return {
-      pos: start,
-      end,
-      above: true,
-      create(_view) {
-        if (onTooltipActive) onTooltipActive(true);
-        const dom = document.createElement("div");
-        dom.className = `${INTERACTIVE_HOVER_TOOLTIP_CLASS} border-2 border-black rounded text-xs bg-white shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] pointer-events-auto`;
-        requestAnimationFrame(() => {
-          applyTooltipPlacementStyle(_view, start, dom);
-        });
+    return schemaTooltip(start, end, actualName, columns, onTooltipActive, remoteSourceMap?.get(actualName));
+  };
+};
 
-        const scrollContainer = document.createElement("div");
-        scrollContainer.className = "bg-white max-h-[60vh] overflow-y-auto rounded-[2px] custom-scrollbar";
+export function schemaTooltip(
+  start: number,
+  end: number,
+  actualName: string,
+  columns: { name: string; type: string }[],
+  onTooltipActive?: (active: boolean) => void,
+  remoteSource?: RemoteSourceInfo
+): Tooltip {
+  return {
+    pos: start,
+    end,
+    above: true,
+    create(_view) {
+      if (onTooltipActive) onTooltipActive(true);
+      const dom = document.createElement("div");
+      dom.className = `${INTERACTIVE_HOVER_TOOLTIP_CLASS} border-2 border-black rounded text-xs bg-white shadow-[4px_4px_0px_0px_rgba(0,0,0,1)] pointer-events-auto`;
+      requestAnimationFrame(() => {
+        applyTooltipPlacementStyle(_view, start, dom);
+      });
 
-        const table = document.createElement("table");
-        table.className = "w-full text-left border-collapse";
+      const scrollContainer = document.createElement("div");
+      scrollContainer.className = "bg-white max-h-[60vh] overflow-y-auto rounded-[2px] custom-scrollbar";
 
-        const thead = document.createElement("thead");
-        thead.className = "sticky top-0 bg-gray-100 z-10 border-b-2 border-black";
+      const table = document.createElement("table");
+      table.className = "w-full text-left border-collapse";
 
-        const headerRow = document.createElement("tr");
-        headerRow.className = "font-black uppercase tracking-wider text-[10px]";
+      const thead = document.createElement("thead");
+      thead.className = "sticky top-0 bg-gray-100 z-10 border-b-2 border-black";
 
-        const thCol = document.createElement("th");
-        thCol.className = "p-1.5 pl-2 font-black";
-        thCol.innerText = "Column";
+      const headerRow = document.createElement("tr");
+      headerRow.className = "font-black uppercase tracking-wider text-[10px]";
 
-        const thType = document.createElement("th");
-        thType.className = "p-1.5 pr-2 w-[1%] whitespace-nowrap font-black text-left";
-        thType.innerText = "Type";
+      const thCol = document.createElement("th");
+      thCol.className = "p-1.5 pl-2 font-black";
+      thCol.innerText = "Column";
 
-        headerRow.appendChild(thCol);
-        headerRow.appendChild(thType);
-        thead.appendChild(headerRow);
-        table.appendChild(thead);
+      const thType = document.createElement("th");
+      thType.className = "p-1.5 pr-2 w-[1%] whitespace-nowrap font-black text-left";
+      thType.innerText = "Type";
 
-        let tooltipContainer: HTMLDivElement | null = null;
-        let tooltipRoot: any = null;
-        let activeHoverColumn: string | null = null;
-        let activeHoverTimeout: NodeJS.Timeout | null = null;
+      headerRow.appendChild(thCol);
+      headerRow.appendChild(thType);
+      thead.appendChild(headerRow);
+      table.appendChild(thead);
 
-        const cleanupTooltip = () => {
+      let tooltipContainer: HTMLDivElement | null = null;
+      let tooltipRoot: any = null;
+      let activeHoverColumn: string | null = null;
+      let activeHoverTimeout: NodeJS.Timeout | null = null;
+
+      const cleanupTooltip = () => {
+        if (activeHoverTimeout) {
+          clearTimeout(activeHoverTimeout);
+          activeHoverTimeout = null;
+        }
+        if (tooltipRoot) {
+          activeHoverColumn = null;
+          tooltipRoot.unmount();
+          tooltipRoot = null;
+        }
+        if (tooltipContainer) {
+          tooltipContainer.remove();
+          tooltipContainer = null;
+        }
+      };
+
+      const handleRowMouseEnter = (e: MouseEvent, colName: string, colType: string) => {
+        if (activeHoverColumn === colName) {
           if (activeHoverTimeout) {
             clearTimeout(activeHoverTimeout);
             activeHoverTimeout = null;
           }
-          if (tooltipRoot) {
-            activeHoverColumn = null;
-            tooltipRoot.unmount();
-            tooltipRoot = null;
+          return;
+        }
+
+        cleanupTooltip();
+        activeHoverColumn = colName;
+
+        const target = e.currentTarget as HTMLElement;
+        const rect = target.getBoundingClientRect();
+
+        tooltipContainer = document.createElement("div");
+        tooltipContainer.classList.add(INTERACTIVE_HOVER_TOOLTIP_CLASS);
+        tooltipContainer.style.position = "fixed";
+        tooltipContainer.style.top = `${rect.top}px`;
+
+        const spaceOnLeft = rect.left;
+        const minTooltipWidth = 300;
+
+        if (spaceOnLeft >= minTooltipWidth) {
+          tooltipContainer.style.right = `${window.innerWidth - rect.left + 4}px`;
+          tooltipContainer.style.left = "auto";
+        } else {
+          tooltipContainer.style.left = `${rect.right + 4}px`;
+          tooltipContainer.style.right = "auto";
+        }
+        tooltipContainer.style.zIndex = "1000000";
+        tooltipContainer.style.pointerEvents = "auto";
+
+        tooltipContainer.addEventListener("mouseenter", () => {
+          if (activeHoverTimeout) {
+            clearTimeout(activeHoverTimeout);
+            activeHoverTimeout = null;
           }
-          if (tooltipContainer) {
-            tooltipContainer.remove();
-            tooltipContainer = null;
-          }
-        };
-
-        const handleRowMouseEnter = (e: MouseEvent, colName: string, colType: string) => {
-          if (activeHoverColumn === colName) {
-            if (activeHoverTimeout) {
-              clearTimeout(activeHoverTimeout);
-              activeHoverTimeout = null;
-            }
-            return;
-          }
-
-          cleanupTooltip();
-          activeHoverColumn = colName;
-
-          const target = e.currentTarget as HTMLElement;
-          const rect = target.getBoundingClientRect();
-
-          tooltipContainer = document.createElement("div");
-          tooltipContainer.classList.add(INTERACTIVE_HOVER_TOOLTIP_CLASS);
-          tooltipContainer.style.position = "fixed";
-          tooltipContainer.style.top = `${rect.top}px`;
-
-          const spaceOnLeft = rect.left;
-          const minTooltipWidth = 300;
-
-          if (spaceOnLeft >= minTooltipWidth) {
-            tooltipContainer.style.right = `${window.innerWidth - rect.left + 4}px`;
-            tooltipContainer.style.left = "auto";
-          } else {
-            tooltipContainer.style.left = `${rect.right + 4}px`;
-            tooltipContainer.style.right = "auto";
-          }
-          tooltipContainer.style.zIndex = "1000000";
-          tooltipContainer.style.pointerEvents = "auto";
-
-          tooltipContainer.addEventListener("mouseenter", () => {
-            if (activeHoverTimeout) {
-              clearTimeout(activeHoverTimeout);
-              activeHoverTimeout = null;
-            }
-          });
-          tooltipContainer.addEventListener("mouseleave", () => {
-            activeHoverTimeout = setTimeout(() => {
-              cleanupTooltip();
-            }, COLUMN_TOOLTIP_HIDE_DELAY);
-          });
-
-          document.body.appendChild(tooltipContainer);
-
-          tooltipRoot = createRoot(tooltipContainer);
-          tooltipRoot.render(
-            <div className="pointer-events-auto">
-              <ColumnHoverTooltip
-                columnName={colName}
-                type={colType}
-                tableName={actualName}
-                remoteSource={remoteSourceMap?.get(actualName) ?? null}
-              />
-            </div>
-          );
-        };
-
-        const handleRowMouseLeave = () => {
+        });
+        tooltipContainer.addEventListener("mouseleave", () => {
           activeHoverTimeout = setTimeout(() => {
             cleanupTooltip();
           }, COLUMN_TOOLTIP_HIDE_DELAY);
-        };
-
-        const tbody = document.createElement("tbody");
-        tbody.className = "text-xs";
-
-        columns.forEach((col) => {
-          const tr = document.createElement("tr");
-          tr.className =
-            "border-b border-gray-200 hover:bg-yellow-50 font-mono last:border-b-0 transition-colors cursor-default group";
-
-          const tdName = document.createElement("td");
-          tdName.className = "p-1.5 pl-2 truncate max-w-[200px] font-bold";
-          tdName.innerText = col.name;
-
-          const tdType = document.createElement("td");
-          tdType.className = "p-1.5 pr-2 w-[1%] whitespace-nowrap text-gray-500";
-
-          const colorClass = getColumnTypeColor(col.type);
-          const typeSpan = document.createElement("span");
-          typeSpan.innerText = col.type;
-          if (colorClass) {
-            typeSpan.className = `px-1.5 rounded-none text-black ${colorClass}`;
-          }
-          tdType.appendChild(typeSpan);
-
-          tr.appendChild(tdName);
-          tr.appendChild(tdType);
-
-          tr.addEventListener("mouseenter", (e) => handleRowMouseEnter(e, col.name, col.type));
-          tr.addEventListener("mouseleave", handleRowMouseLeave);
-
-          tbody.appendChild(tr);
         });
 
-        table.appendChild(tbody);
-        scrollContainer.appendChild(table);
-        dom.appendChild(scrollContainer);
+        document.body.appendChild(tooltipContainer);
 
-        return {
-          dom,
-          destroy: () => {
-            cleanupTooltip();
-            if (onTooltipActive) onTooltipActive(false);
-          },
-        };
-      },
-    };
+        tooltipRoot = createRoot(tooltipContainer);
+        tooltipRoot.render(
+          <div className="pointer-events-auto">
+            <ColumnHoverTooltip
+              columnName={colName}
+              type={colType}
+              tableName={actualName}
+              remoteSource={remoteSource ?? null}
+            />
+          </div>
+        );
+      };
+
+      const handleRowMouseLeave = () => {
+        activeHoverTimeout = setTimeout(() => {
+          cleanupTooltip();
+        }, COLUMN_TOOLTIP_HIDE_DELAY);
+      };
+
+      const tbody = document.createElement("tbody");
+      tbody.className = "text-xs";
+
+      columns.forEach((col) => {
+        const tr = document.createElement("tr");
+        tr.className =
+          "border-b border-gray-200 hover:bg-yellow-50 font-mono last:border-b-0 transition-colors cursor-default group";
+
+        const tdName = document.createElement("td");
+        tdName.className = "p-1.5 pl-2 truncate max-w-[200px] font-bold";
+        tdName.innerText = col.name;
+
+        const tdType = document.createElement("td");
+        tdType.className = "p-1.5 pr-2 w-[1%] whitespace-nowrap text-gray-500";
+
+        const colorClass = getColumnTypeColor(col.type);
+        const typeSpan = document.createElement("span");
+        typeSpan.innerText = col.type;
+        if (colorClass) {
+          typeSpan.className = `px-1.5 rounded-none text-black ${colorClass}`;
+        }
+        tdType.appendChild(typeSpan);
+
+        tr.appendChild(tdName);
+        tr.appendChild(tdType);
+
+        if (remoteSource) {
+          tr.addEventListener("mouseenter", (e) => handleRowMouseEnter(e, col.name, col.type));
+          tr.addEventListener("mouseleave", handleRowMouseLeave);
+        }
+
+        tbody.appendChild(tr);
+      });
+
+      table.appendChild(tbody);
+      scrollContainer.appendChild(table);
+      dom.appendChild(scrollContainer);
+
+      return {
+        dom,
+        destroy: () => {
+          cleanupTooltip();
+          if (onTooltipActive) onTooltipActive(false);
+        },
+      };
+    },
   };
-};
+}
 
 // Prevent the gutter and squiggly error tooltips from opening together.
 let activeSquigglyTooltip = false;

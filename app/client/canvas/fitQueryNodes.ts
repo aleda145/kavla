@@ -39,11 +39,11 @@ export function fitQueryNodes(editor: Editor, ids: TLShapeId[] = editor.getSelec
     }
     const props = { ...shape.props, text };
     // Measure every line, including queries outside the viewport. Tabs use the
-    // static SQL preview's eight-column stops; fitting must also work when culled.
+    // query editor's four-column stops; fitting must also work when culled.
     const lines = props.text.split(/\r?\n/).map((line) => {
       let column = 0;
       return Array.from(line, (character) => {
-        const length = character === "\t" ? 8 - (column % 8) : 1;
+        const length = character === "\t" ? 4 - (column % 4) : 1;
         column += length;
         return character === "\t" ? " ".repeat(length) : character;
       }).join("");

@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useToasts } from "tldraw";
 
+import { tableDragProps } from "../QueryNode/tableDrag";
 import { getUniqueName } from "./getUniqueName";
 import { toValidSqlName } from "./sql";
 
@@ -9,9 +10,10 @@ interface EditableTextProps {
   onSave: (newText: string) => void;
   editor: any;
   shapeId: string;
+  tableName?: boolean;
 }
 
-const EditableText: React.FC<EditableTextProps> = ({ text, onSave, editor, shapeId }) => {
+const EditableText: React.FC<EditableTextProps> = ({ text, onSave, editor, shapeId, tableName }) => {
   const [isEditing, setIsEditing] = useState(false);
   const [value, setValue] = useState(text);
   const { addToast } = useToasts();
@@ -80,7 +82,8 @@ const EditableText: React.FC<EditableTextProps> = ({ text, onSave, editor, shape
                 handleEditClick();
               }
             }}
-            title="Edit name"
+            {...(tableName && tableDragProps(shapeId))}
+            title={tableName ? "Click to rename or drag into a Python query" : "Edit name"}
             style={{
               background: "none",
               border: "none",

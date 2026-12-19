@@ -26,6 +26,7 @@ export function DataSourceHeader({ editor, shape, source }: DataSourceHeaderProp
       }}
     >
       <EditableText
+        tableName
         text={shape.props.name}
         onSave={(name) =>
           editor.updateShape({
