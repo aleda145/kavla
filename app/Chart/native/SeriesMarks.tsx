@@ -1,6 +1,6 @@
 import { line } from "d3";
 import { memo, useEffect, useId, useMemo, useRef } from "react";
-import { groupColor, type GroupColors } from "./appearance";
+import { groupColor, selectionTint, type GroupColors } from "./appearance";
 import { canvasRatio, clipCanvas, drawCanvas } from "./canvas";
 import type { Point } from "./selection";
 import { barRectangles, type chartGeometry } from "./geometry";
@@ -9,12 +9,14 @@ import type { Mark } from "./ScatterMarks";
 
 function drawSymbols(
   ctx: CanvasRenderingContext2D,
-  run: { marks: Mark[]; points: Point[]; color: string },
+  run: { marks: Mark[]; points: Point[]; color: string; selectedColor: string },
   selected: ReadonlySet<Mark> | null,
   showAll: boolean,
   previewing: boolean
 ) {
   if (!showAll && !selected?.size) return;
+  ctx.strokeStyle = "#000";
+  ctx.lineWidth = 1.5;
   for (let i = 0; i < run.marks.length; i++) {
     const active = selected?.has(run.marks[i]);
     if (!showAll && !active) continue;
@@ -22,10 +24,8 @@ function drawSymbols(
     const p = run.points[i];
     ctx.beginPath();
     ctx.arc(p.x, p.y, 3.5, 0, 2 * Math.PI);
-    ctx.fillStyle = active ? "#fde047" : run.color;
+    ctx.fillStyle = active ? run.selectedColor : run.color;
     ctx.fill();
-    ctx.strokeStyle = "#000";
-    ctx.lineWidth = 1.5;
     ctx.stroke();
   }
 }
@@ -54,6 +54,7 @@ export const SeriesMarks = memo(function SeriesMarks({
   const id = useId(),
     canvas = useRef<HTMLCanvasElement>(null);
   const bars = useMemo(() => barRectangles(data, geometry), [data, geometry]);
+  const tint = useMemo(() => selectionTint(colors), [colors]);
   const barFills = useMemo(() => bars.map((bar) => groupColor(bar.mark.group, colors)), [bars, colors]);
   const runs = useMemo(() => {
     if (data.kind === "bar") return [];
@@ -69,16 +70,18 @@ export const SeriesMarks = memo(function SeriesMarks({
     return [...groups.values()].map((marks) => {
       const points = marks.map(geometry.fromAnalytical);
       const line = stroke(points) ?? "";
+      const color = groupColor(marks[0].group, colors);
       let path: Path2D | undefined;
       return {
         marks,
         points,
         line,
         canvasPath: () => (path ??= new Path2D(line)),
-        color: groupColor(marks[0].group, colors),
+        color,
+        selectedColor: tint(color),
       };
     });
-  }, [data, geometry, colors]);
+  }, [data, geometry, colors, tint]);
   const symbols = data.marks.length <= 200;
   const lineOpacity = previewing && selected?.size !== data.marks.length ? 0.25 : 1;
   const { frame } = geometry;
@@ -130,7 +133,7 @@ export const SeriesMarks = memo(function SeriesMarks({
           if (!retained) mask[i] = Number(baseSelection?.has(bar.mark) ?? false);
           const active = mask[i];
           ctx.globalAlpha = previewing && !active ? 0.25 : 1;
-          ctx.fillStyle = active ? "#fde047" : barFills[i];
+          ctx.fillStyle = active ? tint(barFills[i]) : barFills[i];
           ctx.fillRect(bar.x, bar.y, bar.width, bar.height);
         }
         for (const run of runs) {
@@ -146,7 +149,21 @@ export const SeriesMarks = memo(function SeriesMarks({
       retain
     );
     lastBars.current = bars.length && baseSelection && !previewing ? { fills: barFills, ratio, mask } : null;
-  }, [renderer, width, height, ratio, frame, bars, barFills, runs, symbols, baseSelection, previewing, lineOpacity]);
+  }, [
+    renderer,
+    width,
+    height,
+    ratio,
+    frame,
+    bars,
+    barFills,
+    tint,
+    runs,
+    symbols,
+    baseSelection,
+    previewing,
+    lineOpacity,
+  ]);
   useEffect(() => {
     if (!overlay.current || !selected?.size) return;
     drawCanvas(overlay.current, width, height, ratio, (ctx) => {
@@ -180,7 +197,7 @@ export const SeriesMarks = memo(function SeriesMarks({
                 width={bar.width}
                 height={bar.height}
                 opacity={previewing && !selected?.has(bar.mark) ? 0.25 : 1}
-                fill={selected?.has(bar.mark) ? "#fde047" : barFills[i]}
+                fill={selected?.has(bar.mark) ? tint(barFills[i]) : barFills[i]}
               />
             ))
           : runs.map((run, i) => (
@@ -205,7 +222,7 @@ export const SeriesMarks = memo(function SeriesMarks({
                         cx={p.x}
                         cy={p.y}
                         r={3.5}
-                        fill={selected?.has(mark) ? "#fde047" : run.color}
+                        fill={selected?.has(mark) ? run.selectedColor : run.color}
                         stroke="#000"
                         strokeWidth={1.5}
                       />
