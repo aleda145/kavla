@@ -18,6 +18,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/aleda145/kavla/cli/internal/python"
 	"github.com/google/uuid"
 )
 
@@ -45,6 +46,7 @@ type BlobDescriptor struct {
 }
 
 type Manifest struct {
+	Python        *python.Config   `json:"python,omitempty"`
 	FormatVersion int              `json:"formatVersion"`
 	DocumentID    string           `json:"documentId"`
 	DocumentName  string           `json:"documentName"`
@@ -181,6 +183,11 @@ func (d *Document) Manifest() Manifest {
 	d.mu.RLock()
 	defer d.mu.RUnlock()
 	manifest := d.manifest
+	if manifest.Python != nil {
+		config := *manifest.Python
+		config.Requirements = append([]string{}, config.Requirements...)
+		manifest.Python = &config
+	}
 	manifest.Blobs = make([]BlobDescriptor, len(d.manifest.Blobs))
 	copy(manifest.Blobs, d.manifest.Blobs)
 	return manifest

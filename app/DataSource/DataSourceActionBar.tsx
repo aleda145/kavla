@@ -1,5 +1,7 @@
 import { type Editor, useToasts } from "tldraw";
 import { RefreshCw, Search } from "lucide-react";
+import { createLinkedPython } from "../Python/createLinkedPython";
+import { PythonIcon } from "../Python/PythonIcon";
 import { createLinkedQuery } from "../SQLTextArea/createLinkedQuery";
 import { type TableDownloadFormat } from "../util/downloadTable";
 import { TableDownloadButtons } from "@/components/TableDownloadButtons";
@@ -101,6 +103,11 @@ export function DataSourceActionBar({
     onClearSelectedColumns();
   };
 
+  const handlePython = () => {
+    createLinkedPython(editor, shape.id, shape.props.name, selectedColumns);
+    onClearSelectedColumns();
+  };
+
   const handleSourceSelection = isSelectingSource ? onKeepCurrentSource : onOpenSourcePicker;
 
   return (
@@ -132,6 +139,21 @@ export function DataSourceActionBar({
       >
         <RefreshCw size={16} /> <span className="kavla-control-label">{isSelectingSource ? "Keep" : "Change"}</span>
       </button>
+
+      {isCliSource && !isSelectingSource && (
+        <button
+          onClick={handlePython}
+          onPointerDown={(event) => {
+            event.stopPropagation();
+            if (event.pointerType === "touch") handlePython();
+          }}
+          title="Use this data in a new Python node"
+          className={buttonClassName}
+          style={{ width: "100%", justifyContent: "center", touchAction: "none", backgroundColor: "#dcfce7" }}
+        >
+          <PythonIcon /> <span className="kavla-control-label">Python</span>
+        </button>
+      )}
 
       <button
         onClick={handleQuery}

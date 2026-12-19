@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { useValue, type Editor } from "tldraw";
-import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
+import { isComputeShape } from "../../Python/types";
 import { ErrorPanel } from "../../util/ErrorPanel";
 import type { ChartFailure } from "./chart-error";
 
@@ -17,8 +17,8 @@ export function BrokenChart({
   const query = useValue(
     "broken chart query",
     () => {
-      const shape = queryId && editor.getShape<SQLTextAreaShape>(queryId);
-      return shape?.type === "sql-text-area" ? shape : null;
+      const shape = queryId && editor.getShape(queryId);
+      return isComputeShape(shape) ? shape : null;
     },
     [editor, queryId]
   );

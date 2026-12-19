@@ -516,7 +516,11 @@ func rowsToArrow(ctx context.Context, rows *sql.Rows) (array.RecordReader, error
 	return array.NewRecordReader(schema, records)
 }
 
-func resultTableName(resultID string) string {
+func ParquetResultSQL(path string) string {
+	return "SELECT * FROM read_parquet(" + sqlStringLiteral(path) + ")"
+}
+
+func ResultTableName(resultID string) string {
 	digest := sha256.Sum256([]byte(resultID))
 	return fmt.Sprintf("_kavla_result_%x", digest[:16])
 }
@@ -533,7 +537,7 @@ func (e *Engine) CreateResultView(ctx context.Context, resultID, query string) e
 	}
 	_, err := e.db.ExecContext(ctx, fmt.Sprintf(
 		"CREATE OR REPLACE VIEW %s AS %s",
-		quoteIdentifier(resultTableName(resultID)),
+		quoteIdentifier(ResultTableName(resultID)),
 		query,
 	))
 	return err
@@ -543,7 +547,7 @@ func (e *Engine) ResultRowCount(ctx context.Context, resultID string) (int64, er
 	var count int64
 	err := e.db.QueryRowContext(ctx, fmt.Sprintf(
 		"SELECT COUNT(*) FROM %s",
-		quoteIdentifier(resultTableName(resultID)),
+		quoteIdentifier(ResultTableName(resultID)),
 	)).Scan(&count)
 	return count, err
 }
@@ -551,7 +555,7 @@ func (e *Engine) ResultRowCount(ctx context.Context, resultID string) (int64, er
 func (e *Engine) ResultSchema(ctx context.Context, resultID string) ([]ResultColumn, error) {
 	rows, err := e.db.QueryContext(ctx, fmt.Sprintf(
 		"DESCRIBE SELECT * FROM %s",
-		quoteIdentifier(resultTableName(resultID)),
+		quoteIdentifier(ResultTableName(resultID)),
 	))
 	if err != nil {
 		return nil, err
@@ -578,10 +582,19 @@ func (e *Engine) QueryResultPage(ctx context.Context, resultID string, offset, l
 	}
 	return e.Query(ctx, fmt.Sprintf(
 		"SELECT * FROM %s LIMIT %d OFFSET %d",
-		quoteIdentifier(resultTableName(resultID)),
+		quoteIdentifier(ResultTableName(resultID)),
 		limit,
 		offset,
 	))
+}
+
+// Export the prepared query directly, so Python sees every row in one scan.
+func (e *Engine) ExportPythonInput(ctx context.Context, query, path string) error {
+	if err := e.ensureDeferredTables(ctx, query); err != nil {
+		return err
+	}
+	_, err := e.db.ExecContext(ctx, "COPY ("+query+"\n) TO "+sqlStringLiteral(path)+" (FORMAT PARQUET, COMPRESSION SNAPPY)")
+	return err
 }
 
 func (e *Engine) ExportResult(ctx context.Context, resultID, format, outputPath string) error {
@@ -601,7 +614,7 @@ func (e *Engine) ExportResult(ctx context.Context, resultID, format, outputPath 
 
 	copySQL := fmt.Sprintf(
 		"COPY (SELECT * FROM %s) TO %s (%s)",
-		quoteIdentifier(resultTableName(resultID)),
+		quoteIdentifier(ResultTableName(resultID)),
 		sqlStringLiteral(outputPath),
 		copyOptions,
 	)
@@ -614,7 +627,7 @@ func (e *Engine) ExportResult(ctx context.Context, resultID, format, outputPath 
 func (e *Engine) DropResult(ctx context.Context, resultID string) error {
 	_, err := e.db.ExecContext(ctx, fmt.Sprintf(
 		"DROP VIEW IF EXISTS %s",
-		quoteIdentifier(resultTableName(resultID)),
+		quoteIdentifier(ResultTableName(resultID)),
 	))
 	return err
 }

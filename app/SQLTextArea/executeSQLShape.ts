@@ -1,12 +1,12 @@
 import { clearRestoredRemoteQueryMetadata, prepareQueryResult } from "./restoreRemoteQueryView";
-import { createShapeId, uniqueId, type Editor, type TLShapeId, type TLShapePartial } from "tldraw";
+import { uniqueId, type Editor, type TLShapeId, type TLShapePartial } from "tldraw";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import type { LocalServerContextType } from "../client/localServer/types";
-import { walkSQLDag } from "./walkSQLDag";
-import { connectShapes, setShapeUpstreamConnections } from "../util/shapeConnections";
+import { pythonInputsChanged, walkSQLDag } from "./walkSQLDag";
+import { setShapeUpstreamConnections } from "../util/shapeConnections";
 import { dispatchSQLShapeRunStarted, dispatchSQLShapeRunFinished, type SQLShapeRunResult } from "./sqlShapeRun";
 import { ensureQueryKnobs } from "../Knob/createKnobs";
-import { getFallbackNodePosition } from "../client/canvas/fallbackNodePosition";
+import { ensureResultTable } from "./resultShapes";
 import { chartQueryResult } from "../Chart/native/source";
 import type { VizSession } from "../Chart/native/viz-session";
 
@@ -46,25 +46,6 @@ export async function executeSQLShape(
   dispatchSQLShapeRunStarted(id, sql);
   const cancelRemote = () => data.cancelRemoteQuery(id, shape.props.name);
   signal.addEventListener("abort", cancelRemote, { once: true });
-  const ensureResultTable = () => {
-    const current = editor.getShape<SQLTextAreaShape>(id);
-    if (
-      current?.props.showTable &&
-      (!current.props.linkedTableId || !editor.getShape(current.props.linkedTableId as TLShapeId))
-    ) {
-      const tableId = createShapeId();
-      write(() => {
-        editor.createShape({
-          id: tableId,
-          type: "sql-result-table",
-          ...getFallbackNodePosition(editor, id, "below"),
-          props: { sourceShapeId: id, w: 400, h: 300 },
-        });
-        editor.updateShape<SQLTextAreaShape>({ id, type: "sql-text-area", props: { linkedTableId: tableId } });
-        connectShapes(editor, id, tableId);
-      });
-    }
-  };
   let result: SQLShapeRunResult;
   try {
     signal.throwIfAborted();
@@ -79,7 +60,7 @@ export async function executeSQLShape(
       shapeId: id,
       queryName: shape.props.name,
       includeSampleRows: options.includeSampleRows,
-      onFirstPage: ensureResultTable,
+      onFirstPage: () => write(() => ensureResultTable(editor, id)),
     });
     signal.throwIfAborted();
     const current = editor.getShape<SQLTextAreaShape>(id);
@@ -91,11 +72,11 @@ export async function executeSQLShape(
       props: {
         outputSchema: output.schema,
         columnStats: null,
-        stale: false,
+        stale: pythonInputsChanged(editor, plan.plan.orderedDependencies),
         lastRunStats: { executionTime: Date.now() - started, rowCount: output.rowCount, runnerName },
       },
     });
-    ensureResultTable();
+    write(() => ensureResultTable(editor, id));
     result = { success: true, rowCount: output.rowCount, outputSchema: output.schema, sampleRows: output.sampleRows };
   } catch (error) {
     const message = signal.aborted ? "Query cancelled" : error instanceof Error ? error.message : String(error);

@@ -4,7 +4,15 @@ import { useToasts } from "tldraw";
 const copyButtonClass =
   "h-9 px-3 border-2 border-black text-black font-bold text-xs flex items-center justify-center gap-2 rounded cursor-pointer transition-all active:translate-y-[1px] shadow-[2px_2px_0px_0px_rgba(0,0,0,0.2)] hover:shadow-[3px_3px_0px_0px_rgba(0,0,0,1)]";
 
-export function ErrorPanel({ errorMessage, label }: { errorMessage: string; label: string }) {
+export function ErrorPanel({
+  errorMessage,
+  label,
+  maxRows = Infinity,
+}: {
+  errorMessage: string;
+  label: string;
+  maxRows?: number;
+}) {
   const { addToast } = useToasts();
   const copyError = () => {
     void navigator.clipboard.writeText(errorMessage);
@@ -43,7 +51,7 @@ export function ErrorPanel({ errorMessage, label }: { errorMessage: string; labe
           borderBottomLeftRadius: 8,
         }}
         value={errorMessage}
-        rows={errorMessage.split("\n").length + 1}
+        rows={Math.min(errorMessage.split("\n").length + 1, maxRows)}
       />
       <div
         style={{

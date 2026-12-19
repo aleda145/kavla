@@ -53,7 +53,7 @@ export function fitQueryNodes(editor: Editor, ids: TLShapeId[] = editor.getSelec
     const actionWidth = justIcons
       ? 56
       : Math.max(
-          measure("Query", "700 12px Inter, sans-serif") + 72,
+          measure("Python", "700 12px Inter, sans-serif") + 72,
           measure(props.isRunning ? "Running" : "Run", "900 12px Inter, sans-serif") + 80
         );
     const headerWidth =
@@ -78,10 +78,10 @@ export function fitQueryNodes(editor: Editor, ids: TLShapeId[] = editor.getSelec
         ) + 32;
       footerHeight = 38;
     }
-    // Four 36px action buttons, three 8px gaps and 16px padding need 184px.
+    // Five 36px action buttons, four 6px gaps and 16px padding need 220px.
     // Include the header (44px), outer border (8px), and any execution footer.
     let w = Math.ceil(Math.max(240, sqlWidth + gutterWidth + actionWidth + 16, headerWidth, footerWidth));
-    let h = Math.ceil(44 + 8 + Math.max(184, lines.length * 14 * 1.43 + 8) + footerHeight);
+    let h = Math.ceil(44 + 8 + Math.max(220, lines.length * 14 * 1.43 + 8) + footerHeight);
     if (isBizMode(editor, shape.id)) {
       const summary = getSQLBizSummary(props.text);
       const measurePipeline = (availableWidth: number) => {
@@ -122,7 +122,7 @@ export function fitQueryNodes(editor: Editor, ids: TLShapeId[] = editor.getSelec
       const horizontalChrome = actionWidth + 28 + 8;
       const pipeline = measurePipeline(Math.max(160, props.w - horizontalChrome));
       w = Math.ceil(Math.max(240, pipeline.w + horizontalChrome, headerWidth, footerWidth));
-      h = Math.ceil(44 + 8 + Math.max(184, measurePipeline(w - horizontalChrome).h + 24) + footerHeight);
+      h = Math.ceil(44 + 8 + Math.max(220, measurePipeline(w - horizontalChrome).h + 24) + footerHeight);
     }
     return { ...shape, props: { ...props, w, h, isManuallyResized: true } };
   });

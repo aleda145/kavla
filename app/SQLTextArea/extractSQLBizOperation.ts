@@ -88,19 +88,20 @@ export function getSQLBizExtractionPlan(
   const names = extractTableNames(step.label === "CTE" ? step.detail : shape.props.text);
   if (names.length !== 1) return disabled("Extraction requires one unambiguous source table.");
   const sources = editor.getCurrentPageShapes().filter((candidate): candidate is SQLDependencyShape => {
-    if (candidate.type !== "sql-text-area" && candidate.type !== "data-source") return false;
+    if (candidate.type !== "sql-text-area" && candidate.type !== "python-text-area" && candidate.type !== "data-source")
+      return false;
     return (candidate as SQLDependencyShape).props.name.toLowerCase() === names[0].toLowerCase();
   });
   if (sources.length !== 1) return disabled("The source must resolve to exactly one canvas table or query.");
   const source = sources[0];
   const isCurrent = (input: SQLDependencyShape) =>
-    input.type !== "sql-text-area" ||
+    input.type === "data-source" ||
     !(input.props.isDirty || input.props.stale || input.props.isRunning || input.props.error);
   const upstreamIsCurrent = orderedDependencies.every(isCurrent);
   const sourceColumns = schemas
     ? schemas.sourceColumns
     : upstreamIsCurrent
-      ? source.type === "sql-text-area"
+      ? source.type !== "data-source"
         ? source.props.outputSchema
         : source.props.metadata
       : null;

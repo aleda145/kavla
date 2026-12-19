@@ -1,0 +1,342 @@
+import { atom, type Editor, type TLShape, type TLShapeId } from "tldraw";
+import { backendRequest, backendRevision, withBackendActivity } from "../client/backendCompute";
+import { prepareRemoteQuery } from "../client/queryEstimate";
+import { getSQLKnobs } from "../Knob/knobSQL";
+import type { KnobShape } from "../Knob/knob-types";
+import type { ChartShape } from "../Chart/chart-shape-types";
+import type { DataSourceShape } from "../DataSource/data-source-types";
+import { clearRestoredRemoteQueryMetadata } from "../SQLTextArea/restoreRemoteQueryView";
+import { ensureResultTable } from "../SQLTextArea/resultShapes";
+import { getOrderedDependenciesForSQL, type SQLDependencyShape } from "../SQLTextArea/sqlDependencies";
+import { sqlPageShapes } from "../SQLTextArea/sqlPageShapes";
+import { buildRemoteSQLFromDag, walkSQLDag } from "../SQLTextArea/walkSQLDag";
+import { quoteIdentifier } from "../src/duckdb/sql";
+import { setShapeUpstreamConnections } from "../util/shapeConnections";
+import { hasPythonInput, isComputeShape, type PythonShape } from "./types";
+
+export interface PythonConfig {
+  version: string;
+  requirements: string[];
+  lock?: string;
+}
+
+interface Analysis {
+  dependencies: string[];
+  environment: string;
+  error?: string;
+  line?: number;
+}
+
+interface PythonResult {
+  table: string;
+  schema: { name: string; type: string }[];
+  rowCount: number;
+  output?: string;
+  traceback?: string;
+  error?: string;
+  line?: number;
+}
+
+export async function pythonRequest<T>(
+  path: string,
+  method: "GET" | "POST" | "PUT",
+  signal: AbortSignal,
+  body?: unknown
+) {
+  return withBackendActivity(async () => {
+    const response = await backendRequest(`/api/session/python${path}`, {
+      method,
+      signal,
+      headers: { "Content-Type": "application/json" },
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+    return (await response.json()) as T;
+  });
+}
+
+// Keep process handles and console text out of both the document and its undo history.
+const runs = new WeakMap<Editor, Map<TLShapeId, AbortController>>();
+const consoles = new WeakMap<Editor, Map<TLShapeId, ReturnType<typeof createConsole>>>();
+function createConsole() {
+  return atom("Python console", { output: "", line: 0 });
+}
+
+export function pythonConsole(editor: Editor, id: TLShapeId) {
+  let page = consoles.get(editor);
+  if (!page) consoles.set(editor, (page = new Map()));
+  let console = page.get(id);
+  if (!console) page.set(id, (console = createConsole()));
+  return console;
+}
+
+export function stopPython(editor: Editor, id: TLShapeId) {
+  runs.get(editor)?.get(id)?.abort();
+}
+
+function isTable(shape: TLShape): shape is SQLDependencyShape {
+  return isComputeShape(shape) || shape.type === "data-source";
+}
+
+// Each input is a normal Kavla query. SQL-only stretches stay as CTEs, and
+// an earlier Python result is a leaf like any other materialized table.
+function prepareInputs(editor: Editor, id: TLShapeId, names: string[]) {
+  const sources = sqlPageShapes(editor).filter(isTable);
+  const inputIds = new Set<TLShapeId>();
+  const direct: TLShapeId[] = [];
+  const revisions = new Map<TLShapeId, string>();
+  const inputs = names.map((name) => {
+    const source = sources.find((shape) => shape.props.name === name);
+    if (!source) throw new Error(`Input "${name}" was renamed or removed. Check the Python code.`);
+    direct.push(source.id);
+    const text = `SELECT * FROM ${quoteIdentifier(name)}`;
+    const { orderedDependencies, areaInputs } = getOrderedDependenciesForSQL(editor, text);
+    for (const dependency of orderedDependencies) {
+      if (
+        dependency.id === id ||
+        (dependency.type === "python-text-area" &&
+          Array.isArray(dependency.meta.pythonInputIds) &&
+          dependency.meta.pythonInputIds.includes(id))
+      )
+        throw new Error(`Dependency cycle through "${name}". A Python node cannot read its own output.`);
+      inputIds.add(dependency.id);
+      if (typeof dependency.meta.nativeQueryRevision === "string")
+        revisions.set(dependency.id, dependency.meta.nativeQueryRevision);
+      if (dependency.type === "python-text-area" && Array.isArray(dependency.meta.pythonInputIds)) {
+        for (const ancestor of dependency.meta.pythonInputIds)
+          if (typeof ancestor === "string") inputIds.add(ancestor as TLShapeId);
+      }
+      if (dependency.type === "sql-text-area") {
+        for (const knob of getSQLKnobs(editor, dependency.props.text)) inputIds.add(knob.id);
+      }
+    }
+    for (const area of areaInputs) if (area.chart) inputIds.add(area.chart.id);
+    const dag = walkSQLDag(editor, text);
+    if (!dag.ok) throw new Error(`Input "${name}": ${dag.error.message}`);
+    const { sourceName, sourceType, sourceNativePreview } = dag.plan.executionState;
+    const sql = buildRemoteSQLFromDag(text, dag.plan.orderedDependencies, editor);
+    return {
+      name,
+      sourceName,
+      ...prepareRemoteQuery({ sql, sourceName, sourceType, sourceNative: sourceNativePreview }),
+    };
+  });
+  return { inputs, direct, inputIds: [...inputIds], revisions: [...revisions] };
+}
+
+export async function runPython(editor: Editor, id: TLShapeId) {
+  const shape = editor.getShape<PythonShape>(id);
+  if (
+    shape?.type !== "python-text-area" ||
+    editor.getIsReadonly() ||
+    editor.isShapeOrAncestorLocked(id) ||
+    shape.props.isRunning
+  )
+    return;
+  let active = runs.get(editor);
+  if (!active) runs.set(editor, (active = new Map()));
+  if (active.has(id)) return;
+  const controller = new AbortController();
+  const { signal } = controller;
+  active.set(id, controller);
+  const revision = backendRevision.get();
+  const started = Date.now();
+  const { name, text: code } = shape.props;
+  const output = pythonConsole(editor, id);
+  const current = () =>
+    !editor.isDisposed &&
+    revision === backendRevision.get() &&
+    active.get(id) === controller &&
+    editor.getShape<PythonShape>(id);
+  const update = (props: Partial<PythonShape["props"]>, meta?: PythonShape["meta"]) => {
+    if (current())
+      editor.run(
+        () => {
+          editor.updateShape<PythonShape>({ id, type: "python-text-area", props, ...(meta ? { meta } : {}) });
+        },
+        { history: "ignore" }
+      );
+  };
+  update({ isRunning: true, queryStartTime: started, runnerName: "Preparing Python", error: null });
+  output.set({ output: "", line: 0 });
+  try {
+    if (!code.trim()) throw new Error("Write a Python script that assigns a DataFrame to result.");
+    const names = sqlPageShapes(editor)
+      .filter(isTable)
+      .map((source) => source.props.name);
+    const analysis = await pythonRequest<Analysis>("/analyze", "POST", signal, { shapeId: id, code, names });
+    signal.throwIfAborted();
+    if (analysis.error) {
+      output.set({ output: "", line: analysis.line ?? 0 });
+      throw new Error(analysis.error);
+    }
+    const before = current();
+    if (!before) return;
+    if (before.props.text !== code || before.props.name !== name) throw new Error("This node changed. Run it again.");
+    const plan = prepareInputs(editor, id, analysis.dependencies);
+    setShapeUpstreamConnections(editor, id, plan.direct);
+    update({ runnerName: "Python" });
+    const result = await pythonRequest<PythonResult>("/run", "POST", signal, {
+      shapeId: id,
+      name,
+      code,
+      inputs: plan.inputs,
+      environment: analysis.environment,
+    });
+    signal.throwIfAborted();
+    const latest = current();
+    if (!latest) return;
+    output.set({ output: [result.output, result.traceback].filter(Boolean).join("\n"), line: result.line ?? 0 });
+    if (result.error) throw new Error(result.error);
+    const changed = latest.props.text !== code || latest.props.name !== name;
+    let stale = changed;
+    try {
+      stale ||= JSON.stringify(plan) !== JSON.stringify(prepareInputs(editor, id, analysis.dependencies));
+    } catch {
+      // An input may have disappeared while its exported data was in Python.
+      stale = true;
+    }
+    clearRestoredRemoteQueryMetadata(id);
+    update(
+      {
+        stale,
+        isDirty: changed,
+        outputSchema: result.schema,
+        columnStats: null,
+        lastRunStats: { executionTime: Date.now() - started, rowCount: result.rowCount, runnerName: "Python" },
+      },
+      { ...latest.meta, nativeQueryRevision: result.table, pythonInputIds: plan.inputIds }
+    );
+    ensureResultTable(editor, id);
+  } catch (error) {
+    update({
+      stale: !!shape.props.lastRunStats,
+      error: signal.aborted ? null : error instanceof Error ? error.message : String(error),
+    });
+  } finally {
+    update({ isRunning: false, runnerName: null, queryStartTime: null });
+    if (active.get(id) === controller) active.delete(id);
+  }
+}
+
+function inputChanged(before: TLShape, after: TLShape) {
+  if (isComputeShape(before) && isComputeShape(after))
+    return (
+      before.props.text !== after.props.text ||
+      before.props.name !== after.props.name ||
+      before.meta.nativeQueryRevision !== after.meta.nativeQueryRevision ||
+      (after.type === "python-text-area" && !before.props.stale && after.props.stale)
+    );
+  if (before.type === "data-source" && after.type === "data-source") {
+    const a = (before as DataSourceShape).props,
+      b = (after as DataSourceShape).props;
+    return (
+      a.name !== b.name ||
+      a.remoteTableRef !== b.remoteTableRef ||
+      a.samplePercent !== b.samplePercent ||
+      a.sourceName !== b.sourceName ||
+      a.sourceType !== b.sourceType
+    );
+  }
+  if (before.type === "knob" && after.type === "knob") {
+    const a = (before as KnobShape).props,
+      b = (after as KnobShape).props;
+    return (
+      a.name !== b.name ||
+      a.value !== b.value ||
+      a.kind !== b.kind ||
+      a.temporalType !== b.temporalType ||
+      a.categoryType !== b.categoryType ||
+      a.categoryValue !== b.categoryValue ||
+      a.categoryAll !== b.categoryAll
+    );
+  }
+  if (before.type === "chart-shape" && after.type === "chart-shape") {
+    const a = (before as ChartShape).props,
+      b = (after as ChartShape).props;
+    return (
+      a.sourceShapeId !== b.sourceShapeId ||
+      a.limit !== b.limit ||
+      a.name !== b.name ||
+      before.meta.nativeSelection !== after.meta.nativeSelection
+    );
+  }
+  return false;
+}
+
+export function invalidatePython(editor: Editor, dependency?: TLShapeId) {
+  const shapes = dependency
+    ? sqlPageShapes(editor)
+    : editor.store.allRecords().filter((record) => record.typeName === "shape");
+  for (const shape of shapes) {
+    if (!dependency && isComputeShape(shape) && shape.type === "sql-text-area" && hasPythonInput(shape)) {
+      editor.updateShape({ id: shape.id, type: shape.type, props: { stale: true } });
+    }
+    if (shape.type !== "python-text-area" || shape.id === dependency) continue;
+    const python = shape as PythonShape;
+    if (python.props.stale || !python.props.lastRunStats) continue;
+    if (dependency && !(Array.isArray(shape.meta.pythonInputIds) && shape.meta.pythonInputIds.includes(dependency)))
+      continue;
+    editor.updateShape<PythonShape>({ id: shape.id, type: "python-text-area", props: { stale: true } });
+  }
+}
+
+export function registerPythonLifecycle(editor: Editor) {
+  const abort = () => {
+    runs.get(editor)?.forEach((controller) => controller.abort());
+    runs.get(editor)?.clear();
+    consoles.get(editor)?.forEach((output) => output.set({ output: "", line: 0 }));
+  };
+  const reset = () => {
+    abort();
+    editor.run(
+      () => {
+        for (const shape of editor.store.allRecords()) {
+          if (shape.typeName !== "shape" || !isComputeShape(shape)) continue;
+          if (shape.type === "python-text-area") {
+            editor.updateShape<PythonShape>({
+              id: shape.id,
+              type: shape.type,
+              meta: { nativeQueryRevision: null },
+              props: { stale: !!shape.props.lastRunStats, isRunning: false, queryStartTime: null, runnerName: null },
+            });
+          } else if (hasPythonInput(shape)) {
+            editor.updateShape({ id: shape.id, type: shape.type, props: { stale: true } });
+          }
+        }
+      },
+      { history: "ignore" }
+    );
+  };
+  window.addEventListener("kavla:backend-reset", reset);
+  const invalidate = (shape: TLShape) => {
+    invalidatePython(editor, shape.id);
+    if (shape.type !== "python-text-area") return;
+    for (const query of sqlPageShapes(editor)) {
+      if (!isComputeShape(query) || query.type !== "sql-text-area" || query.props.stale) continue;
+      if (hasPythonInput(query, shape.id))
+        editor.updateShape({ id: query.id, type: query.type, props: { stale: true } });
+    }
+  };
+  // A name on a different page can resolve to an unrelated table.
+  const pageChanged = editor.sideEffects.registerAfterChangeHandler("instance", (before, after) => {
+    if (before.currentPageId !== after.currentPageId) runs.get(editor)?.forEach((controller) => controller.abort());
+  });
+  const changed = editor.sideEffects.registerAfterChangeHandler("shape", (before, after) => {
+    if (inputChanged(before, after)) invalidate(before);
+  });
+  const deleted = editor.sideEffects.registerAfterDeleteHandler("shape", (shape) => {
+    if (shape.type === "python-text-area") {
+      stopPython(editor, shape.id);
+      runs.get(editor)?.delete(shape.id);
+      consoles.get(editor)?.delete(shape.id);
+    }
+    if (isTable(shape) || shape.type === "knob" || shape.type === "chart-shape") invalidate(shape);
+  });
+  return () => {
+    window.removeEventListener("kavla:backend-reset", reset);
+    pageChanged();
+    changed();
+    deleted();
+    abort();
+  };
+}

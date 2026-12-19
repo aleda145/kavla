@@ -6,7 +6,7 @@ import type { LensShape } from "../../Lens/lens-shape-types";
 import type { Editor, TLAsset, TLAssetPartial, TLCamera } from "tldraw";
 import { CameraRecordType } from "tldraw";
 import type { DataSourceShape } from "../../DataSource/data-source-types";
-import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
+import { hasPythonInput, isComputeShape } from "../../Python/types";
 import { getAgentChat, updateAgentChat } from "../../AgentBlob/agent-chat-store";
 import { getUndoAssetIds, restoreCanvasUndo, serializeCanvasUndo } from "./canvasUndo";
 
@@ -237,11 +237,45 @@ export function loadCanvasJson(editor: Editor, canvasJson: string, onWarning?: (
     });
   }
   editor.updateAssets(bundledAssets);
-  const interruptedShapes = editor.getCurrentPageShapes().flatMap((shape) => {
+  const interruptedShapes = editor.store.allRecords().flatMap((shape) => {
+    if (shape.typeName !== "shape") return [];
     if (shape.type === "data-source" && (shape as DataSourceShape).props.isRunning) {
       return [{ id: shape.id, type: shape.type, props: { isRunning: false } }];
     }
-    if (shape.type === "sql-text-area" && (shape as SQLTextAreaShape).props.isRunning) {
+    // Python result files belong to the backend session. Opening a document
+    // must never execute a script, even when a linked table or chart is visible.
+    if (isComputeShape(shape) && shape.type === "python-text-area") {
+      return [
+        {
+          id: shape.id,
+          type: shape.type,
+          meta: { nativeQueryRevision: null },
+          props: {
+            stale: !!shape.props.lastRunStats,
+            isRunning: false,
+            queryStartTime: null,
+            runnerName: null,
+            output: "",
+            errorLine: null,
+          },
+        },
+      ];
+    }
+    if (isComputeShape(shape) && shape.type === "sql-text-area" && hasPythonInput(shape)) {
+      return [
+        {
+          id: shape.id,
+          type: shape.type,
+          props: {
+            stale: true,
+            isRunning: false,
+            queryStartTime: null,
+            runnerName: null,
+          },
+        },
+      ];
+    }
+    if (isComputeShape(shape) && shape.props.isRunning) {
       return [
         {
           id: shape.id,

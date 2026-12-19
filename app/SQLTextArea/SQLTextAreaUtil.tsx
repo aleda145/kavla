@@ -1,20 +1,10 @@
-import {
-  HTMLContainer,
-  Rectangle2d,
-  ShapeUtil,
-  TLResizeInfo,
-  resizeBox,
-  TLShapeId,
-  createShapeId,
-  uniqueId,
-  useToasts,
-} from "tldraw";
+import { HTMLContainer, Rectangle2d, ShapeUtil, TLResizeInfo, resizeBox, TLShapeId, uniqueId, useToasts } from "tldraw";
 import { SQLTextAreaMigrations } from "./sql-text-area-migrations";
 import { SQLTextAreaProps } from "./sql-text-area-props";
 import { SQLTextAreaShape } from "./sql-text-area-types";
 import { connectShapes, disconnectShapes, setShapeUpstreamConnections } from "../util/shapeConnections";
 import { createLinkedQuery } from "./createLinkedQuery";
-import { getFallbackNodePosition } from "../client/canvas/fallbackNodePosition";
+import { createResultChart, ensureResultTable } from "./resultShapes";
 
 import { getUniqueName } from "../util/getUniqueName";
 import { useData } from "../client/useLocalServer";
@@ -40,7 +30,13 @@ import { SQLTextAreaBody } from "./SQLTextAreaBody";
 import { SQLTextAreaFooter } from "./SQLTextAreaFooter";
 import { SQLTextAreaHeader } from "./SQLTextAreaHeader";
 import { clearRestoredRemoteQueryMetadata, prepareQueryResult } from "./restoreRemoteQueryView";
-import { buildRemoteSQLFromDag, describeQueryExecution, getMissingSourceMessage, walkSQLDag } from "./walkSQLDag";
+import {
+  buildRemoteSQLFromDag,
+  describeQueryExecution,
+  getMissingSourceMessage,
+  pythonInputsChanged,
+  walkSQLDag,
+} from "./walkSQLDag";
 import { getAutoExpandedSQLShapeSize } from "./sqlShapeSize";
 import { getKnobNames, getSQLKnobs, resolveKnobSQL } from "../Knob/knobSQL";
 import { ensureQueryKnobs } from "../Knob/createKnobs";
@@ -123,38 +119,6 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
     this.updateSourceName = updateSourceName;
     const [isRemoteRunning, setIsRemoteRunning] = useState(false);
 
-    const ensureResultTable = () => {
-      const currentShape = this.editor.getShape<SQLTextAreaShape>(shape.id);
-      if (!currentShape) return;
-
-      const tableId = currentShape.props.linkedTableId as TLShapeId;
-
-      if (tableId) {
-        const existing = this.editor.getShape(tableId);
-        if (existing?.type === "sql-result-table") {
-          return; // Already exists, we are good
-        }
-      }
-
-      const newShapeId = createShapeId();
-      this.editor.createShape({
-        type: "sql-result-table",
-        id: newShapeId,
-        ...getFallbackNodePosition(this.editor, currentShape.id, "below"),
-        props: {
-          sourceShapeId: currentShape.id,
-          w: 400,
-          h: 300,
-        },
-      });
-
-      update({
-        linkedTableId: newShapeId,
-      });
-
-      connectShapes(this.editor, currentShape.id, newShapeId);
-    };
-
     const handleToggleTable = async () => {
       const nextState = !shape.props.showTable;
 
@@ -164,7 +128,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
         if (shape.props.isDirty) {
           await handleRun();
         } else {
-          await ensureResultTable();
+          ensureResultTable(this.editor, shape.id);
         }
       } else {
         const tableId = shape.props.linkedTableId;
@@ -289,7 +253,8 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
             shapeId: shape.id,
             queryName: shape.props.name,
             onFirstPage: () => {
-              if (this.editor.getShape<SQLTextAreaShape>(shape.id)?.props.showTable) ensureResultTable();
+              if (this.editor.getShape<SQLTextAreaShape>(shape.id)?.props.showTable)
+                ensureResultTable(this.editor, shape.id);
             },
           });
           rowCount = result.rowCount;
@@ -310,14 +275,14 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
               queryStartTime: null,
               runnerName: null,
               outputSchema: schema,
-              stale: false,
+              stale: pythonInputsChanged(this.editor, dagWalk.plan.orderedDependencies),
               columnStats: null,
               lastRunStats: { ...(scan ? { scan } : {}), executionTime, rowCount, runnerName },
             },
           });
         const latestShape = this.editor.getShape<SQLTextAreaShape>(shape.id);
         if (latestShape?.props.showTable) {
-          await ensureResultTable();
+          ensureResultTable(this.editor, shape.id);
         }
 
         return { success: true, rowCount, outputSchema: schema, sampleRows };
@@ -368,25 +333,7 @@ export class SQLTextAreaUtil extends ShapeUtil<SQLTextAreaShape> {
       if (shape.props.isDirty) {
         await handleRun();
       }
-      const newShapeId = createShapeId();
-      this.editor.createShape({
-        type: "chart-shape",
-        id: newShapeId,
-        ...getFallbackNodePosition(this.editor, shape.id, "above", 400),
-        props: {
-          sourceShapeId: shape.id,
-          chartType: "scatter",
-          x: null,
-          y: null,
-          color: null,
-          yAxisScale: "default",
-          isStacked: false,
-          limit: null,
-          w: 600,
-          h: 400,
-        },
-      });
-      connectShapes(this.editor, shape.id, newShapeId);
+      createResultChart(this.editor, shape.id);
     };
 
     const handleFormat = (overrideText?: string) => {

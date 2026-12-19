@@ -149,7 +149,11 @@ export const LazySQLEditor = ({
           onCreateEditor={handleCreateEditor}
         />
       ) : !isSqlMode ? (
-        <StaticCodeHighlighter code={text} scrollRef={onScrollAreaChange ? setScrollArea : undefined} />
+        <StaticCodeHighlighter
+          code={text}
+          language={language}
+          scrollRef={onScrollAreaChange ? setScrollArea : undefined}
+        />
       ) : (
         <StaticSQLHighlighter
           shapeId={shapeId}

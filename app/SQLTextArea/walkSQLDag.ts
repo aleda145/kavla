@@ -1,4 +1,5 @@
 import type { Editor, TLShapeId } from "tldraw";
+import { pythonResultTable, type PythonShape } from "../Python/types";
 import type { DataSourceShape } from "../DataSource/data-source-types";
 import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
 import { buildBigQuerySampleSQL } from "../DataSource/source-samples";
@@ -46,11 +47,33 @@ type SQLDagWalkResult =
     };
 
 export function getMissingSourceMessage(orderedDependencies: SQLDependencyShape[]): string | null {
+  for (const shape of orderedDependencies) {
+    if (shape.type !== "python-text-area") continue;
+    if (shape.props.isRunning) return `Python node "${shape.props.name}" is running. Wait for it to finish.`;
+    if (shape.props.isDirty || shape.props.stale || shape.props.error || !pythonResultTable(shape))
+      return `Run Python node "${shape.props.name}" to refresh its result first.`;
+  }
   const missing = orderedDependencies.find(
     (dependency) => dependency.type === "data-source" && !getRemoteSourceMetadata(dependency)
   );
   if (missing) return `Source "${missing.props.name}" is missing its uploaded table. Upload the file again.`;
   return null;
+}
+
+// A Python node may be edited or republished during a long SQL execution.
+export function pythonInputsChanged(editor: Editor, dependencies: SQLDependencyShape[]) {
+  return dependencies.some((input) => {
+    if (input.type !== "python-text-area") return false;
+    const current = editor.getShape<PythonShape>(input.id);
+    return (
+      !current ||
+      current.props.name !== input.props.name ||
+      current.props.stale ||
+      current.props.isDirty ||
+      !!current.props.error ||
+      pythonResultTable(current) !== pythonResultTable(input)
+    );
+  });
 }
 
 export function describeQueryExecution(orderedDependencies: SQLDependencyShape[]): QueryExecutionState {
@@ -97,6 +120,7 @@ export function describeQueryExecution(orderedDependencies: SQLDependencyShape[]
     Boolean(sourceName && sourceType) &&
     mountedFileDependencyCount === 0 &&
     orderedDependencies.every((dependency) => {
+      if (dependency.type === "python-text-area") return false;
       if (dependency.type !== "data-source") {
         return true;
       }
@@ -216,7 +240,7 @@ export function walkSQLDag(
     return {
       ok: false,
       error: {
-        title: "Local file unavailable",
+        title: "Input unavailable",
         message: missingSourceMessage,
       },
     };
@@ -245,6 +269,11 @@ export function buildRemoteSQLFromDag(
     return resolveSelectedAreaSQL(editor, sql, ownerId);
   };
   const ctes = orderedDependencies.map((dependency) => {
+    if (dependency.type === "python-text-area") {
+      const table = pythonResultTable(dependency);
+      if (!table) throw new Error(`Run Python node "${dependency.props.name}" first.`);
+      return `${quoteIdentifier(dependency.props.name)} AS (SELECT * FROM ${quoteIdentifier(table)})`;
+    }
     if (dependency.type === "sql-text-area")
       return `${quoteIdentifier(dependency.props.name)} AS (${prepareQuery(dependency.props.text, dependency.id)}\n)`;
     const source = getRemoteSourceMetadata(dependency);

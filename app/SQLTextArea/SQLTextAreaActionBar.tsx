@@ -1,5 +1,8 @@
 import { BarChart3, Eye, EyeOff, Play, Search, Square } from "lucide-react";
-import type { SQLTextAreaShape } from "./sql-text-area-types";
+import { useEditor } from "tldraw";
+import { createLinkedPython } from "../Python/createLinkedPython";
+import { PythonIcon } from "../Python/PythonIcon";
+import type { ComputeShape } from "../Python/types";
 import { useDelayedRunning } from "../util/ElapsedTime";
 
 const buttonBaseClass =
@@ -17,7 +20,7 @@ const ctaButtonClass =
 interface SQLTextAreaActionBarProps {
   hasFooter: boolean;
   isRemoteRunning: boolean;
-  shape: SQLTextAreaShape;
+  shape: ComputeShape;
   onCancel: () => void;
   onChainQuery: () => void;
   onCreateChart: () => void;
@@ -35,6 +38,9 @@ export function SQLTextAreaActionBar({
   onRun,
   onToggleTable,
 }: SQLTextAreaActionBarProps) {
+  const editor = useEditor();
+  const python = shape.type === "python-text-area";
+  const chainPython = () => createLinkedPython(editor, shape.id, shape.props.name);
   const started = shape.meta.selectedAreaChartId && shape.props.isRunning ? shape.props.queryStartTime : null;
   const showProgress = useDelayedRunning(started);
   const running = shape.props.isRunning && (started === null || showProgress);
@@ -59,7 +65,7 @@ export function SQLTextAreaActionBar({
         boxSizing: "border-box",
         backgroundColor: "#f3f4f6",
         borderLeft: "4px solid #000",
-        gap: 8,
+        gap: 6,
         borderBottomRightRadius: hasFooter ? 0 : 8,
       }}
     >
@@ -128,6 +134,20 @@ export function SQLTextAreaActionBar({
       </button>
 
       <button
+        onClick={chainPython}
+        onPointerDown={(event) => {
+          event.stopPropagation();
+          if (event.pointerType === "touch") chainPython();
+        }}
+        className={`${buttonBaseClass} ${buttonShadowClass}`}
+        style={{ width: "100%", touchAction: "none", backgroundColor: "#dcfce7" }}
+        aria-label="Chain Python"
+        title="Use this result in a new Python node"
+      >
+        <PythonIcon /> <span className="kavla-control-label">Python</span>
+      </button>
+
+      <button
         onClick={runOrCancel}
         onPointerDown={(event) => {
           event.stopPropagation();
@@ -141,8 +161,18 @@ export function SQLTextAreaActionBar({
           cursor: running && !isRemoteRunning ? "not-allowed" : "pointer",
         }}
         disabled={shape.props.isRunning && (!running || !isRemoteRunning)}
-        aria-label={running ? "Cancel Query" : "Run Query"}
-        title={running ? (isRemoteRunning ? "Cancel Query" : "Query is running locally") : "Run Query"}
+        aria-label={python ? (running ? "Stop Python" : "Run Python") : running ? "Cancel Query" : "Run Query"}
+        title={
+          python
+            ? running
+              ? "Stop Python"
+              : "Run Python locally (Ctrl/⌘ + Enter). Only run code and packages you trust."
+            : running
+              ? isRemoteRunning
+                ? "Cancel Query"
+                : "Query is running locally"
+              : "Run Query"
+        }
       >
         {running ? (
           isRemoteRunning ? (

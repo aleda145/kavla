@@ -1,5 +1,6 @@
 import type { Editor, RecordsDiff, TLRecord, TLShapeId } from "tldraw";
 import type { LocalServerContextType } from "../client/localServer/types";
+import type { PythonShape } from "../Python/types";
 import type { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
 import {
   getOrderedDependenciesForSQL,
@@ -95,7 +96,11 @@ export function createKnobRuntime(
         knob.props.inferenceColumn ? knob.props.kind : null,
         dependencies.map((dependency) => [
           dependency.id,
-          dependency.type === "sql-text-area" ? dependency.props.text : dependency.props.remoteTableRef,
+          dependency.type === "data-source"
+            ? dependency.props.remoteTableRef
+            : dependency.type === "python-text-area"
+              ? dependency.meta.nativeQueryRevision
+              : dependency.props.text,
         ]),
       ]);
       if (inferences.get(knob.id)?.key === key || inferred.get(knob.id) === key) continue;
@@ -174,7 +179,7 @@ export function createKnobRuntime(
         }
         relevant = true;
       }
-      if (record.type === "data-source") relevant = true;
+      if (record.type === "data-source" || record.type === "python-text-area") relevant = true;
     }
     for (const [before, after] of Object.values(changes.updated)) {
       if (before.typeName !== "shape" || after.typeName !== "shape") continue;
@@ -213,6 +218,11 @@ export function createKnobRuntime(
           creationTimers.delete(b.id);
         }
         if (a.props.name !== b.props.name || a.props.upstreamShapeIds !== b.props.upstreamShapeIds) relevant = true;
+      }
+      if (before.type === "python-text-area" && after.type === "python-text-area") {
+        const a = before as PythonShape;
+        const b = after as PythonShape;
+        if (a.props.name !== b.props.name || a.meta.nativeQueryRevision !== b.meta.nativeQueryRevision) relevant = true;
       }
       if (after.type === "data-source") relevant = true;
     }

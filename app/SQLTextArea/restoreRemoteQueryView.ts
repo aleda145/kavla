@@ -2,6 +2,7 @@ import { backendRevision } from "../client/backendCompute";
 import type { Editor } from "tldraw";
 import type { LocalServerContextType } from "../client/localServer/types";
 import { MissingQueryResultError } from "../client/localServer/types";
+import type { ComputeShape } from "../Python/types";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
 import { buildRemoteSQLFromDag, walkSQLDag, type SQLDagExecutionPlan } from "./walkSQLDag";
@@ -38,6 +39,7 @@ export function prepareQueryResult(
 ) {
   const { executionState, orderedDependencies } = plan;
   const sql = buildRemoteSQLFromDag(text, orderedDependencies, editor, queryId);
+  const pythonInputIds = orderedDependencies.filter((d) => d.type === "python-text-area").map((d) => d.id);
   return {
     execution: {
       sql,
@@ -47,12 +49,15 @@ export function prepareQueryResult(
     },
     hasBigQuery: hasBigQueryDependency(orderedDependencies) || /\bbigquery_query\s*\(/i.test(sql),
     selectable: supportsChartSelections(sql, orderedDependencies),
+    ...(pythonInputIds.length ? { pythonInputIds } : {}),
   };
 }
 
 function savedQueryResult(editor: Editor, query: SQLTextAreaShape) {
   const saved = query.meta.lastQueryResult;
   if (saved && typeof saved === "object" && "execution" in saved) {
+    if (Array.isArray(saved.pythonInputIds) && saved.pythonInputIds.length)
+      throw new MissingQueryResultError("Run the upstream Python nodes and then this query to reload its result.");
     const execution = saved.execution;
     if (!execution || typeof execution !== "object" || !("sql" in execution) || typeof execution.sql !== "string")
       throw new MissingQueryResultError();
@@ -92,7 +97,7 @@ export function clearRestoredRemoteQueryMetadata(shapeId: string): void {
 
 export function restoreRemoteQueryView(
   editor: Editor,
-  queryShape: SQLTextAreaShape,
+  queryShape: ComputeShape,
   runRemoteQuery: LocalServerContextType["runRemoteQuery"]
 ): Promise<RestoredRemoteQueryMetadata> {
   const pending = pendingRestorations.get(queryShape.id);
@@ -100,10 +105,12 @@ export function restoreRemoteQueryView(
 
   const revision = backendRevision.get();
   const operation = (async () => {
-    const currentShape = editor.getShape<SQLTextAreaShape>(queryShape.id);
+    const currentShape = editor.getShape<ComputeShape>(queryShape.id);
     if (!currentShape) {
       throw new Error("The query for this result no longer exists.");
     }
+    if (currentShape.type === "python-text-area")
+      throw new MissingQueryResultError(`Run Python node "${currentShape.props.name}" to load this result.`);
     if (!currentShape.props.lastRunStats || currentShape.props.isRunning || currentShape.props.error)
       throw new MissingQueryResultError();
     const { hasBigQuery, execution } = savedQueryResult(editor, currentShape);

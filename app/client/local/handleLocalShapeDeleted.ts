@@ -1,4 +1,5 @@
 import type { Editor, TLShape, TLShapeId } from "tldraw";
+import { isComputeShape } from "../../Python/types";
 import { removeShapeFromConnections } from "../../util/shapeConnections";
 
 export function handleLocalShapeDeleted(
@@ -7,7 +8,7 @@ export function handleLocalShapeDeleted(
   deleteShapes: (shapeIds: TLShapeId[]) => void
 ): void {
   if (
-    deletedShape.type === "sql-text-area" ||
+    isComputeShape(deletedShape) ||
     deletedShape.type === "knob" ||
     deletedShape.type === "data-source" ||
     deletedShape.type === "chart-shape" ||
@@ -17,7 +18,7 @@ export function handleLocalShapeDeleted(
     removeShapeFromConnections(editor, deletedShape.id);
   }
 
-  if (deletedShape.type === "sql-text-area") {
+  if (isComputeShape(deletedShape)) {
     deleteShapes([deletedShape.id]);
   }
 }

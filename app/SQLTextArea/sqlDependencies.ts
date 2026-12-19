@@ -1,13 +1,15 @@
+import { analyzeQuery } from "@polyglot-sql/sdk";
 import type { Editor, TLShapeId } from "tldraw";
 import type { DataSourceShape } from "../DataSource/data-source-types";
 import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
 import { extractTableNames } from "../util/parseSql.ts";
+import type { ComputeShape } from "../Python/types";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { getSelectedAreaSource } from "./selected-area";
 import { sqlPageShapes } from "./sqlPageShapes.ts";
 import { getSQLKnobs } from "../Knob/knobSQL";
 
-export type SQLDependencyShape = SQLTextAreaShape | DataSourceShape;
+export type SQLDependencyShape = ComputeShape | DataSourceShape;
 export type AreaInput = NonNullable<ReturnType<typeof getSelectedAreaSource>>;
 
 // Keep knob arrows when repairing a chart link, just as on manual execution.
@@ -36,12 +38,22 @@ export function getOrderedDependenciesForSQL(
   const areaInputs: AreaInput[] = [];
   const visited = new Set<TLShapeId>();
   const shapes = sqlPageShapes(editor).filter(
-    (shape): shape is SQLDependencyShape => shape.type === "sql-text-area" || shape.type === "data-source"
+    (shape): shape is SQLDependencyShape =>
+      shape.type === "sql-text-area" || shape.type === "python-text-area" || shape.type === "data-source"
   );
+  const inputNames = (sql: string) => {
+    // A local CTE can shadow a Python node. Also account for comma joins,
+    // where the second input has no FROM or JOIN keyword of its own.
+    if (/\bwith\b|\bfrom\b[^;]*,/i.test(sql) && shapes.some((shape) => shape.type === "python-text-area")) {
+      const result = analyzeQuery(sql, "duckdb");
+      if (result.success && result.analysis) return result.analysis.baseTables.map((table) => table.name);
+    }
+    return extractTableNames(sql);
+  };
   const resolveInputs = (sql: string, context?: SQLTextAreaShape) => {
     const area = getSelectedAreaSource(editor, sql, context);
     if (area) areaInputs.push(area);
-    const inputs = extractTableNames(sql)
+    const inputs = inputNames(sql)
       .filter((name) => !area?.relations.some((relation) => relation === name.toLowerCase()))
       .map((name) => shapes.find((shape) => shape.props.name.toLowerCase() === name.toLowerCase()))
       .filter((shape): shape is SQLDependencyShape => Boolean(shape));

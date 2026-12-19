@@ -18,7 +18,7 @@ import {
   type TLShapeId,
 } from "tldraw";
 import type { SQLResultTableShape } from "../../SQLResultArea/sql-result-table-types";
-import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
+import { isComputeShape } from "../../Python/types";
 import type { KavlaArrowShapeUtil } from "../KavlaArrowShapeUtil";
 import { useJustIcons } from "../justIcons";
 import type { LineageDirection } from "./LineageHighlights";
@@ -151,8 +151,8 @@ function getNodeLabel(editor: Editor, shape: TLShape) {
   if ("name" in props && typeof props.name === "string" && props.name.trim()) return props.name.trim();
   if (shape.type === "sql-result-table") {
     const { sourceShapeId } = (shape as SQLResultTableShape).props;
-    const source = sourceShapeId && editor.getShape<SQLTextAreaShape>(sourceShapeId as TLShapeId);
-    const name = source && source.type === "sql-text-area" && source.props.name?.trim();
+    const source = sourceShapeId ? editor.getShape(sourceShapeId as TLShapeId) : undefined;
+    const name = isComputeShape(source) && source.props.name?.trim();
     return name ? `${name} results` : "Results";
   }
 }

@@ -153,6 +153,8 @@ func serveOperation(eng *engine.Engine, w http.ResponseWriter, r *http.Request) 
 		result.Count, err = eng.ResultRowCount(ctx, req.ID)
 	case "schema":
 		result.Schema, err = eng.ResultSchema(ctx, req.ID)
+	case "python-input":
+		err = eng.ExportPythonInput(ctx, req.SQL, req.Path)
 	case "export-result":
 		err = eng.ExportResult(ctx, req.ID, req.Format, req.Path)
 	case "drop-view":

@@ -20,6 +20,7 @@ import { SQLResultTableProps } from "./sql-result-table-props";
 import { SQLResultTableMigrations } from "./sql-result-table-migrations";
 import { SQLResultTableShape } from "./sql-result-table-types";
 import { useMemo, useRef, useEffect, useState, useCallback } from "react";
+import { isComputeShape, type ComputeShape } from "../Python/types";
 import { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
 import { useTable } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -176,7 +177,10 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
 
     const sourceShape = useValue(
       "source shape",
-      () => this.editor.getShape(sourceShapeId as TLShapeId) as SQLTextAreaShape | undefined,
+      () => {
+        const source = sourceShapeId ? this.editor.getShape(sourceShapeId as TLShapeId) : undefined;
+        return isComputeShape(source) ? source : undefined;
+      },
       [sourceShapeId]
     );
 
@@ -201,7 +205,12 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
       if (parentRef.current) {
         parentRef.current.scrollTop = 0;
       }
-    }, [sourceShape?.id, firstPage?.rows, sourceShape?.props.lastRunStats?.executionTime]);
+    }, [
+      sourceShape?.id,
+      firstPage?.rows,
+      sourceShape?.props.lastRunStats?.executionTime,
+      sourceShape?.meta.nativeQueryRevision,
+    ]);
 
     const fetchDataPage = useCallback(
       async (signal: AbortSignal) => {
@@ -310,14 +319,20 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
 
     const columnNames = useMemo(() => columns.map((column) => String(column.accessorKey)), [columns]);
     const sorting = useMemo(
-      () => getSQLResultSort(sourceShape?.props.text ?? "", columnNames),
-      [sourceShape?.props.text, columnNames]
+      () => getSQLResultSort(sourceShape?.type === "sql-text-area" ? sourceShape.props.text : "", columnNames),
+      [sourceShape?.type, sourceShape?.props.text, columnNames]
     );
 
     const handleSortColumn = async (columnName: string) => {
       if (!sourceShapeId || sortInFlight.current) return;
-      const upstream = this.editor.getShape<SQLTextAreaShape>(sourceShapeId as TLShapeId);
-      if (!upstream || upstream.props.isRunning || upstream.props.isDirty || upstream.props.error) return;
+      const upstream = this.editor.getShape<ComputeShape>(sourceShapeId as TLShapeId);
+      if (
+        upstream?.type !== "sql-text-area" ||
+        upstream.props.isRunning ||
+        upstream.props.isDirty ||
+        upstream.props.error
+      )
+        return;
 
       sortInFlight.current = true;
       setIsSorting(true);
@@ -711,7 +726,16 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
           fontFamily: "Inter, sans-serif",
         }}
       >
-        <SQLResultAreaHeader resultName={sourceShape?.props.name || "Result"} />
+        <SQLResultAreaHeader resultName={sourceShape?.props.name || "Result"}>
+          {sourceShape?.props.lastRunStats && (sourceShape.props.stale || sourceShape.props.isDirty) && (
+            <span
+              className="shrink-0 text-xs font-bold text-amber-800"
+              title="Rerun the source node to refresh this table"
+            >
+              Previous result
+            </span>
+          )}
+        </SQLResultAreaHeader>
 
         <div style={{ display: "flex", flex: 1, flexDirection: "row", minHeight: 0 }}>
           <SQLResultAreaBody
@@ -721,9 +745,10 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
             dataErrorMessage={dataErrorMessage}
             focusedCell={focusedCell}
             isLoadingData={isLoadingData}
-            isQueryDirty={sourceShape?.props.isDirty ?? false}
+            isQueryDirty={Boolean(sourceShape?.props.isDirty || sourceShape?.props.stale)}
             isSortingDisabled={
-              !sourceShape ||
+              sourceShape?.type !== "sql-text-area" ||
+              sourceShape.props.stale ||
               isSorting ||
               sourceShape.props.isRunning ||
               sourceShape.props.isDirty ||

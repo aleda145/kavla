@@ -7,6 +7,7 @@ import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
 import { getColumnTypeMutedColor } from "../util/column-colors";
 import { ColumnHoverTooltip } from "./ColumnHoverTooltip";
 import type { RemoteSourceInfo } from "./remote-column-stats";
+import { pythonResultTable, type PythonShape } from "../Python/types";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import type { SQLHighlightTarget } from "./StaticSQLHighlighter";
 import { buildRemoteSQLFromDag, walkSQLDag } from "./walkSQLDag";
@@ -242,6 +243,19 @@ function ColumnDetails({
             cancelRemoteQuery,
           }
         : null;
+    }
+    if (shape?.type === "python-text-area") {
+      const python = shape as PythonShape;
+      const table = pythonResultTable(python);
+      if (!table || python.props.stale || python.props.isDirty) return null;
+      return {
+        sourceName: "uploaded_files",
+        sourceType: "duckdb",
+        fullTableRef: table,
+        tableSql: `SELECT * FROM ${table}`,
+        runRemoteQuery,
+        cancelRemoteQuery,
+      };
     }
     if (shape?.type !== "sql-text-area") return null;
     const query = shape as SQLTextAreaShape;

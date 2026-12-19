@@ -1,5 +1,7 @@
 import { useMemo, useRef, useCallback, useEffect } from "react";
 import CodeMirror from "@uiw/react-codemirror";
+import { pythonExtensions } from "../Python/editor";
+import { pythonResultTable, type PythonShape } from "../Python/types";
 import { javascript } from "@codemirror/lang-javascript";
 import { sql } from "@codemirror/lang-sql";
 import { format } from "sql-formatter";
@@ -189,7 +191,7 @@ const basicSetupOptions = {
   autocompletion: false,
 };
 
-export type LiveCodeMirrorLanguage = "sql" | "typescript";
+export type LiveCodeMirrorLanguage = "sql" | "typescript" | "python";
 
 interface LiveCodeMirrorProps {
   shapeId: TLShapeId;
@@ -283,7 +285,7 @@ export const LiveCodeMirror = ({
 }: LiveCodeMirrorProps) => {
   const registry = useSchemaRegistry();
   const editor = useEditor();
-  const areaNames = useSelectedAreaNames(editor, shapeId);
+  const areaNames = useSelectedAreaNames(editor, language === "sql" ? shapeId : undefined);
   const { runRemoteQuery, cancelRemoteQuery } = useData();
   const isFormattingRef = useRef(false);
   const wrapperRef = useRef<HTMLDivElement>(null);
@@ -397,7 +399,9 @@ export const LiveCodeMirror = ({
     const remoteMap = new Map<string, RemoteSourceInfo>();
     const localLoaders = new Map<string, () => Promise<void>>();
 
+    if (language !== "sql") return { remoteSourceMap: remoteMap, localTableLoaders: localLoaders };
     for (const [shapeId, entry] of Object.entries(registry)) {
+      if (!entry.columns.length) continue;
       if (entry.type === "data-source") {
         const shape = editor.getShape<DataSourceShape>(shapeId as TLShapeId);
         const remoteSource = getRemoteSourceMetadata(shape);
@@ -406,6 +410,22 @@ export const LiveCodeMirror = ({
             sourceName: remoteSource.sourceName,
             sourceType: remoteSource.sourceType,
             fullTableRef: remoteSource.remoteTableRef,
+            runRemoteQuery,
+            cancelRemoteQuery,
+          });
+        }
+        continue;
+      }
+
+      if (entry.type === "python-text-area") {
+        const shape = editor.getShape<PythonShape>(shapeId as TLShapeId);
+        const table = shape && pythonResultTable(shape);
+        if (table && !shape?.props.stale && !shape?.props.isDirty) {
+          remoteMap.set(entry.tableName, {
+            sourceName: "uploaded_files",
+            sourceType: "duckdb",
+            fullTableRef: table,
+            tableSql: `SELECT * FROM ${table}`,
             runRemoteQuery,
             cancelRemoteQuery,
           });
@@ -433,7 +453,7 @@ export const LiveCodeMirror = ({
     }
 
     return { remoteSourceMap: remoteMap, localTableLoaders: localLoaders };
-  }, [registry, editor, runRemoteQuery, cancelRemoteQuery]);
+  }, [language, registry, editor, runRemoteQuery, cancelRemoteQuery]);
 
   const sqlLinter = useMemo(() => {
     let hasError = false;
@@ -532,9 +552,19 @@ export const LiveCodeMirror = ({
   }, [validator]);
 
   const extensions = useMemo(() => {
-    if (language === "typescript") {
+    if (language !== "sql") {
       return [
-        javascript({ jsx: true, typescript: true }),
+        ...(language === "python"
+          ? [
+              ...pythonExtensions(registry, shapeId, onNavigateTable),
+              sqlLinter,
+              errorLineGutterHighlighter,
+              errorHoverPlugin(onTooltipActive),
+              errorTooltipField,
+              linterTheme,
+              tooltips({ parent: document.body, position: "absolute" }),
+            ]
+          : [javascript({ jsx: true, typescript: true })]),
         syntaxHighlighting(typescriptHighlightStyle, { fallback: true }),
         EditorView.lineWrapping,
         typescriptEditorTheme,
@@ -761,6 +791,7 @@ export const LiveCodeMirror = ({
     editor,
     remoteSourceMap,
     localTableLoaders,
+    registry,
     language,
   ]);
 
@@ -811,7 +842,7 @@ export const LiveCodeMirror = ({
         readOnly={readOnly}
         editable={!readOnly}
         style={
-          language === "typescript"
+          language !== "sql"
             ? { height: "100%", fontSize: 12, fontFamily: "'JetBrains Mono', 'Fira Code', monospace" }
             : { height: "100%", fontSize: 14, fontFamily: "monospace" }
         }

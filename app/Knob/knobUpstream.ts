@@ -19,7 +19,10 @@ export function getKnobUpstreamSources(editor: Editor, queries: SQLTextAreaShape
     // Keep the last connected inputs while the SQL is being edited or is invalid.
     const saved = (query.props.upstreamShapeIds ?? [])
       .map((id) => editor.getShape(id as TLShapeId))
-      .filter((shape): shape is SQLDependencyShape => shape?.type === "sql-text-area" || shape?.type === "data-source");
+      .filter(
+        (shape): shape is SQLDependencyShape =>
+          shape?.type === "sql-text-area" || shape?.type === "python-text-area" || shape?.type === "data-source"
+      );
     const hasChart = query.props.upstreamShapeIds?.some(
       (id) => editor.getShape(id as TLShapeId)?.type === "chart-shape"
     );

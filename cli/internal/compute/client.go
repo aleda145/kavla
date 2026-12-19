@@ -68,6 +68,7 @@ type Client struct {
 	workerError     string
 	journal         []request // Successful source/view mutations, replayed after a crash.
 	restoredViews   map[string]bool
+	pythonResults   map[string]request // Immutable Parquet snapshots referenced by result views.
 
 	historyDone       chan struct{}
 	frameSample       *FrameSample // Pending until the next stats history tick. Protected by mu.
@@ -340,6 +341,15 @@ func (c *Client) ensureWorker(ctx context.Context) (_ *process, startupErr error
 		}
 		replayed++
 	}
+	// SQL may reference a Python snapshot directly, before its result page
+	// is requested. Restore these local views without executing any scripts.
+	for _, snapshot := range c.pythonResults {
+		if _, err := c.sendJSON(ctx, next, snapshot); err != nil {
+			next.stopping("Python result recovery failed")
+			next.kill()
+			return nil, fmt.Errorf("restore Python result: %w", err)
+		}
+	}
 	c.mu.Lock()
 	if c.closed || c.ctx.Err() != nil {
 		c.mu.Unlock()
@@ -515,6 +525,9 @@ func (c *Client) call(ctx context.Context, req request) (response, error) {
 	result, err := c.sendJSON(ctx, p, req)
 	if err == nil {
 		c.remember(req)
+		if req.Op == "create-view" || req.Op == "drop-view" {
+			c.releasePythonResults(ctx, p)
+		}
 	}
 	return result, err
 }
@@ -746,6 +759,20 @@ func (c *Client) Close() error {
 		case <-time.After(4 * time.Second):
 			p.kill()
 		}
+	}
+	// Source changes can close this session while the canvas stays open.
+	// An outstanding stream owns the gate until Release. In that case the
+	// canvas still removes the transient directory on shutdown.
+	select {
+	case c.gate <- struct{}{}:
+		for table, snapshot := range c.pythonResults {
+			delete(c.pythonResults, table)
+			if err := os.Remove(snapshot.Path); err != nil && !os.IsNotExist(err) {
+				c.logf("Could not remove Python result: %v", err)
+			}
+		}
+		<-c.gate
+	default:
 	}
 	return nil
 }

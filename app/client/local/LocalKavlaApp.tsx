@@ -76,13 +76,16 @@ import {
 import { localAssetStore } from "./localAssetStore";
 import { handleLocalShapeDeleted } from "./handleLocalShapeDeleted";
 import { getUniqueName } from "../../util/getUniqueName";
-import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
+import { PythonShapeTool, PythonShapeUtil } from "../../Python/PythonShapeUtil";
+import { registerPythonLifecycle } from "../../Python/execution";
+import { isComputeShape } from "../../Python/types";
 import { VisualizationProvider } from "../../Chart/native/VisualizationProvider";
 import { ChartDrawingUtil } from "../../Chart/native/ChartDrawingUtil";
 
 const customShapeUtils = [
   KnobUtil,
   SQLTextAreaUtil,
+  PythonShapeUtil,
   SQLResultTableUtil,
   DataSourceUtil,
   ChartUtil,
@@ -99,7 +102,7 @@ const localShapeUtils = [
   ...customShapeUtils,
   ...defaultShapeUtils.filter((util) => util.type !== "arrow" && util.type !== "draw"),
 ];
-const customTools = [SQLTextAreaTool, SourceTextAreaTool];
+const customTools = [SQLTextAreaTool, PythonShapeTool, SourceTextAreaTool];
 const bundledTldrawAssetUrls = getAssetUrlsByImport();
 const customAssetUrls: TLUiAssetUrlOverrides = {
   ...bundledTldrawAssetUrls,
@@ -671,6 +674,7 @@ function SessionLifecycle({ session }: { session: KavlaLocalSession | null }) {
       });
 
       shapeSideEffectCleanupRef.current.push(
+        registerPythonLifecycle(editor),
         registerAutoPlacement(editor, () => loadedRef.current && !loadingDocumentRef.current),
         editor.sideEffects.registerAfterDeleteHandler("shape", (shape) => {
           if (loadingDocumentRef.current || !loadedRef.current) return;
@@ -692,15 +696,26 @@ function SessionLifecycle({ session }: { session: KavlaLocalSession | null }) {
             };
           }
 
-          if (nextShape.type !== "sql-text-area") {
-            return nextShape;
-          }
-
-          const sqlProps = nextShape.props as SQLTextAreaShape["props"];
+          if (!isComputeShape(nextShape)) return nextShape;
+          const python = nextShape.type === "python-text-area";
           return {
             ...nextShape,
+            ...(python ? { meta: { ...nextShape.meta, nativeQueryRevision: null, pythonInputIds: [] } } : {}),
             props: {
-              ...sqlProps,
+              ...nextShape.props,
+              ...(python
+                ? {
+                    isDirty: true,
+                    query: null,
+                    queryStartTime: null,
+                    runnerName: null,
+                    lastRunStats: null,
+                    outputSchema: null,
+                    columnStats: null,
+                    output: "",
+                    errorLine: null,
+                  }
+                : {}),
               linkedTableId: null,
               error: null,
               isRunning: false,
@@ -734,7 +749,11 @@ function SessionLifecycle({ session }: { session: KavlaLocalSession | null }) {
         source: "user",
         scope: "document",
       });
-      storeCleanupRef.current = cleanupDocumentListener;
+      window.addEventListener("kavla:python-environment-changed", queueCanvasStage);
+      storeCleanupRef.current = () => {
+        window.removeEventListener("kavla:python-environment-changed", queueCanvasStage);
+        cleanupDocumentListener();
+      };
       setIsCanvasReady(true);
     },
     [addToast, deleteShapes, session, stageCurrentCanvas]

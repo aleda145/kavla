@@ -1,7 +1,7 @@
 import type { CSSProperties, ReactNode } from "react";
 import { ElapsedTime, useDelayedRunning } from "../util/ElapsedTime";
 import { ErrorPanel } from "../util/ErrorPanel";
-import type { SQLTextAreaShape } from "./sql-text-area-types";
+import type { ComputeShape } from "../Python/types";
 import { getErrorMessage } from "../util/error-message";
 import { formatEstimatedQueryCost, formatProcessedBytes } from "../client/queryEstimate";
 
@@ -18,13 +18,17 @@ const footerStyle: CSSProperties = {
   borderBottomRightRadius: 8,
 };
 
-export function SQLTextAreaFooter({ shape, estimate }: { shape: SQLTextAreaShape; estimate?: ReactNode }) {
+export function SQLTextAreaFooter({ shape, estimate }: { shape: ComputeShape; estimate?: ReactNode }) {
   const started = shape.props.isRunning ? shape.props.queryStartTime : null;
   const showProgress = useDelayedRunning(shape.meta.selectedAreaChartId ? started : null);
   const running = started !== null && (!shape.meta.selectedAreaChartId || showProgress);
   const stats = shape.props.lastRunStats;
   const errorContent = shape.props.error && !running && (
-    <ErrorPanel label="Query error" errorMessage={getErrorMessage(shape.props.error)} />
+    <ErrorPanel
+      label={shape.type === "python-text-area" ? "Python error" : "Query error"}
+      maxRows={shape.type === "python-text-area" ? 5 : undefined}
+      errorMessage={shape.type === "python-text-area" ? shape.props.error : getErrorMessage(shape.props.error)}
+    />
   );
 
   if (!running && !errorContent && !stats && !estimate) return null;
@@ -47,7 +51,11 @@ export function SQLTextAreaFooter({ shape, estimate }: { shape: SQLTextAreaShape
             <span title={stats?.runnerName}>
               {running ? (
                 <>
-                  Running · <ElapsedTime startTime={shape.props.queryStartTime!} />
+                  {shape.type === "python-text-area" && shape.props.runnerName === "Preparing Python"
+                    ? "Preparing Python"
+                    : "Running"}
+                  {" · "}
+                  <ElapsedTime startTime={shape.props.queryStartTime!} />
                 </>
               ) : stats ? (
                 <>

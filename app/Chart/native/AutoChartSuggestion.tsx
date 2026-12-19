@@ -3,7 +3,7 @@ import type { Editor } from "tldraw";
 import { useData } from "../../client/useLocalServer";
 import { useQueryResultRows } from "../../client/useQueryResultRows";
 import { restoreRemoteQueryView } from "../../SQLTextArea/restoreRemoteQueryView";
-import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
+import type { ComputeShape } from "../../Python/types";
 import { guessChartOptions, type HeuristicResult } from "../chart-heuristics";
 import { normalizeChartRow } from "../chartOptions";
 import { chartFailure, UpstreamChartError } from "./chart-error";
@@ -25,7 +25,7 @@ export function AutoChartSuggestion({
 }) {
   const { runRemoteQuery } = useData();
   const restore = useCallback(async () => {
-    const query = editor.getShape<SQLTextAreaShape>(source.id);
+    const query = editor.getShape<ComputeShape>(source.id);
     if (!query) throw new Error("The query for this chart no longer exists.");
     try {
       await restoreRemoteQueryView(editor, query, runRemoteQuery);

@@ -2,7 +2,7 @@ import ELK, { type ElkExtendedEdge, type ElkNode } from "elkjs/lib/elk-api";
 import elkWorkerUrl from "elkjs/lib/elk-worker.min.js?url";
 import { getArrowBindings, type Editor, type TLArrowShape, type TLShape, type TLShapeId } from "tldraw";
 import type { DataSourceShape } from "../../DataSource/data-source-types";
-import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
+import { isComputeShape, type ComputeShape } from "../../Python/types";
 import type { KnobShape } from "../../Knob/knob-types";
 import type { ChartShape } from "../../Chart/chart-shape-types";
 import type { SQLResultTableShape } from "../../SQLResultArea/sql-result-table-types";
@@ -46,8 +46,8 @@ export async function layoutKavlaNodes(editor: Editor, selection = editor.getSel
   const shapesById = new Map(shapes.map((shape) => [shape.id, shape]));
   const queryByTable = new Map<TLShapeId, TLShapeId>();
   for (const shape of shapes) {
-    if (shape.type !== "sql-text-area") continue;
-    const tableId = (shape as SQLTextAreaShape).props.linkedTableId;
+    if (!isComputeShape(shape)) continue;
+    const tableId = shape.props.linkedTableId;
     if (tableId) queryByTable.set(tableId as TLShapeId, shape.id);
   }
 
@@ -63,12 +63,12 @@ export async function layoutKavlaNodes(editor: Editor, selection = editor.getSel
     if (shape.type === "arrow") {
       const { start, end } = getArrowBindings(editor, shape as TLArrowShape);
       if (start && end) recordEdge(start.toId, end.toId);
-    } else if (shape.type === "data-source" || shape.type === "sql-text-area" || shape.type === "knob") {
-      const props = (shape as DataSourceShape | SQLTextAreaShape | KnobShape).props;
+    } else if (shape.type === "data-source" || isComputeShape(shape) || shape.type === "knob") {
+      const props = (shape as DataSourceShape | ComputeShape | KnobShape).props;
       for (const id of props.upstreamShapeIds ?? []) recordEdge(id, shape.id);
       for (const id of props.downstreamShapeIds ?? []) recordEdge(shape.id, id);
-      if (shape.type === "sql-text-area") {
-        const resultId = (shape as SQLTextAreaShape).props.linkedTableId;
+      if (isComputeShape(shape)) {
+        const resultId = shape.props.linkedTableId;
         if (resultId) recordEdge(shape.id, resultId);
       }
     } else if (isQueryView(shape)) {
@@ -84,7 +84,7 @@ export async function layoutKavlaNodes(editor: Editor, selection = editor.getSel
     const visited = new Set<TLShapeId>();
     while (current && !visited.has(current.id)) {
       visited.add(current.id);
-      if (current.type === "sql-text-area" || upstreamCharts.has(current.id)) return current.id;
+      if (isComputeShape(current) || upstreamCharts.has(current.id)) return current.id;
       if (!isQueryView(current)) return;
       const source: string | null = current.props.sourceShapeId;
       // Some older documents only have the query's linkedTableId reference.
@@ -113,7 +113,7 @@ export async function layoutKavlaNodes(editor: Editor, selection = editor.getSel
   }
 
   const branchNodeIds = new Set(
-    [...membersByGroup.keys()].filter((id) => shapesById.get(id)?.type === "sql-text-area" || upstreamCharts.has(id))
+    [...membersByGroup.keys()].filter((id) => isComputeShape(shapesById.get(id)) || upstreamCharts.has(id))
   );
   const groups = new Map<TLShapeId, LayoutGroup>();
   const viewGap = 40;
@@ -332,8 +332,8 @@ export async function layoutKavlaNodes(editor: Editor, selection = editor.getSel
         const target = editor.getShape(end.toId);
         if (
           !source ||
-          target?.type !== "sql-text-area" ||
-          !["sql-text-area", "data-source", "knob", "chart-shape"].includes(source.type)
+          !isComputeShape(target) ||
+          !["sql-text-area", "python-text-area", "data-source", "knob", "chart-shape"].includes(source.type)
         )
           continue;
         editor.updateBindings(

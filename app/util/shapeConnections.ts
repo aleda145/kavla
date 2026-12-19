@@ -1,10 +1,10 @@
 import { getArrowBindings, type Editor, type TLArrowShape, type TLShape, type TLShapeId } from "tldraw";
 import type { DataSourceShape } from "../DataSource/data-source-types";
-import type { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
+import { isComputeShape, type ComputeShape } from "../Python/types";
 import type { KnobShape } from "../Knob/knob-types";
 import createArrowBetweenShapes from "./CreateArrowBetweenShapes";
 
-type ConnectionShape = DataSourceShape | SQLTextAreaShape | KnobShape;
+type ConnectionShape = DataSourceShape | ComputeShape | KnobShape;
 type ConnectionProps = Pick<ConnectionShape["props"], "downstreamShapeIds" | "upstreamShapeIds">;
 
 interface ConnectorArrow {
@@ -14,7 +14,7 @@ interface ConnectorArrow {
 }
 
 function isConnectionShape(shape: TLShape | undefined): shape is ConnectionShape {
-  return shape?.type === "data-source" || shape?.type === "sql-text-area" || shape?.type === "knob";
+  return shape?.type === "data-source" || isComputeShape(shape) || shape?.type === "knob";
 }
 
 function updateConnectionProps(editor: Editor, shape: ConnectionShape, props: Partial<ConnectionProps>) {
@@ -31,9 +31,9 @@ function updateConnectionProps(editor: Editor, shape: ConnectionShape, props: Pa
     return;
   }
 
-  editor.updateShape<SQLTextAreaShape>({
+  editor.updateShape<ComputeShape>({
     id: shape.id,
-    type: "sql-text-area",
+    type: shape.type,
     props,
   });
 }

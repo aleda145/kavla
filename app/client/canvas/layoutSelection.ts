@@ -4,6 +4,7 @@ import type { Editor, TLShape, TLShapeId } from "tldraw";
 const nodeTypes = new Set([
   "data-source",
   "sql-text-area",
+  "python-text-area",
   "sql-result-table",
   "chart-shape",
   "lens-shape",

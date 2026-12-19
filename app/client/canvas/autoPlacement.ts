@@ -6,6 +6,7 @@ import {
   type TLShape,
   type TLShapeId,
 } from "tldraw";
+import { isComputeShape } from "../../Python/types";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { getSelectedAreaSource } from "../../SQLTextArea/selected-area";
 import { extractTableNames } from "../../util/parseSql";
@@ -227,6 +228,7 @@ export function cancelPendingAutoPlacement(editor: Editor, id: TLShapeId): void 
 const nodeTypes = new Set([
   "data-source",
   "sql-text-area",
+  "python-text-area",
   "sql-result-table",
   "chart-shape",
   "lens-shape",
@@ -262,7 +264,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
       const box = editor.getShapePageBounds(shape);
       if (box) occupied.set(shape.id, { x: box.x, y: box.y, w: box.w, h: box.h });
     }
-    if (shape.type === "sql-text-area" || shape.type === "data-source") {
+    if (isComputeShape(shape) || shape.type === "data-source") {
       names.set(String((shape.props as { name: string }).name).toLowerCase(), shape.id);
     }
     for (const binding of editor.getBindingsToShape(shape.id, "arrow")) dirtyArrows.add(binding.fromId);
@@ -332,7 +334,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
     const connectorIds = new Set(bindings.map((binding) => binding.fromId));
     // Creation helpers add bindings just after creating the shape. Wait for
     // those so we can measure the real connector, rather than guessing its path.
-    if (shape.type === "sql-text-area" || views.has(shape.type)) {
+    if (isComputeShape(shape) || views.has(shape.type)) {
       const connectedInputs = new Set(
         bindings
           .filter((binding) => binding.props.terminal === "end")
@@ -356,18 +358,13 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
     }
     const anchor = anchorId && editor.getShapePageBounds(anchorId);
     let preferred = anchorId ? establishedDirection(anchorId) : "RIGHT";
-    if (shape.type === "sql-text-area" && anchorId && anchor) {
+    if (isComputeShape(shape) && anchorId && anchor) {
       const counts = new Map<LayoutDirection, number>();
       for (const binding of editor.getBindingsToShape<TLArrowBinding>(anchorId, "arrow")) {
         if (binding.props.terminal !== "start") continue;
         const arrow = editor.getShape<TLArrowShape>(binding.fromId);
         const end = arrow && getArrowBindings(editor, arrow).end;
-        if (
-          !end ||
-          end.toId === shape.id ||
-          pending.has(end.toId) ||
-          editor.getShape(end.toId)?.type !== "sql-text-area"
-        )
+        if (!end || end.toId === shape.id || pending.has(end.toId) || !isComputeShape(editor.getShape(end.toId)))
           continue;
         const sibling = occupied.get(end.toId);
         if (!sibling) continue;
@@ -545,7 +542,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
       for (const id of pending) dirty.add(id);
     }),
     editor.sideEffects.registerAfterChangeHandler("shape", (before, after) => {
-      if (before.type === "sql-text-area" || before.type === "data-source") {
+      if (isComputeShape(before) || before.type === "data-source") {
         const name = String((before.props as { name: string }).name).toLowerCase();
         if (names.get(name) === before.id) names.delete(name);
       }
@@ -561,7 +558,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
       // Native text/drawings can change bounds without explicit dimensions.
       if (after.type === "draw" || after.type === "highlight") dirtyStrokes.add(after.id);
       else if (geometryChanged || !nodeTypes.has(after.type)) index(after);
-      else if (after.type === "sql-text-area" || after.type === "data-source") {
+      else if (isComputeShape(after) || after.type === "data-source") {
         names.set(String((after.props as { name: string }).name).toLowerCase(), after.id);
       }
       if (

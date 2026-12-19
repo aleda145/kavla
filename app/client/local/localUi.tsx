@@ -39,6 +39,7 @@ import {
   Save,
   Sparkles,
 } from "lucide-react";
+import { PythonIcon } from "../../Python/PythonIcon";
 import { AgentLayer } from "../../AgentBlob/AgentOverlay";
 import { useAgentChatLayout } from "../../AgentBlob/AgentChatLayout";
 import { createOrFocusAgentChat } from "../../AgentBlob/agent-chat-store";
@@ -62,6 +63,12 @@ export const localUiOverrides: TLUiOverrides = {
       label: "sql-text-area",
       kbd: "c",
       onSelect: () => editor.setCurrentTool("sql-text-area"),
+    };
+    tools["python-text-area"] = {
+      id: "python-text-area",
+      icon: "sql",
+      label: "Python",
+      onSelect: () => editor.setCurrentTool("python-text-area"),
     };
     tools["data-source"] = {
       id: "data-source",
@@ -431,6 +438,7 @@ function LocalToolbar(props: ComponentProps<typeof DefaultToolbar>) {
   const tools = useTools();
   const sourceSelected = useIsToolSelected(tools["data-source"]);
   const sqlSelected = useIsToolSelected(tools["sql-text-area"]);
+  const pythonSelected = useIsToolSelected(tools["python-text-area"]);
 
   return (
     <DefaultToolbar {...props}>
@@ -440,6 +448,9 @@ function LocalToolbar(props: ComponentProps<typeof DefaultToolbar>) {
         </DataToolButton>
         <DataToolButton tool={tools["sql-text-area"]} selected={sqlSelected} label="Query">
           <FileTerminal size={20} strokeWidth={2} />
+        </DataToolButton>
+        <DataToolButton tool={tools["python-text-area"]} selected={pythonSelected} label="Python">
+          <PythonIcon size={20} />
         </DataToolButton>
         <div className="kavla-toolbar-divider" aria-hidden="true" />
       </div>

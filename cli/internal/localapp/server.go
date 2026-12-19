@@ -85,6 +85,7 @@ type Server struct {
 	queries          *session.Session
 	queriesMu        sync.RWMutex
 	statsDir         string
+	pythonGate       chan struct{}
 	transientDir     string
 	transientMu      sync.Mutex
 	transientResults map[string]transientResult
@@ -169,6 +170,7 @@ func NewServer(document *Document, assets fs.FS, sources map[string]kavlaconfig.
 		runtimeID:         uuid.NewString(),
 		assets:            assets,
 		verbose:           verbose,
+		pythonGate:        make(chan struct{}, 1),
 		transientDir:      transientDir,
 		statsDir:          filepath.Join(filepath.Dir(configPath), "duckdb-stats"),
 		transientResults:  make(map[string]transientResult),
@@ -416,6 +418,10 @@ func (s *Server) Close(ctx context.Context) error {
 
 func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/session/python", s.handlePythonEnvironment)
+	mux.HandleFunc("PUT /api/session/python", s.sameOriginMutation(s.handlePythonEnvironment))
+	mux.HandleFunc("POST /api/session/python/analyze", s.sameOriginMutation(s.handlePythonAnalyze))
+	mux.HandleFunc("POST /api/session/python/run", s.sameOriginMutation(s.handlePythonRun))
 	mux.HandleFunc("POST /api/session/uploads", s.sameOriginMutation(s.handleUpload))
 	mux.HandleFunc("DELETE /api/session/uploads/{id}", s.sameOriginMutation(s.handleDeleteUpload))
 	mux.HandleFunc("POST /api/session/compute", s.sameOriginMutation(s.handleCompute))
