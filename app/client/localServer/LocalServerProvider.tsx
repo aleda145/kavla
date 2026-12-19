@@ -202,8 +202,9 @@ export function LocalServerProvider({ children }: { children: ReactNode }) {
   );
 
   const getQueryResultPage = useCallback<LocalServerContextType["getQueryResultPage"]>(
-    async ({ shapeId, offset, limit, signal }) => {
+    async ({ shapeId, offset, limit, signal, orderBy }) => {
       const query = new URLSearchParams({ offset: String(offset), limit: String(limit) });
+      if (orderBy) query.set("orderBy", String(orderBy));
       const response = await sessionFetch(
         `/api/session/queries/${encodeURIComponent(shapeId)}/rows?${query.toString()}`,
         {

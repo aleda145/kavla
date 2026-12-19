@@ -1,4 +1,5 @@
-import { isSQLShape } from "../QueryNode/types.ts";
+import { renamePythonKnob } from "../Python/dependencies";
+import { isPythonShape, isSQLShape } from "../QueryNode/types.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from "react";
 import {
   AlertCircle,
@@ -254,6 +255,12 @@ function Knob({ shape, editor }: { shape: KnobShape; editor: Editor }) {
     if (disabled || nextName === name) return;
     editor.run(() => {
       for (const query of editor.getCurrentPageShapes()) {
+        if (isPythonShape(query)) {
+          const text = renamePythonKnob(editor, query, shape.id, nextName);
+          if (text !== query.props.text)
+            editor.updateShape({ id: query.id, type: "query-node", props: { text, isDirty: true } });
+          continue;
+        }
         if (!isSQLShape(query)) continue;
         const sqlQuery = query as SQLTextAreaShape;
         const text = mapKnobParameters(

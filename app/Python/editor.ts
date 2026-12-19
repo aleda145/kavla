@@ -66,7 +66,9 @@ export function pythonExtensions(
   const locals = pythonLocals(registry, id);
   const inputs = Array.from(sources.values());
   const tables = inputs.filter((input) => !input.variable);
-  const variables = inputs.flatMap((input) => (input.variable ? [input.variable] : []));
+  const variables = inputs.flatMap(({ variable, type }) =>
+    variable && (type !== "knob" || pythonReference(variable.name) === variable.name) ? [variable] : []
+  );
   const upstream = new Set(upstreamNames);
   function analyze(state: EditorState) {
     const tree = syntaxTree(state);
@@ -107,7 +109,9 @@ export function pythonExtensions(
     if (column) {
       const values =
         column[2] === "shapes"
-          ? tables.map(({ tableName }) => ({ name: tableName, type: "DataFrame" }))
+          ? inputs
+              .filter((input) => !input.variable || input.type === "knob")
+              .map(({ tableName, variable }) => ({ name: tableName, type: variable ? "Knob" : "DataFrame" }))
           : ownerInput(column)?.columns;
       if (!values?.length) return null;
       return {
@@ -135,15 +139,20 @@ export function pythonExtensions(
     if (!context.explicit && word.from === context.pos) return null;
     return {
       from: word.from,
-      options: inputs.map(({ tableName, columns, variable }) => ({
+      options: inputs.map(({ tableName, columns, variable, type }) => ({
         label: variable?.name ?? tableName,
-        apply: variable?.name ?? pythonReference(tableName),
+        apply: type === "knob" ? pythonReference(tableName) : (variable?.name ?? pythonReference(tableName)),
         type: "variable",
         boost: upstream.has(tableName) ? 95 : 65,
-        detail: variable ? pythonTypeLabel(variable.type) + " · " + tableName : "DataFrame",
-        info: variable
-          ? "Returned by " + tableName
-          : columns.map(({ name, type }) => name + " · " + type).join("\n") || "Canvas input",
+        detail: variable
+          ? pythonTypeLabel(variable.type) + " · " + (type === "knob" ? "Knob" : tableName)
+          : "DataFrame",
+        info:
+          type === "knob"
+            ? "Canvas knob"
+            : variable
+              ? "Returned by " + tableName
+              : columns.map(({ name, type }) => name + " · " + type).join("\n") || "Canvas input",
       })),
     };
   };

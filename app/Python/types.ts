@@ -66,7 +66,7 @@ export function isPythonAttribute(name: string) {
 }
 
 export function pythonReference(name: string) {
-  return /^[a-z_]\w*$/.test(name) && !name.startsWith("__") && !reserved.has(name)
+  return /^[A-Za-z_]\w*$/.test(name) && !name.startsWith("__") && !reserved.has(name)
     ? name
     : `shapes[${JSON.stringify(name)}]`;
 }

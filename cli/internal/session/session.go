@@ -318,7 +318,7 @@ func (s *Session) RunQuery(parent context.Context, client Client, req runner.Que
 	var schema []ResultColumn
 	var rowCount int64
 	if sendPage != nil {
-		page, err := s.engine.QueryResultPage(queryCtx, req.ShapeId, 0, FirstPageSize)
+		page, err := s.engine.QueryResultPage(queryCtx, req.ShapeId, 0, FirstPageSize, 0)
 		if err != nil {
 			return nil, err
 		}
@@ -387,10 +387,14 @@ func (s *Session) RunQuery(parent context.Context, client Client, req runner.Que
 }
 
 func (s *Session) QueryResultPage(ctx context.Context, shapeID string, offset, limit int) (array.RecordReader, error) {
-	return s.engine.QueryResultPage(ctx, shapeID, offset, limit)
+	return s.engine.QueryResultPage(ctx, shapeID, offset, limit, 0)
 }
 
-func (s *Session) ExportQueryResult(ctx context.Context, shapeID, format, outputPath string) (QueryResultMetadata, error) {
+func (s *Session) OrderedQueryResultPage(ctx context.Context, shapeID string, offset, limit, orderBy int) (array.RecordReader, error) {
+	return s.engine.QueryResultPage(ctx, shapeID, offset, limit, orderBy)
+}
+
+func (s *Session) ExportQueryResult(ctx context.Context, shapeID, format, outputPath string, orderBy int) (QueryResultMetadata, error) {
 	if strings.TrimSpace(shapeID) == "" {
 		return QueryResultMetadata{}, fmt.Errorf("shape id is required")
 	}
@@ -401,7 +405,7 @@ func (s *Session) ExportQueryResult(ctx context.Context, shapeID, format, output
 	if !ok {
 		return QueryResultMetadata{}, fmt.Errorf("query result is not loaded")
 	}
-	if err := s.engine.ExportResult(ctx, shapeID, format, outputPath); err != nil {
+	if err := s.engine.ExportResult(ctx, shapeID, format, outputPath, orderBy); err != nil {
 		return QueryResultMetadata{}, err
 	}
 	return metadata, nil

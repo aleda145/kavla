@@ -35,6 +35,21 @@ Use **Chain** to add a step that reads the current node's output. Kavla creates 
 
 The result is 20 for shop a and 4 for shop b. You can also join `adjusted` with another query or source, chart it directly, or use it as an input to another Python node.
 
+## Use a knob in Python
+
+Add a numeric knob named `minimum_amount` and use its name directly in a Python query. With the `orders` example above, a threshold of 10 keeps both orders from shop a.
+
+```python
+filtered = orders[orders.amount >= minimum_amount]
+return filtered
+```
+
+Changing the knob reruns the affected queries in dependency order. A knob used inside an upstream SQL input works too. Quick edits are batched. If a node is already running, Kavla lets it finish and then runs with the latest input.
+
+- Use the exact name on the page. For a reserved name, use `shapes["name"]`. A local assignment can shadow a knob.
+- Numeric controls supply numbers, boolean controls supply `True` or `False`, and text and category controls supply strings. A category set to **All** supplies `None`, so check `if region is not None` before applying an optional filter.
+- Date and timestamp controls supply Python `date` or `datetime` values. A timestamp with a time zone uses UTC.
+
 ## Share Python values
 
 Run a node named `settings` with this code.
@@ -67,7 +82,7 @@ After a successful run, hover over a highlighted name in the Python editor, even
 
 - Hover over a scalar to read its value, or a function to see its parameters.
 - Hover over a Series, NumPy array or list to inspect its distribution. Move across a histogram for bin ranges and counts. Small sets of values and categories show frequencies.
-- Hover over a DataFrame and click a column name to see its distribution, or hover directly over a column such as `df["amount"]`. The table preview covers up to 32 columns.
+- Hover over a DataFrame and then a column to open its distribution alongside the table. You can also hover directly over `df["amount"]`. Hover over dictionary keys to follow nested values. Each level shows up to 32 columns or keys, within the preview budget.
 - A preview describes the value at the end of the last successful run. If a name was reassigned, every occurrence shows its final value. Private variables stay local to their node.
 
 Kavla summarizes up to 1,024 values per distribution within a shared budget per run. A **Sample** label means that counts, ranges and other statistics describe the sample. Empty and missing values are identified separately. Hovering never executes code or queries a database. Previews stay in memory and disappear when the run becomes stale. Rerun after reopening the canvas to restore them.
@@ -95,7 +110,7 @@ Before a managed environment exists, ty uses pandas stubs. After the first run o
 - Running a script evaluates its referenced SQL inputs, including their upstream SQL and current knob values. This can query remote databases. Each input is loaded in full into memory, including any sampling you selected on the source. Filter or aggregate in SQL first for large inputs.
 - Each run starts with fresh local variables. Import any libraries you need. Use unique column names. Named index levels such as group keys become columns when the name is available. To keep an unnamed index, use `reset_index()`.
 - Use **Stop** to interrupt a run. Errors show the Python line when available. A failed rerun keeps the previous successful table.
-- After changing an input, run stale Python nodes in order, then rerun the downstream SQL. Opening a document or refreshing a chart never runs Python automatically.
+- Running a downstream SQL or Python node refreshes stale Python inputs first. Opening a table or creating a chart from an edited Python node can also run it. Simply opening the document does not run scripts.
 
 ## How results reach the canvas
 
@@ -105,6 +120,8 @@ DuckDB stores each returned DataFrame as a table in a temporary database for thi
 
 Restarting either the Python kernel or the DuckDB worker keeps these tables available in the current session. Closing the document discards the temporary database.
 
+Click a column header on a Python result to sort descending. Click again for ascending order and a third time to clear the sort. DuckDB sorts the whole result before paging. Copies and downloads use this order. The Python script, the published DataFrame and downstream queries keep their original order.
+
 ## Python kernel
 
 Hover over the Python icon in the top right to see activity, row counts and run times. Click the icon to keep the panel open. Select a query in the panel to jump to it on the canvas.
@@ -113,11 +130,11 @@ The first run starts a Python process for the document. Later runs reuse it, so 
 
 Library settings such as `pd.options` and changes to imported modules can carry over between nodes. To clear that state, click the Python icon next to DuckDB in the top right and choose **Packages & kernel → Restart kernel**. Existing result tables stay available to SQL. The next run starts a new kernel.
 
-Kavla also releases the kernel after five minutes of Python inactivity, when the document session closes, when you install packages, or when you stop an executing Python script. After a restart, timeout or crash, rerun the nodes that supplied any Python values you need. Kavla never retries scripts automatically.
+Kavla also releases the kernel after five minutes of Python inactivity, when the document session closes, when you install packages, or when you stop an executing Python script. When a Python query needs a returned value that has left the kernel, Kavla runs its producer again. A failed script is not retried within the same batch.
 
 ## Local setup
 
-Python runs with the local CLI user's access to files, environment variables, and the network. Only run code and install packages you trust. Use a local connection to Kavla via localhost or a loopback address.
+Python runs with the local CLI user's access to files, environment variables, and the network. Changing a knob or running a downstream query can execute Python. Review unfamiliar scripts before interacting with a shared canvas. Only install packages you trust. Use a local connection to Kavla via localhost or a loopback address.
 
 Make `uv` available to the Kavla CLI. On first run, Kavla uses it to set up Python 3.13, pandas, NumPy, and PyArrow. The first setup may need internet access. **Packages & kernel** manages the environment shared by all Python nodes in that document. Enter one package per line, for example `scipy>=1.14`. Packages must be available as wheels.
 

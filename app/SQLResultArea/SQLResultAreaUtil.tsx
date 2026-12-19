@@ -21,7 +21,7 @@ import { SQLResultTableProps } from "./sql-result-table-props";
 import { SQLResultTableMigrations } from "./sql-result-table-migrations";
 import { SQLResultTableShape } from "./sql-result-table-types";
 import { useMemo, useRef, useEffect, useState, useCallback } from "react";
-import { isSQLShape, isQueryNode, type QueryNodeShape } from "../QueryNode/types";
+import { isSQLShape, isPythonShape, isQueryNode, resultLanguage, type QueryNodeShape } from "../QueryNode/types";
 import { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
 import { useTable } from "@tanstack/react-table";
 import { useVirtualizer } from "@tanstack/react-virtual";
@@ -39,7 +39,7 @@ import { getRestoredRemoteQueryMetadata, restoreRemoteQueryView } from "../SQLTe
 import { getBriefErrorMessage } from "../util/error-message";
 import { confirmLargeTableDownload, estimateTableDownloadBytesFromRows } from "../util/largeTableDownload";
 import { requestSQLShapeRun } from "../SQLTextArea/sqlShapeRun";
-import { getSQLResultSort, toggleSQLResultSort } from "./sql-result-sorting";
+import { getSQLResultSort, toggleSQLResultSort, type SQLResultSort } from "./sql-result-sorting";
 import { SQL_RESULT_BUTTON_CLASS } from "./sql-result-area-styles";
 import "./CopyResultDialog.css";
 
@@ -185,6 +185,26 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
       [sourceShapeId]
     );
 
+    // Sort only this table's view. The published DataFrame remains unchanged.
+    const pythonSort = useMemo<SQLResultSort | null>(() => {
+      const sort = shape.meta.pythonSort;
+      if (!sourceShape || resultLanguage(sourceShape) !== "python" || !sort || typeof sort !== "object") return null;
+      if (
+        !("columnName" in sort) ||
+        typeof sort.columnName !== "string" ||
+        !("direction" in sort) ||
+        (sort.direction !== "desc" && sort.direction !== "asc")
+      )
+        return null;
+      if (!sourceShape.props.outputSchema?.some((col) => col.name === sort.columnName)) return null;
+      return { columnName: sort.columnName, direction: sort.direction };
+    }, [shape.meta.pythonSort, sourceShape?.props.outputSchema, sourceShape?.props.lastRunStats]);
+    const orderBy =
+      pythonSort && sourceShape?.props.outputSchema
+        ? (sourceShape.props.outputSchema.findIndex((col) => col.name === pythonSort.columnName) + 1) *
+          (pythonSort.direction === "desc" ? -1 : 1)
+        : undefined;
+
     const firstPage = useValue(
       "query first page",
       () => (sourceShapeId ? queryFirstPages.get().get(sourceShapeId) : undefined),
@@ -231,6 +251,7 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
           {
             const pageRequest = {
               shapeId: sourceShape.id,
+              orderBy,
               offset: pageIndex * TABLE_PAGE_SIZE,
               limit: TABLE_PAGE_SIZE,
               signal,
@@ -294,6 +315,7 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
         sourceShape?.props.lastRunStats?.runnerName,
         sourceShape?.id,
         pageIndex,
+        orderBy,
         serverRevision,
         getQueryResultPage,
         runRemoteQuery,
@@ -321,14 +343,34 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
 
     const columnNames = useMemo(() => columns.map((column) => String(column.accessorKey)), [columns]);
     const sorting = useMemo(
-      () => getSQLResultSort(isSQLShape(sourceShape) ? sourceShape.props.text : "", columnNames),
-      [sourceShape?.props.language, sourceShape?.props.text, columnNames]
+      () => (isSQLShape(sourceShape) ? getSQLResultSort(sourceShape.props.text, columnNames) : pythonSort),
+      [sourceShape?.props.language, sourceShape?.props.text, columnNames, pythonSort]
     );
 
     const handleSortColumn = async (columnName: string) => {
       if (!sourceShapeId || sortInFlight.current) return;
       const upstream = this.editor.getShape<QueryNodeShape>(sourceShapeId as TLShapeId);
-      if (!isSQLShape(upstream) || upstream.props.isRunning || upstream.props.isDirty || upstream.props.error) return;
+      if (
+        !upstream ||
+        upstream.props.isRunning ||
+        upstream.props.isDirty ||
+        upstream.props.stale ||
+        upstream.props.error
+      )
+        return;
+      if (isPythonShape(upstream)) {
+        const direction =
+          pythonSort?.columnName !== columnName ? "desc" : pythonSort.direction === "desc" ? "asc" : null;
+        this.editor.updateShape({
+          id: shape.id,
+          type: shape.type,
+          meta: { pythonSort: direction ? { columnName, direction } : null },
+        });
+        setFocusedCell(null);
+        setPageIndex(0);
+        if (parentRef.current) parentRef.current.scrollTop = 0;
+        return;
+      }
 
       sortInFlight.current = true;
       setIsSorting(true);
@@ -585,7 +627,7 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
       try {
         const loadText = async () => {
           if (limit !== undefined) {
-            const page = await getQueryResultPage({ shapeId: sourceShape.id, offset: 0, limit });
+            const page = await getQueryResultPage({ shapeId: sourceShape.id, offset: 0, limit, orderBy });
             const schema =
               getRestoredRemoteQueryMetadata(sourceShape.id)?.schema ?? sourceShape.props.outputSchema ?? [];
             const header = schema.map((column) => escapeClipboardCell(column.name)).join("\t");
@@ -598,6 +640,7 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
           }
 
           const download = await prepareQueryResultDownload({
+            orderBy,
             shapeId: sourceShape.id,
             format: "tsv",
             fileName: sourceShape.props.name,
@@ -662,6 +705,7 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
       {
         const prepareDownload = () =>
           prepareQueryResultDownload({
+            orderBy,
             shapeId: sourceShape.id,
             format,
             fileName: outputBaseName,
@@ -743,7 +787,7 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
             isLoadingData={isLoadingData}
             isQueryDirty={Boolean(sourceShape?.props.isDirty || sourceShape?.props.stale)}
             isSortingDisabled={
-              !isSQLShape(sourceShape) ||
+              !sourceShape ||
               sourceShape.props.stale ||
               isSorting ||
               sourceShape.props.isRunning ||

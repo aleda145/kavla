@@ -3,9 +3,10 @@ import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { connectShapes, setShapeUpstreamConnections } from "../util/shapeConnections";
 import { ensureResultTable } from "../QueryNode/resultShapes";
 import { QueryFrame } from "../QueryNode/QueryFrame";
-import { isSQLShape } from "../QueryNode/types";
+import { refreshPythonInputs } from "../Python/execution";
+import { isPythonShape, isSQLShape } from "../QueryNode/types";
 import { useData } from "../client/useLocalServer";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { validateBackendQuery } from "../client/backendCompute";
 import {
   type EditorValidationIssue,
@@ -47,6 +48,7 @@ export const SQLQuery = track(function SQLQuery({ shape }: { shape: SQLTextAreaS
   const bizMode = useBizMode(editor, shape.id);
   const { addToast } = useToasts();
   const { runRemoteQuery, cancelRemoteQuery } = useData();
+  const preparingInputs = useRef<AbortController | null>(null);
   const [isRemoteRunning, setIsRemoteRunning] = useState(false);
 
   useEffect(() => {
@@ -91,6 +93,15 @@ export const SQLQuery = track(function SQLQuery({ shape }: { shape: SQLTextAreaS
 
       const { orderedDependencies } = getOrderedDependencies(sql);
       const execution = describeQueryExecution(orderedDependencies);
+      // A run can refresh the input. Validation must never execute user code.
+      if (
+        orderedDependencies.some(
+          (input) =>
+            isPythonShape(input) &&
+            (input.props.isRunning || input.props.isDirty || input.props.stale || !input.meta.nativeQueryRevision)
+        )
+      )
+        return null;
       const missingSource = getMissingSourceMessage(orderedDependencies);
       if (missingSource) return issueFromMessage(missingSource);
       // Native remote queries retain syntax-only validation; preparing them can contact a paid source.
@@ -113,6 +124,29 @@ export const SQLQuery = track(function SQLQuery({ shape }: { shape: SQLTextAreaS
     clearRestoredRemoteQueryMetadata(shape.id);
     ensureQueryKnobs(editor, shape, sqlText);
 
+    const inputs = getOrderedDependencies(sqlText).orderedDependencies;
+    if (inputs.some(isPythonShape)) {
+      const controller = new AbortController();
+      preparingInputs.current = controller;
+      update({ isRunning: true, queryStartTime: startTime, runnerName: "Preparing inputs", error: null });
+      try {
+        await refreshPythonInputs(editor, inputs, controller.signal);
+        const latest = editor.getShape(shape.id);
+        if (!isSQLShape(latest) || latest.props.text !== sqlText)
+          throw new Error("The query changed while preparing inputs. Run it again.");
+      } catch (error) {
+        const message = controller.signal.aborted
+          ? "Query cancelled"
+          : error instanceof Error
+            ? error.message
+            : String(error);
+        update({ error: controller.signal.aborted ? null : message, isDirty: true });
+        return { success: false, error: message };
+      } finally {
+        preparingInputs.current = null;
+        update({ isRunning: false, queryStartTime: null, runnerName: null });
+      }
+    }
     const dagWalk = walkSQLDag(editor, sqlText, shape.id);
     if (!dagWalk.ok) {
       update({ error: dagWalk.error.message, isDirty: true });
@@ -232,6 +266,7 @@ export const SQLQuery = track(function SQLQuery({ shape }: { shape: SQLTextAreaS
 
   const handleCancel = () => {
     if (!editor.getShape<SQLTextAreaShape>(shape.id)?.props.isRunning) return;
+    preparingInputs.current?.abort();
     cancelRemoteQuery(shape.id, shape.props.name);
   };
 

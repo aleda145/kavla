@@ -93,8 +93,8 @@ export function connectShapes(editor: Editor, upstreamShapeId: TLShapeId, downst
   }
   if (upstreamShape.type === "chart-shape" && !isSQLShape(downstreamShape))
     throw new Error("Chart selections connect to SQL queries.");
-  if (downstreamShape.type === "knob" || (upstreamShape.type === "knob" && !isSQLShape(downstreamShape))) {
-    throw new Error("Knobs can only connect to SQL queries, as inputs.");
+  if (downstreamShape.type === "knob" || (upstreamShape.type === "knob" && !isQueryNode(downstreamShape))) {
+    throw new Error("Knobs can only connect to queries, as inputs.");
   }
 
   editor.run(() => {

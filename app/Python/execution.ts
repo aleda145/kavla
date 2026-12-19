@@ -2,6 +2,7 @@ import { atom, type Editor, type TLShape, type TLShapeId } from "tldraw";
 import { backendRequest, backendRevision, withBackendActivity } from "../client/backendCompute";
 import { setQueryFirstPage } from "../client/localServer/queryFirstPage";
 import { prepareRemoteQuery } from "../client/queryEstimate";
+import { pythonKnob } from "./knobs";
 import { getSQLKnobs } from "../Knob/knobSQL";
 import type { KnobShape } from "../Knob/knob-types";
 import type { ChartShape } from "../Chart/chart-shape-types";
@@ -26,6 +27,7 @@ export interface PythonConfig {
 
 interface Analysis {
   dependencies: string[];
+  liveVersions?: string[];
   environment: string;
   error?: string;
   line?: number;
@@ -85,12 +87,18 @@ function isTable(shape: TLShape): shape is SQLDependencyShape {
 }
 
 function pageInputs(editor: Editor, id: TLShapeId) {
-  const sources = new Map<string, { shape: SQLDependencyShape; variable: boolean } | null>();
-  function add(name: string, shape: SQLDependencyShape, variable: boolean) {
+  const sources = new Map<string, { shape: SQLDependencyShape | KnobShape; variable: boolean } | null>();
+  function add(name: string, shape: SQLDependencyShape | KnobShape, variable: boolean) {
     // A conflicting name can appear after a paste or a tab switch.
     sources.set(name, sources.has(name) ? null : { shape, variable });
   }
-  for (const shape of sqlPageShapes(editor).filter(isTable)) {
+  for (const shape of sqlPageShapes(editor)) {
+    if (shape.type === "knob") {
+      const knob = shape as KnobShape;
+      add(knob.props.name, knob, false);
+      continue;
+    }
+    if (!isTable(shape)) continue;
     if (shape.id === id) continue;
     if (!isPythonShape(shape) || !pythonWithoutTable(shape)) add(shape.props.name, shape, false);
     if (isPythonShape(shape)) {
@@ -106,6 +114,7 @@ function prepareInputs(editor: Editor, id: TLShapeId, names: string[]) {
   const direct = new Set<TLShapeId>();
   const revisions = new Map<TLShapeId, string>();
   const variables: Record<string, { id: TLShapeId; owner: string; version: string }> = Object.create(null);
+  const knobs: Record<string, ReturnType<typeof pythonKnob>> = Object.create(null);
   const inputs = [];
 
   function track(dependency: SQLDependencyShape, name: string) {
@@ -133,6 +142,12 @@ function prepareInputs(editor: Editor, id: TLShapeId, names: string[]) {
     if (source === null) throw new Error(`Multiple nodes publish "${name}". Rename one of them first.`);
     if (!source) throw new Error(`Input "${name}" was renamed or removed. Check the Python code.`);
     direct.add(source.shape.id);
+    if (source.shape.type === "knob") {
+      inputIds.add(source.shape.id);
+      knobs[name] = pythonKnob(source.shape);
+      if (knobs[name].value === undefined) throw new Error(`Choose a value for knob ${name}.`);
+      continue;
+    }
     if (source.variable && isPythonShape(source.shape)) {
       const owner = source.shape;
       track(owner, name);
@@ -159,10 +174,44 @@ function prepareInputs(editor: Editor, id: TLShapeId, names: string[]) {
       ...prepareRemoteQuery({ sql, sourceName, sourceType, sourceNative: sourceNativePreview }),
     });
   }
-  return { inputs, variables, direct: [...direct], inputIds: [...inputIds], revisions: [...revisions] };
+  return { inputs, variables, knobs, direct: [...direct], inputIds: [...inputIds], revisions: [...revisions] };
 }
 
-export async function runPython(editor: Editor, id: TLShapeId) {
+// SQL is expanded inline, while Python must publish a current snapshot first.
+// Re-read each producer after earlier runs, since branches can share ancestors.
+export async function refreshPythonInputs(
+  editor: Editor,
+  dependencies: SQLDependencyShape[],
+  signal: AbortSignal,
+  restore = new Set<TLShapeId>()
+) {
+  for (const dependency of dependencies) {
+    if (!isPythonShape(dependency)) continue;
+    signal.throwIfAborted();
+    const node = editor.getShape(dependency.id);
+    if (!isPythonShape(node)) throw new Error("A Python input changed during the run.");
+    const { name, isRunning, isDirty, stale, error } = node.props;
+    if (isRunning) throw new Error(`Python input "${name}" is already running. Check for a dependency cycle.`);
+    const missingExports =
+      restore.has(node.id) && node.meta.pythonExportVersion === dependency.meta.pythonExportVersion;
+    if (!isDirty && !stale && !error && node.meta.nativeQueryRevision && !missingExports) continue;
+    await runPython(editor, node.id, signal);
+    signal.throwIfAborted();
+    const latest = editor.getShape(node.id);
+    if (
+      !isPythonShape(latest) ||
+      latest.props.error ||
+      latest.props.stale ||
+      latest.props.isDirty ||
+      !latest.meta.nativeQueryRevision
+    )
+      throw new Error(
+        `Could not refresh Python input "${name}". ${(isPythonShape(latest) && latest.props.error) || "Check the upstream node."}`
+      );
+  }
+}
+
+export async function runPython(editor: Editor, id: TLShapeId, parentSignal?: AbortSignal, scheduled = false) {
   const shape = editor.getShape<PythonShape>(id);
   if (!isPythonShape(shape) || editor.getIsReadonly() || editor.isShapeOrAncestorLocked(id) || shape.props.isRunning)
     return;
@@ -170,7 +219,7 @@ export async function runPython(editor: Editor, id: TLShapeId) {
   if (!active) runs.set(editor, (active = new Map()));
   if (active.has(id)) return;
   const controller = new AbortController();
-  const { signal } = controller;
+  const signal = parentSignal ? AbortSignal.any([controller.signal, parentSignal]) : controller.signal;
   active.set(id, controller);
   const revision = backendRevision.get();
   const started = Date.now();
@@ -210,6 +259,34 @@ export async function runPython(editor: Editor, id: TLShapeId) {
       output.set({ output: "", line: analysis.line ?? 0 });
       throw new Error(analysis.error);
     }
+    const analyzed = current();
+    if (!analyzed || analyzed.props.text !== code || analyzed.props.name !== name)
+      throw new Error("This node changed. Run it again.");
+    // Scheduled batches already ran affected producers. A clean variable
+    // producer can still need restoring after the kernel's idle timeout.
+    const sources = pageInputs(editor, id);
+    const restore = new Set<TLShapeId>();
+    const dependencies = analysis.dependencies.flatMap((name): SQLDependencyShape[] => {
+      const source = sources.get(name);
+      const input = source?.shape;
+      if (isPythonShape(input)) {
+        const version = input.meta.pythonExportVersion;
+        if (
+          source?.variable &&
+          (typeof version !== "string" || (analysis.liveVersions && !analysis.liveVersions.includes(version)))
+        ) {
+          restore.add(input.id);
+        }
+        if (scheduled && (!restore.has(input.id) || input.props.error || input.props.stale || input.props.isDirty))
+          return [];
+        return [input];
+      }
+      if (!scheduled && isSQLShape(input))
+        return getOrderedDependenciesForSQL(editor, input.props.text, input.id).orderedDependencies;
+      return [];
+    });
+    await refreshPythonInputs(editor, dependencies, signal, restore);
+    signal.throwIfAborted();
     const before = current();
     if (!before) return;
     if (before.props.text !== code || before.props.name !== name) throw new Error("This node changed. Run it again.");
@@ -222,6 +299,7 @@ export async function runPython(editor: Editor, id: TLShapeId) {
       code,
       inputs: plan.inputs,
       variables: plan.variables,
+      knobs: plan.knobs,
       occupied: [...pageInputs(editor, id).keys()],
       environment: analysis.environment,
     });

@@ -1,4 +1,4 @@
-"""Document kernel. Only explicit run requests execute canvas code."""
+"""Document kernel. Only run requests execute canvas code."""
 import ast
 import builtins
 import dis
@@ -425,6 +425,16 @@ def run(request, namespace):
             raise ValueError(f'Run Python node "{source["owner"]}" again to restore "{name}" in this kernel.')
         namespace[name] = injected[name] = values[name]
     frames = namespace["shapes"]
+    for name, knob in (request.get("knobs") or {}).items():
+        import datetime
+        value = knob["value"]
+        if knob["type"] == "date":
+            value = datetime.date.fromisoformat(value)
+        elif knob["type"] == "datetime":
+            value = datetime.datetime.fromisoformat(value)
+        frames[name] = value
+        if is_variable(name):
+            namespace[name] = value
     for name, path in request["inputs"].items():
         # Arrow-backed columns keep nullable 64-bit integers and decimals exact.
         frames[name] = read_input(request, name, path)
@@ -495,7 +505,11 @@ def execute(request):
     keep_globals = False
     try:
         if request["mode"] == "analyze":
-            return {"dependencies": dependencies(request["code"], request["names"])}
+            names = dependencies(request["code"], request["names"])
+            # A kernel may have expired while DuckDB still has its tables.
+            # Report versions only, never serialize the shared Python objects.
+            live = [version for version, values in published.values() if values.keys() & set(names)]
+            return {"dependencies": names, "liveVersions": live}
         response = run(request, namespace)
         # A returned function or class may still need private globals.
         keep_globals = bool(response["exports"])

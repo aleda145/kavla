@@ -1,4 +1,4 @@
-import { isPythonShape, isSQLShape } from "../QueryNode/types.ts";
+import { isPythonShape, isSQLShape, type QueryNodeShape } from "../QueryNode/types.ts";
 import type { Editor, RecordsDiff, TLRecord, TLShapeId } from "tldraw";
 import type { LocalServerContextType } from "../client/localServer/types";
 import type { PythonShape } from "../Python/types";
@@ -26,6 +26,7 @@ export function createKnobRuntime(
 ) {
   let disposed = false;
   let knobsChanged = false;
+  const editedKnobs = new Set<string>();
   const signatures = new Map<TLShapeId, string>();
   const inferences = new Map<TLShapeId, { key: string; controller: AbortController }>();
   const inferred = new Map<TLShapeId, string>();
@@ -196,6 +197,10 @@ export function createKnobRuntime(
           a.props.categoryType !== b.props.categoryType ||
           a.props.temporalType !== b.props.temporalType
         ) {
+          // Initial column inference can populate a slider while a canvas opens.
+          // Only an actual control edit should start a local Python script.
+          if (!(a.props.inferenceStatus === "loading" && b.props.inferenceStatus === "ready"))
+            editedKnobs.add(b.props.name.toUpperCase());
           knobsChanged = true;
           relevant = true;
         }
@@ -229,25 +234,36 @@ export function createKnobRuntime(
       if (isPythonShape(before) && isPythonShape(after)) {
         const a = before as PythonShape;
         const b = after as PythonShape;
-        if (a.props.name !== b.props.name || a.meta.nativeQueryRevision !== b.meta.nativeQueryRevision) relevant = true;
+        if (
+          a.props.name !== b.props.name ||
+          a.props.text !== b.props.text ||
+          a.meta.nativeQueryRevision !== b.meta.nativeQueryRevision
+        )
+          relevant = true;
       }
       if (after.type === "data-source") relevant = true;
     }
     if (relevant) schedule();
   }
 
-  function reconcile(queries: SQLTextAreaShape[]) {
+  function reconcile(queries: QueryNodeShape[]) {
     const rerun = knobsChanged;
+    const edits = new Set(editedKnobs);
+    editedKnobs.clear();
     knobsChanged = false;
     const knobs = sqlPageShapes(editor).filter((shape): shape is KnobShape => shape.type === "knob");
     const queryIds = new Set(queries.map((query) => query.id));
-    inferOptions(knobs, queries);
+    inferOptions(knobs, queries.filter(isSQLShape));
     for (const id of signatures.keys()) {
       if (!queryIds.has(id)) signatures.delete(id);
     }
 
-    return function knobInputsChanged(query: SQLTextAreaShape, orderedDependencies: SQLDependencyShape[]) {
-      const directKnobs = getSQLKnobs(editor, query.props.text);
+    return function knobInputsChanged(
+      query: QueryNodeShape,
+      orderedDependencies: SQLDependencyShape[],
+      pythonKnobs?: KnobShape[]
+    ) {
+      const directKnobs = pythonKnobs ?? getSQLKnobs(editor, query.props.text);
       const directIds = new Set(directKnobs.map((knob) => knob.id));
       editor.run(
         () => {
@@ -261,11 +277,12 @@ export function createKnobRuntime(
         { history: "ignore" }
       );
       const names = [
-        ...new Set(
-          [query, ...orderedDependencies].flatMap((dependency) =>
+        ...new Set([
+          ...directKnobs.map((knob) => knob.props.name.toUpperCase()),
+          ...[query, ...orderedDependencies].flatMap((dependency) =>
             isSQLShape(dependency) ? getKnobNames(dependency.props.text) : []
-          )
-        ),
+          ),
+        ]),
       ].sort();
       const signature = JSON.stringify(
         names.map((name) => [
@@ -286,11 +303,12 @@ export function createKnobRuntime(
       );
       const previous = signatures.get(query.id);
       signatures.set(query.id, signature);
+      if (isPythonShape(query) && !names.some((name) => edits.has(name))) return false;
       return rerun && previous !== undefined && previous !== signature;
     };
   }
 
-  function waitingForKnobs(query: SQLTextAreaShape, dependencies: SQLDependencyShape[]) {
+  function waitingForKnobs(query: QueryNodeShape, dependencies: SQLDependencyShape[]) {
     return [query, ...dependencies].some(
       (dependency) =>
         creationTimers.has(dependency.id) ||
@@ -323,5 +341,12 @@ export function createKnobRuntime(
     for (const request of inferences.values()) request.controller.abort();
   }
 
-  return { onChange, reconcile, waitingForKnobs, dispose, hasPendingChanges: () => knobsChanged };
+  return {
+    onChange,
+    reconcile,
+    waitingForKnobs,
+    dispose,
+    hasPendingChanges: () => knobsChanged,
+    hasEdits: () => editedKnobs.size > 0,
+  };
 }

@@ -575,7 +575,21 @@ func resultSchema(ctx context.Context, conn interface {
 	return columns, rows.Err()
 }
 
-func (e *Engine) QueryResultPage(ctx context.Context, resultID string, offset, limit int) (array.RecordReader, error) {
+// Signed one-based column position. Zero keeps the published order. Break ties
+// by input position so equal keys stay on the same page across requests.
+func resultOrder(orderBy int) string {
+	if orderBy == 0 {
+		return ""
+	}
+	direction := "ASC"
+	if orderBy < 0 {
+		direction = "DESC"
+		orderBy = -orderBy
+	}
+	return fmt.Sprintf(" ORDER BY %d %s, row_number() OVER ()", orderBy, direction)
+}
+
+func (e *Engine) QueryResultPage(ctx context.Context, resultID string, offset, limit, orderBy int) (array.RecordReader, error) {
 	if offset < 0 {
 		return nil, fmt.Errorf("result offset must not be negative")
 	}
@@ -583,14 +597,14 @@ func (e *Engine) QueryResultPage(ctx context.Context, resultID string, offset, l
 		return nil, fmt.Errorf("result limit must be positive")
 	}
 	return e.Query(ctx, fmt.Sprintf(
-		"SELECT * FROM %s LIMIT %d OFFSET %d",
-		quoteIdentifier(ResultTableName(resultID)),
+		"SELECT * FROM %s%s LIMIT %d OFFSET %d",
+		quoteIdentifier(ResultTableName(resultID)), resultOrder(orderBy),
 		limit,
 		offset,
 	))
 }
 
-func (e *Engine) ExportResult(ctx context.Context, resultID, format, outputPath string) error {
+func (e *Engine) ExportResult(ctx context.Context, resultID, format, outputPath string, orderBy int) error {
 	var copyOptions string
 	switch strings.ToLower(strings.TrimSpace(format)) {
 	case "tsv":
@@ -606,8 +620,8 @@ func (e *Engine) ExportResult(ctx context.Context, resultID, format, outputPath 
 	}
 
 	copySQL := fmt.Sprintf(
-		"COPY (SELECT * FROM %s) TO %s (%s)",
-		quoteIdentifier(ResultTableName(resultID)),
+		"COPY (SELECT * FROM %s%s) TO %s (%s)",
+		quoteIdentifier(ResultTableName(resultID)), resultOrder(orderBy),
 		sqlStringLiteral(outputPath),
 		copyOptions,
 	)

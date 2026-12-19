@@ -36,7 +36,7 @@ export const LazySQLEditor = ({
   onScrollAreaChange,
 }: LazySQLEditorProps) => {
   const editor = useEditor();
-  const registry = useSchemaRegistry();
+  const registry = useSchemaRegistry(language === "python");
 
   const [instance] = useState(() => Symbol());
   const isActive = useValue("Is active canvas code editor", () => activeCodeEditor.get() === instance, [instance]);

@@ -7,6 +7,7 @@ import { sqlPageShapes } from "../SQLTextArea/sqlPageShapes";
 import { ElapsedTime } from "../util/ElapsedTime";
 import { pythonFormatError } from "./formatPython";
 import { pythonEditorError } from "./languageService";
+import { pythonTypeLabel } from "./typeLabels";
 import { PythonIcon } from "./PythonIcon";
 import { pythonExports, pythonWithoutTable } from "./types";
 import { PythonPackages } from "./PythonPackages";
@@ -60,7 +61,7 @@ function PythonRuns({ close }: { close: () => void }) {
             <span className="block truncate font-bold">{node.props.name}</span>
             {pythonExports(node)?.map(({ name, type }) => (
               <span key={name} className="block break-all font-mono text-slate-700">
-                {name} · {type}
+                {name} · {pythonTypeLabel(type)}
                 {!node.meta.pythonExportVersion && " · rerun to restore"}
               </span>
             ))}

@@ -11,7 +11,7 @@ import { VariableCard } from "./VariableCard";
 // Leave a short grace period for crossing the gap between the word and card.
 export function VariableHover({ id, children }: { id: TLShapeId; children: ReactNode }) {
   const editor = useEditor();
-  const registry = useSchemaRegistry();
+  const registry = useSchemaRegistry(true);
   const [anchor, setAnchor] = useState<HTMLElement | null>(null);
   const popup = useRef<HTMLDivElement>(null);
   const timer = useRef<ReturnType<typeof setTimeout> | null>(null);

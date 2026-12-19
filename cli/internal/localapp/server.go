@@ -1331,6 +1331,7 @@ func (s *Server) handleExportQueryResult(w http.ResponseWriter, r *http.Request)
 	var request struct {
 		Format   string `json:"format"`
 		FileName string `json:"fileName"`
+		OrderBy  int    `json:"orderBy"`
 	}
 	if err := json.NewDecoder(r.Body).Decode(&request); err != nil {
 		writeAPIError(w, http.StatusBadRequest, fmt.Errorf("invalid query result export request"))
@@ -1373,7 +1374,7 @@ func (s *Server) handleExportQueryResult(w http.ResponseWriter, r *http.Request)
 		writeAPIError(w, http.StatusInternalServerError, fmt.Errorf("prepare query result export path: %w", err))
 		return
 	}
-	resultMetadata, err := querySession.ExportQueryResult(r.Context(), shapeID, request.Format, outputPath)
+	resultMetadata, err := querySession.ExportQueryResult(r.Context(), shapeID, request.Format, outputPath, request.OrderBy)
 	if err != nil {
 		_ = os.Remove(outputPath)
 		writeAPIError(w, http.StatusUnprocessableEntity, err)
@@ -1587,6 +1588,11 @@ func resultPageInteger(r *http.Request, name string, defaultValue int) (int, err
 }
 
 func (s *Server) handleQueryResultPage(w http.ResponseWriter, r *http.Request) {
+	orderBy, err := resultPageInteger(r, "orderBy", 0)
+	if err != nil {
+		writeAPIError(w, http.StatusBadRequest, fmt.Errorf("orderBy must be a signed column position"))
+		return
+	}
 	offset, err := resultPageInteger(r, "offset", 0)
 	if err != nil || offset < 0 {
 		writeAPIError(w, http.StatusBadRequest, fmt.Errorf("offset must be a non-negative integer"))
@@ -1611,7 +1617,7 @@ func (s *Server) handleQueryResultPage(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx := compute.WithQueryLog(r.Context(), metadata.Name, "")
 	started := time.Now()
-	reader, err := querySession.QueryResultPage(ctx, shapeID, offset, limit)
+	reader, err := querySession.OrderedQueryResultPage(ctx, shapeID, offset, limit, orderBy)
 	if err != nil {
 		if r.Context().Err() == nil {
 			s.logCLIOutput("%sQuery result page failed after %s: %v", compute.QueryLogPrefix(ctx), time.Since(started).Round(time.Millisecond), err)

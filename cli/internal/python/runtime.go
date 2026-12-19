@@ -67,6 +67,7 @@ type Response struct {
 	HasTable     bool            `json:"hasTable,omitempty"`
 	Version      string          `json:"version,omitempty"`
 	Dependencies []string        `json:"dependencies"`
+	LiveVersions []string        `json:"liveVersions"`
 	Output       string          `json:"output,omitempty"`
 	Traceback    string          `json:"traceback,omitempty"`
 	Error        string          `json:"error,omitempty"`

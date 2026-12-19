@@ -73,6 +73,7 @@ export function pythonLocals(registry: SchemaRegistry, id: string) {
 }
 
 export function referenceClass({ input, column }: PythonReference) {
+  if (input.type === "knob") return "cm-python-knob";
   if (column) return "cm-sql-column text-black " + pythonTypeColor(column.type);
   if (input.variable) {
     const type = input.preview?.stats?.dtype ?? input.variable.type;
@@ -172,7 +173,7 @@ export function analyzePython(code: string, tree: Tree, inputs: Map<string, Inpu
       }
     }
     const input = inputs.get(name);
-    if (input?.variable || (input && pythonReference(name) === name)) return input;
+    if (input && ((input.variable && input.type !== "knob") || pythonReference(name) === name)) return input;
     return locals.get(name);
   }
 
@@ -182,7 +183,7 @@ export function analyzePython(code: string, tree: Tree, inputs: Map<string, Inpu
     if (node.name === "MemberExpression" && node.firstChild && text(node.firstChild) === "shapes") {
       const key = node.getChild("String");
       const input = key && inputs.get(literal(key));
-      return input && !input.variable ? input : undefined;
+      return input && (!input.variable || input.type === "knob") ? input : undefined;
     }
     if (node.name === "CallExpression" && node.firstChild?.name === "MemberExpression") {
       const method = node.firstChild.getChild("PropertyName");
@@ -226,7 +227,7 @@ export function analyzePython(code: string, tree: Tree, inputs: Map<string, Inpu
       if (member?.name !== "MemberExpression" || !member.firstChild || member.firstChild.from === from) return;
       if (node.name === "String" && parent === member && text(member.firstChild) === "shapes") {
         const input = inputs.get(literal(node));
-        if (input && !input.variable) references.push({ from, to, input });
+        if (input && (!input.variable || input.type === "knob")) references.push({ from, to, input });
         return;
       }
       if (node.name === "PropertyName" && member.parent?.name === "CallExpression") return;

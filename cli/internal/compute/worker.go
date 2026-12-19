@@ -135,7 +135,7 @@ func serveOperation(eng *engine.Engine, w http.ResponseWriter, r *http.Request) 
 	case "query":
 		reader, err = eng.Query(ctx, req.SQL)
 	case "page":
-		reader, err = eng.QueryResultPage(ctx, req.ID, req.Offset, req.Limit)
+		reader, err = eng.QueryResultPage(ctx, req.ID, req.Offset, req.Limit, req.OrderBy)
 	case "widget":
 		reader, err = eng.QueryWidget(ctx, req.SQL, req.ID, req.Columns, req.Rows)
 	case "query-scan":
@@ -176,7 +176,7 @@ func serveOperation(eng *engine.Engine, w http.ResponseWriter, r *http.Request) 
 	case "python-drop":
 		err = eng.DropPythonResults(ctx, req.SnapshotIDs)
 	case "export-result":
-		err = eng.ExportResult(ctx, req.ID, req.Format, req.Path)
+		err = eng.ExportResult(ctx, req.ID, req.Format, req.Path, req.OrderBy)
 	case "drop-view":
 		err = eng.DropResult(ctx, req.ID)
 	case "tables":

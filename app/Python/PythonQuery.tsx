@@ -29,7 +29,7 @@ export function PythonQuery({ shape }: { shape: PythonShape }) {
   }, [editor, id]);
   const run = useCallback(() => {
     setExpanded(true);
-    void runPython(editor, id);
+    return runPython(editor, id);
   }, [editor, id]);
   const validate = useCallback(
     async (code: string) => {

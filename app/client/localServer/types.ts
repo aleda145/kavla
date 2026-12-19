@@ -29,6 +29,7 @@ export interface RunRemoteQueryPayload {
 }
 
 export interface QueryResultPagePayload {
+  orderBy?: number;
   shapeId: string;
   offset: number;
   limit: number;
@@ -69,6 +70,7 @@ export interface LocalServerContextType {
     rowCount: number | null;
   }) => Promise<{ downloadUrl: string; fileName: string }>;
   prepareQueryResultDownload: (payload: {
+    orderBy?: number;
     shapeId: string;
     format: "csv" | "parquet" | "json" | "tsv";
     fileName: string;

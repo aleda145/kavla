@@ -292,7 +292,7 @@ export const LiveCodeMirror = ({
   onCreateEditor,
   readOnly = false,
 }: LiveCodeMirrorProps) => {
-  const registry = useSchemaRegistry();
+  const registry = useSchemaRegistry(language === "python");
   const { addToast } = useToasts();
   const editor = useEditor();
   const areaNames = useSelectedAreaNames(editor, language === "sql" ? shapeId : undefined);

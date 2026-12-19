@@ -18,8 +18,8 @@ func (c *Client) QueryChart(ctx context.Context, sql string) (array.RecordReader
 	return c.query(ctx, request{Op: "query", SQL: sql, chart: true})
 }
 
-func (c *Client) QueryResultPage(ctx context.Context, id string, offset, limit int) (array.RecordReader, error) {
-	return c.query(ctx, request{Op: "page", ID: id, Offset: offset, Limit: limit})
+func (c *Client) QueryResultPage(ctx context.Context, id string, offset, limit, orderBy int) (array.RecordReader, error) {
+	return c.query(ctx, request{Op: "page", ID: id, Offset: offset, Limit: limit, OrderBy: orderBy})
 }
 
 func (c *Client) QueryWidget(ctx context.Context, sql, name string, columns []engine.WidgetColumn, rows [][]interface{}) (array.RecordReader, error) {
@@ -55,8 +55,8 @@ func (c *Client) ResultSchema(ctx context.Context, id string) ([]engine.ResultCo
 	return result.Schema, err
 }
 
-func (c *Client) ExportResult(ctx context.Context, id, format, path string) error {
-	_, err := c.call(ctx, request{Op: "export-result", ID: id, Format: format, Path: path})
+func (c *Client) ExportResult(ctx context.Context, id, format, path string, orderBy int) error {
+	_, err := c.call(ctx, request{Op: "export-result", ID: id, Format: format, Path: path, OrderBy: orderBy})
 	return err
 }
 

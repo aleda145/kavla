@@ -34,7 +34,8 @@ export function switchLanguage(editor: Editor, id: TLShapeId, language: QueryLan
       return (
         isQueryNode(shape) ||
         shape?.type === "data-source" ||
-        (language === "sql" && (shape?.type === "knob" || shape?.type === "chart-shape"))
+        shape?.type === "knob" ||
+        (language === "sql" && shape?.type === "chart-shape")
       );
     });
     setShapeUpstreamConnections(editor, id, inputs);

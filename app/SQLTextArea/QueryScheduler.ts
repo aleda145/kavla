@@ -1,4 +1,6 @@
-import { isSQLShape } from "../QueryNode/types.ts";
+import { runPython } from "../Python/execution";
+import { pythonDependencyPlan } from "../Python/dependencies";
+import { isSQLShape, isPythonShape, isQueryNode, type QueryNodeShape } from "../QueryNode/types.ts";
 import { useEffect, useRef } from "react";
 import { useEditor, useValue, type TLShapeId } from "tldraw";
 import { useData } from "../client/useLocalServer";
@@ -7,7 +9,6 @@ import { useVisualizationSession } from "../Chart/native/VisualizationProvider";
 import { createKnobRuntime } from "../Knob/KnobRuntime";
 import { isBizMode } from "../client/canvas/bizMode";
 import { executeSQLShape } from "./executeSQLShape";
-import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { getOrderedDependenciesForSQL, hasBigQueryDependency } from "./sqlDependencies";
 import { sqlPageShapes } from "./sqlPageShapes";
 
@@ -27,8 +28,9 @@ export function QueryScheduler() {
     if (readonly) return;
     let disposed = false;
     let refreshInputs = true;
+    let selectionEdited = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
-    const pending = new Map<TLShapeId, "knob" | "area">();
+    const pending = new Map<TLShapeId, "knob" | "area" | "python">();
     const running = new Map<TLShapeId, AbortController>();
     const knobs = createKnobRuntime(editor, () => dataRef.current, scheduleRefresh);
     const charts = createChartSelectionRuntime(editor, pageId);
@@ -48,22 +50,65 @@ export function QueryScheduler() {
     }
 
     function reconcile() {
-      const queries = sqlPageShapes(editor).filter((shape): shape is SQLTextAreaShape => isSQLShape(shape));
+      const queries = sqlPageShapes(editor).filter(isQueryNode);
       const queryIds = new Set(queries.map((query) => query.id));
       for (const [id, controller] of running) {
         if (!queryIds.has(id)) controller.abort();
       }
       // Rewiring a chart can change inherited knobs. A drag on its own cannot.
+      const knobEdited = knobs.hasEdits();
       const knobInputsChanged = refreshInputs ? knobs.reconcile(queries) : undefined;
       refreshInputs = false;
-      const chartInputsChanged = charts.reconcile(queries);
-      const plans = new Map<TLShapeId, ReturnType<typeof getOrderedDependenciesForSQL>>();
+      const chartInputsChanged = charts.reconcile(queries.filter(isSQLShape));
+      const plans = new Map<
+        TLShapeId,
+        ReturnType<typeof getOrderedDependenciesForSQL> | ReturnType<typeof pythonDependencyPlan>
+      >();
+      const changed = new Set<TLShapeId>();
       for (const query of queries) {
-        const plan = getOrderedDependenciesForSQL(editor, query.props.text, query.id);
+        const plan = isPythonShape(query)
+          ? pythonDependencyPlan(editor, query)
+          : getOrderedDependenciesForSQL(editor, query.props.text, query.id);
+        plans.set(query.id, plan);
         // One entry per query, even when both inputs change in the same batch.
-        if (knobInputsChanged?.(query, plan.orderedDependencies)) pending.set(query.id, "knob");
-        else if (chartInputsChanged(query.id, plan.areaInputs)) pending.set(query.id, "area");
-        if (pending.has(query.id)) plans.set(query.id, plan);
+        const direct = "pythonKnobs" in plan ? plan.pythonKnobs : undefined;
+        if (knobInputsChanged?.(query, plan.orderedDependencies, direct)) {
+          pending.set(query.id, "knob");
+          if (knobEdited) changed.add(query.id);
+        } else if (chartInputsChanged(query.id, plan.areaInputs) && (isSQLShape(query) || selectionEdited)) {
+          pending.set(query.id, "area");
+          if (selectionEdited) changed.add(query.id);
+        }
+      }
+      selectionEdited = false;
+      if (!changed.size) return plans;
+      // SQL plans already include nested SQL. Follow each materialized Python
+      // output across the remaining boundaries, including shared variables.
+      const consumers = new Map<TLShapeId, TLShapeId[]>();
+      for (const [id, plan] of plans) {
+        for (const input of plan.orderedDependencies) {
+          if (!isPythonShape(input)) continue;
+          const ids = consumers.get(input.id) ?? [];
+          ids.push(id);
+          consumers.set(input.id, ids);
+        }
+      }
+      for (const id of changed) {
+        for (const child of consumers.get(id) ?? []) {
+          if (!pending.has(child)) pending.set(child, "python");
+          changed.add(child);
+        }
+      }
+      // A branch may also need another Python result lost on document close.
+      // Add these prerequisites once per edit, never retry a failed batch.
+      for (const id of changed) {
+        for (const source of plans.get(id)?.orderedDependencies ?? []) {
+          if (!isPythonShape(source) || source.props.isRunning || pending.has(source.id)) continue;
+          if (!source.meta.nativeQueryRevision || source.props.stale || source.props.isDirty) {
+            pending.set(source.id, "python");
+            changed.add(source.id);
+          }
+        }
       }
       return plans;
     }
@@ -75,9 +120,9 @@ export function QueryScheduler() {
       // Take the whole batch before dispatch so canvas order doesn't affect which charts are waiting.
       const scheduled = new Set(pending.keys());
       for (const [id, input] of pending) {
-        const query = editor.getShape<SQLTextAreaShape>(id);
+        const query = editor.getShape<QueryNodeShape>(id);
         const plan = plans.get(id);
-        if (!plan || !query || !isSQLShape(query)) {
+        if (!plan || !isQueryNode(query) || (isPythonShape(query) && editor.isShapeOrAncestorLocked(id))) {
           pending.delete(id);
           continue;
         }
@@ -88,25 +133,50 @@ export function QueryScheduler() {
           pending.delete(id);
           continue;
         }
-        if (isBizMode(editor, id) && hasBigQueryDependency(dependencies)) {
+        if (isSQLShape(query) && isBizMode(editor, id) && hasBigQueryDependency(dependencies)) {
           pending.delete(id);
           continue;
         }
         if (knobs.waitingForKnobs(query, dependencies)) continue;
+        if ("pythonKnobs" in plan && plan.pythonKnobs.some((knob) => knob.props.inferenceStatus === "loading"))
+          continue;
+        const waiting = dependencies.filter(
+          (dep) =>
+            isQueryNode(dep) &&
+            (isPythonShape(dep) || isPythonShape(query)) &&
+            (scheduled.has(dep.id) || running.has(dep.id) || dep.props.isRunning)
+        );
+        if (waiting.length) {
+          const seen = new Set<TLShapeId>();
+          const reachesQuery = (source: TLShapeId): boolean => {
+            if (source === id) return true;
+            if (seen.has(source)) return false;
+            seen.add(source);
+            return plans.get(source)?.orderedDependencies.some((dep) => reachesQuery(dep.id)) ?? false;
+          };
+          if (waiting.some((dep) => reachesQuery(dep.id))) {
+            pending.delete(id);
+            editor.updateShape({ id, type: query.type, props: { error: "Dependency cycle between queries." } });
+          }
+          continue;
+        }
         pending.delete(id);
         const controller = new AbortController();
         running.set(id, controller);
         const history = input === "area" ? "ignore" : undefined;
-        void executeSQLShape(editor, dataRef.current, id, query.props.text, controller.signal, {
-          createMissingKnobs: false,
-          chartSession: input === "area" ? vizRef.current : undefined,
-          history,
-        })
+        const run = isPythonShape(query)
+          ? runPython(editor, id, controller.signal, true)
+          : executeSQLShape(editor, dataRef.current, id, query.props.text, controller.signal, {
+              createMissingKnobs: false,
+              chartSession: input === "area" ? vizRef.current : undefined,
+              history,
+            });
+        void run
           .catch((error: unknown) => {
-            if (disposed || controller.signal.aborted || !isSQLShape(editor.getShape(id))) return;
+            if (disposed || controller.signal.aborted || !isQueryNode(editor.getShape(id))) return;
             editor.run(
               () =>
-                editor.updateShape<SQLTextAreaShape>({
+                editor.updateShape<QueryNodeShape>({
                   id,
                   type: "query-node",
                   props: { error: error instanceof Error ? error.message : String(error), isDirty: true },
@@ -116,7 +186,7 @@ export function QueryScheduler() {
           })
           .finally(() => {
             running.delete(id);
-            if (pending.get(id) === "area") schedule(0);
+            if (pending.get(id) === "area" || (pending.size && isPythonShape(query))) schedule(0);
             else if (pending.size) schedule();
           });
       }
@@ -129,7 +199,10 @@ export function QueryScheduler() {
         knobs.onChange(changes);
         const { linksChanged, selectionChanged } = charts.onChange(changes);
         if (linksChanged) scheduleRefresh();
-        if (selectionChanged) schedule(0);
+        if (selectionChanged) {
+          selectionEdited = true;
+          schedule(0);
+        }
       },
       { scope: "document" }
     );

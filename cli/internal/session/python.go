@@ -34,6 +34,7 @@ type PythonRequest struct {
 	Code        string                    `json:"code"`
 	Environment string                    `json:"environment"`
 	Inputs      []PythonInput             `json:"inputs"`
+	Knobs       map[string]any            `json:"knobs"`
 	Variables   map[string]PythonVariable `json:"variables"`
 	Occupied    []string                  `json:"occupied"`
 }
@@ -136,7 +137,7 @@ func (s *Session) RunPython(ctx context.Context, executable, root string, req Py
 	response, err := s.pythonRunner.Invoke(ctx, s.ctx, executable, dir, map[string]any{
 		"mode": "run", "code": req.Code, "inputs": inputs,
 		"name": req.Name, "shapeId": req.ShapeID, "version": snapshotID,
-		"variables": req.Variables, "occupied": req.Occupied,
+		"variables": req.Variables, "occupied": req.Occupied, "knobs": req.Knobs,
 		"port": listener.Addr().(*net.TCPAddr).Port, "auth": token,
 	})
 	server.Close()

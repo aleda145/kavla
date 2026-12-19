@@ -9,7 +9,7 @@ import { disconnectShapes } from "../util/shapeConnections";
 import { QueryHeader } from "./QueryHeader";
 import { QueryActionBar } from "./QueryActionBar";
 import { QueryFooter } from "./QueryFooter";
-import { isSQLShape, type QueryNodeShape } from "./types";
+import { isPythonShape, isSQLShape, type QueryNodeShape } from "./types";
 
 interface QueryFrameProps {
   shape: QueryNodeShape;
@@ -53,7 +53,9 @@ export function QueryFrame({
     };
   });
   const hasFooter = Boolean(props.error || (isSQLShape(shape) && (props.isRunning || props.lastRunStats || estimate)));
-  // Only an explicit Run can execute local Python code.
+  const needsRun =
+    !props.isRunning &&
+    (isSQLShape(shape) ? props.isDirty && !props.stale : props.isDirty || props.stale || !props.lastRunStats);
   const toggleTable = async () => {
     const table = props.linkedTableId as TLShapeId | null;
     if (props.showTable) {
@@ -64,13 +66,15 @@ export function QueryFrame({
       editor.updateShape({ id, type: shape.type, props: { showTable: false, linkedTableId: null } });
     } else {
       editor.updateShape({ id, type: shape.type, props: { showTable: true } });
-      if (isSQLShape(shape) && props.isDirty && !props.stale && !props.isRunning) await onRun();
+      if (needsRun) await onRun();
       else if (isSQLShape(shape) || props.lastRunStats) ensureResultTable(editor, id);
     }
   };
   const createChart = async () => {
-    if (isSQLShape(shape) && props.isDirty && !props.stale && !props.isRunning) await onRun();
-    if (editor.getShape(id)) createResultChart(editor, id);
+    if (needsRun) await onRun();
+    const latest = editor.getShape(id);
+    if (isPythonShape(latest) && (!latest.props.outputSchema || latest.props.error || latest.props.stale)) return;
+    if (latest) createResultChart(editor, id);
   };
 
   return (

@@ -54,6 +54,7 @@ type request struct {
 	Path            string
 	Format          string
 	Offset          int
+	OrderBy         int
 	Limit           int
 	Columns         []engine.WidgetColumn
 	Rows            [][]interface{}
