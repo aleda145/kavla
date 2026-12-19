@@ -2027,7 +2027,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 {!compact && currentPlot?.plan.mode === "density" && (
                   <span
                     className="kavla-scatter__legend"
-                    title={`Rows per bin, logarithmic ${shape.props.color ? "opacity" : "color"} scale from 1 to ${maximum.toLocaleString()}. ${shape.props.color ? "Colored strips show each group's share of the bin. " : ""}Yellow bins preview the selection; the selected row count is exact.`}
+                    title={`Rows per bin, logarithmic ${shape.props.color ? "opacity" : "color"} scale from 1 to ${maximum.toLocaleString()}. ${shape.props.color ? "Colored strips show each group's share of the bin. A yellow tint previews the selection." : "Yellow bins preview the selection."} The selected row count is exact.`}
                   >
                     <span className="kavla-scatter__optional">
                       {currentPlot.approximate ? "≈ Rows / bin" : "Rows / bin"}

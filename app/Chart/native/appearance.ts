@@ -1,8 +1,9 @@
-import { interpolateRgbBasis, scaleSequentialLog } from "d3";
+import { interpolateRgb, interpolateRgbBasis, scaleSequentialLog } from "d3";
 import type { ChartShape } from "../chart-shape-types";
 import type { ColorGroup } from "./chart-data";
 
 export const defaultChartColor = "#8b5cf6";
+const selectionColor = "#fde047";
 
 // The legend and both renderers share the same count-to-color mapping.
 export const densityColors = ["#ddd6fe", defaultChartColor, "#6d28d9", "#4c1d95"];
@@ -22,6 +23,17 @@ export function pointStyle(count: number) {
 
 const chartPalette = [defaultChartColor, "#ea580c", "#166534", "#3b82f6", "#eab308", "#b91c1c", "#00a99a", "#ec4899"];
 export type GroupColors = ReadonlyMap<ColorGroup, string>;
+
+// Blend once per group so overlapping marks and translucent density bins keep their original opacity.
+export function selectionTint(colors?: GroupColors) {
+  const tints = new Map<string, string>();
+  if (colors?.size) {
+    for (const color of [defaultChartColor, ...colors.values()]) {
+      tints.set(color, interpolateRgb(color, selectionColor)(0.4));
+    }
+  }
+  return (color: string) => tints.get(color) ?? selectionColor;
+}
 
 export function groupLabel(group: ColorGroup) {
   if (group === undefined) return "Other";

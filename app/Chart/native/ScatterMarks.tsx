@@ -5,7 +5,7 @@ import type { Point, ScatterBounds } from "./selection";
 import type { chartGeometry } from "./geometry";
 import type { ScatterPlan } from "./planner";
 import type { ColorGroup } from "./chart-data";
-import { densityScale, densityOpacity, pointStyle, groupColor, type GroupColors } from "./appearance";
+import { densityScale, densityOpacity, pointStyle, groupColor, selectionTint, type GroupColors } from "./appearance";
 
 export type Mark = Point & {
   count: number;
@@ -88,6 +88,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   );
   if (renderer === "canvas")
     return <canvas ref={canvas} style={{ position: "absolute", inset: 0, width, height, pointerEvents: "none" }} />;
+  const tint = selectionTint(colors);
   return (
     <svg width={width} height={height} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
       <defs>
@@ -111,6 +112,7 @@ export const ScatterMarks = memo(function ScatterMarks({
                 {mark.groups.map((group, j) => {
                   const cellWidth = ((geometry.plot.width / plan.columns) * Number(group.count)) / mark.count;
                   const left = start;
+                  const color = groupColor(group.key, colors);
                   start += cellWidth;
                   return (
                     <rect
@@ -119,13 +121,14 @@ export const ScatterMarks = memo(function ScatterMarks({
                       y={p.y - geometry.plot.height / plan.rows / 2}
                       width={cellWidth}
                       height={geometry.plot.height / plan.rows}
-                      fill={selected ? "#fde047" : groupColor(group.key, colors)}
+                      fill={selected ? tint(color) : color}
                     />
                   );
                 })}
               </g>
             );
           }
+          const color = groupColor(mark.group, colors);
           return svgColors ? (
             <rect
               key={i}
@@ -143,7 +146,7 @@ export const ScatterMarks = memo(function ScatterMarks({
               cx={p.x}
               cy={p.y}
               r={point.radius}
-              fill={selected ? "#fde047" : groupColor(mark.group, colors)}
+              fill={selected ? tint(color) : color}
               stroke="#000"
               strokeWidth={point.stroke}
             />

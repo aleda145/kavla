@@ -1,4 +1,4 @@
-import { densityScale, densityOpacity, pointStyle, groupColor, type GroupColors } from "./appearance.ts";
+import { densityScale, densityOpacity, pointStyle, groupColor, selectionTint, type GroupColors } from "./appearance.ts";
 import { clipCanvas } from "./canvas.ts";
 import type { chartGeometry } from "./geometry";
 import type { ScatterPlan } from "./planner";
@@ -36,6 +36,7 @@ export function createScatterPainter(
   dpr: number
 ): ScatterPainter {
   const { plot } = geometry;
+  const tint = selectionTint(colors);
   const point = pointStyle(marks.length);
   const padding = point.radius + (plan.mode === "points" ? point.stroke / 2 : 0);
   function clipPlot(ctx: ScatterContext) {
@@ -84,7 +85,8 @@ export function createScatterPainter(
         if (changes && (x + pad < left || x - pad > right || y + pad < top || y - pad > bottom)) continue;
         const selected =
           changes?.current[i] ?? (highlighted instanceof Uint8Array ? highlighted[i] : highlighted?.has(marks[i]));
-        ctx.fillStyle = selected ? "#fde047" : (fills?.[i] ?? defaultFill);
+        const fill = fills?.[i] ?? defaultFill;
+        ctx.fillStyle = selected ? tint(fill) : fill;
         ctx.beginPath();
         ctx.arc(x, y, point.radius, 0, 2 * Math.PI);
         ctx.fill();
@@ -162,7 +164,7 @@ export function createScatterPainter(
         let start = left;
         for (let stripe = style.from; stripe < style.until; stripe++) {
           const end = stripeEnds[stripe];
-          ctx.fillStyle = selected ? "#fde047" : stripeFills[stripe];
+          ctx.fillStyle = selected ? tint(stripeFills[stripe]) : stripeFills[stripe];
           ctx.fillRect(start, top, end - start, height);
           start = end;
         }
