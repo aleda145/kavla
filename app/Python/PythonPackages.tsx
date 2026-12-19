@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Package, X } from "lucide-react";
+import { Package, RotateCcw, X } from "lucide-react";
 import { useEditor } from "tldraw";
 import { useEscapeKey } from "../util/useEscapeKey";
 import { invalidatePython, pythonRequest, type PythonConfig } from "./execution";
@@ -15,7 +15,9 @@ export function PythonPackages({ close }: { close: () => void }) {
   const [environment, setEnvironment] = useState<Environment>();
   const [packages, setPackages] = useState("");
   const [error, setError] = useState("");
-  const [saving, setSaving] = useState(false);
+  const [busy, setBusy] = useState<"install" | "restart" | null>(null);
+  const [restarted, setRestarted] = useState(false);
+  const saving = busy !== null;
   const startedOutside = useRef(false);
   const request = useRef<AbortController | null>(null);
   useEscapeKey(close, !saving);
@@ -35,13 +37,19 @@ export function PythonPackages({ close }: { close: () => void }) {
     return () => request.current?.abort();
   }, []);
 
-  const install = async () => {
-    if (saving || !environment || environment.external || editor.getIsReadonly()) return;
+  const apply = async (action: "install" | "restart") => {
+    if (saving || !environment || editor.getIsReadonly() || (action === "install" && environment.external)) return;
     const controller = new AbortController();
     request.current = controller;
-    setSaving(true);
+    setBusy(action);
+    setRestarted(false);
     setError("");
     try {
+      if (action === "restart") {
+        await pythonRequest("/restart", "POST", controller.signal);
+        if (!controller.signal.aborted) setRestarted(true);
+        return;
+      }
       const requirements = packages
         .split("\n")
         .map((line) => line.trim())
@@ -54,7 +62,8 @@ export function PythonPackages({ close }: { close: () => void }) {
     } catch (err) {
       if (controller.signal.aborted) return;
       setError(err instanceof Error ? err.message : String(err));
-      setSaving(false);
+    } finally {
+      if (!controller.signal.aborted) setBusy(null);
     }
   };
 
@@ -75,13 +84,13 @@ export function PythonPackages({ close }: { close: () => void }) {
     >
       <div
         role="dialog"
-        aria-label="Python packages"
+        aria-label="Python packages and kernel"
         aria-modal="true"
         className="flex max-h-full w-full max-w-lg flex-col overflow-hidden rounded-xl border-2 border-black bg-white"
         style={{ boxShadow: "4px 4px 0px 0px #000" }}
       >
         <header className="flex items-center gap-2 border-b-2 border-black bg-green-100 px-4 py-3 font-black">
-          <Package size={18} /> Python packages
+          <Package size={18} /> Python packages and kernel
           <button
             type="button"
             className="ml-auto cursor-pointer rounded p-1 hover:bg-slate-200"
@@ -130,6 +139,23 @@ export function PythonPackages({ close }: { close: () => void }) {
               </>
             )
           )}
+          {environment && (
+            <div className="flex items-center gap-3 border-t border-slate-300 pt-3">
+              <p className="flex-1 text-xs" role="status">
+                {restarted
+                  ? "The next run will start a fresh kernel. Your result tables are still available."
+                  : "Nodes share a Python kernel. Restart to clear imported modules and library settings. Each run already gets fresh variables."}
+              </p>
+              <button
+                type="button"
+                disabled={saving || editor.getIsReadonly()}
+                onClick={() => apply("restart")}
+                className="flex cursor-pointer items-center gap-1 rounded border-2 border-black bg-white px-2 py-1 text-xs font-bold hover:bg-slate-200 disabled:opacity-60"
+              >
+                <RotateCcw size={14} /> {busy === "restart" ? "Restarting…" : "Restart kernel"}
+              </button>
+            </div>
+          )}
           {error && (
             <pre
               role="alert"
@@ -152,10 +178,10 @@ export function PythonPackages({ close }: { close: () => void }) {
             <button
               type="button"
               disabled={saving || editor.getIsReadonly()}
-              onClick={install}
+              onClick={() => apply("install")}
               className="cursor-pointer rounded border-2 border-black bg-yellow-300 px-3 py-1 shadow-[2px_2px_0_#000] disabled:opacity-60"
             >
-              {saving ? "Installing…" : "Install packages"}
+              {busy === "install" ? "Installing…" : "Install packages"}
             </button>
           </footer>
         )}

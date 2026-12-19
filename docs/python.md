@@ -35,9 +35,25 @@ The result is 20 for shop a and 4 for shop b. You can also join `adjusted` with 
 - Use the Python toolbar button for a standalone node. The Python button on a source, SQL node, or Python node creates a linked node.
 - Refer to sources and queries by their exact canvas names. Use `shapes["list"]` for a Python keyword, built-in, or name that conflicts with your script. Use a literal string inside `shapes[...]`.
 - Running a script evaluates its referenced SQL inputs, including their upstream SQL and current knob values. This can query remote databases. Each input is loaded in full into memory, including any sampling you selected on the source. Filter or aggregate in SQL first for large inputs.
-- Each run starts a fresh process. Import any libraries you need and assign a pandas DataFrame to `result`. Use unique column names. Named index levels such as group keys become columns when the name is available. To keep an unnamed index, use `reset_index()`.
+- Each run starts with fresh variables. Import any libraries you need and assign a pandas DataFrame to `result`. Use unique column names. Named index levels such as group keys become columns when the name is available. To keep an unnamed index, use `reset_index()`.
 - Use **Stop** to interrupt a run. Errors show the Python line when available. A failed rerun keeps the previous successful table.
 - After changing an input, run stale Python nodes in order, then rerun the downstream SQL. Opening a document or refreshing a chart never runs Python automatically.
+
+## How results reach the canvas
+
+The DuckDB worker streams each prepared SQL input to Python as Arrow IPC batches. Python loads the input as a pandas DataFrame with Arrow-backed columns and streams `result` back over the same local transport. The exchange uses temporary, authenticated loopback connections.
+
+DuckDB stores each successful result as a table in a temporary database for this document session. Canvas tables fetch pages from DuckDB. Charts, exports and downstream SQL use the same result. A rerun publishes a new version, so paging an existing downstream query still reads the version it used. Kavla releases old versions once nothing references them.
+
+Restarting either the Python kernel or the DuckDB worker keeps the results available in the current session. Closing the document discards the temporary database.
+
+## Python kernel
+
+The first run starts a Python process for the document. Later runs reuse it, so pandas, PyArrow and other imported libraries stay loaded. Each node still runs its whole script in a new namespace and a temporary working directory. To pass data between nodes, assign it to `result` and reference the node by name.
+
+Library settings such as `pd.options` and changes to imported modules can carry over between nodes. Choose **Packages → Restart kernel** to clear that state. Existing result tables stay available to SQL. The next run starts a new kernel.
+
+Kavla also releases the kernel after five minutes of Python inactivity, when the document session closes, when you install packages, or when you stop an executing Python script. If the kernel crashes, run the node again. Kavla never retries scripts automatically.
 
 ## Local setup
 

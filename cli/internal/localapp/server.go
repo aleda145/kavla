@@ -420,6 +420,7 @@ func (s *Server) routes() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /api/session/python", s.handlePythonEnvironment)
 	mux.HandleFunc("PUT /api/session/python", s.sameOriginMutation(s.handlePythonEnvironment))
+	mux.HandleFunc("POST /api/session/python/restart", s.sameOriginMutation(s.handlePythonRestart))
 	mux.HandleFunc("POST /api/session/python/analyze", s.sameOriginMutation(s.handlePythonAnalyze))
 	mux.HandleFunc("POST /api/session/python/run", s.sameOriginMutation(s.handlePythonRun))
 	mux.HandleFunc("POST /api/session/uploads", s.sameOriginMutation(s.handleUpload))

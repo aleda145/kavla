@@ -60,11 +60,21 @@ func (s *Server) pythonOperation(w http.ResponseWriter, r *http.Request, id, nam
 	defer finish()
 	select {
 	case s.pythonGate <- struct{}{}:
-		defer func() { <-s.pythonGate }()
-	case <-ctx.Done():
-		writeAPIError(w, http.StatusConflict, ctx.Err())
-		return
+	default:
+		// The packages dialog covers the Stop button. Don't leave it waiting
+		// for a script that the user might need to interrupt.
+		if id == "python:restart" || id == "python:environment" {
+			writeAPIError(w, http.StatusConflict, fmt.Errorf("Python is busy. Stop the running node or wait for it to finish"))
+			return
+		}
+		select {
+		case s.pythonGate <- struct{}{}:
+		case <-ctx.Done():
+			writeAPIError(w, http.StatusConflict, ctx.Err())
+			return
+		}
 	}
+	defer func() { <-s.pythonGate }()
 	value, err := run(ctx, queries)
 	if err != nil {
 		writeAPIError(w, http.StatusUnprocessableEntity, err)
@@ -113,10 +123,20 @@ func (s *Server) handlePythonEnvironment(w http.ResponseWriter, r *http.Request)
 		writeAPIError(w, http.StatusBadRequest, err)
 		return
 	}
-	s.pythonOperation(w, r, "python:environment", "Python packages", func(ctx context.Context, _ *session.Session) (any, error) {
+	s.pythonOperation(w, r, "python:environment", "Python packages", func(ctx context.Context, queries *session.Session) (any, error) {
 		id, _ := s.pythonConfig()
 		_, resolved, err := s.ensurePython(ctx, id, config)
+		if err == nil {
+			queries.RestartPython()
+		}
 		return resolved, err
+	})
+}
+
+func (s *Server) handlePythonRestart(w http.ResponseWriter, r *http.Request) {
+	s.pythonOperation(w, r, "python:restart", "Restart Python", func(_ context.Context, queries *session.Session) (any, error) {
+		queries.RestartPython()
+		return struct{}{}, nil
 	})
 }
 
@@ -130,7 +150,7 @@ func (s *Server) handlePythonAnalyze(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, http.StatusBadRequest, fmt.Errorf("shapeId and Python code are required"))
 		return
 	}
-	s.pythonOperation(w, r, req.ShapeID, "Python inputs", func(ctx context.Context, _ *session.Session) (any, error) {
+	s.pythonOperation(w, r, req.ShapeID, "Python inputs", func(ctx context.Context, queries *session.Session) (any, error) {
 		id, config := s.pythonConfig()
 		executable, resolved, err := s.ensurePython(ctx, id, config)
 		if err != nil {
@@ -141,7 +161,7 @@ func (s *Server) handlePythonAnalyze(w http.ResponseWriter, r *http.Request) {
 			return nil, err
 		}
 		defer os.RemoveAll(dir)
-		response, err := python.Invoke(ctx, executable, dir, map[string]any{"mode": "analyze", "code": req.Code, "names": req.Names})
+		response, err := queries.AnalyzePython(ctx, executable, dir, req.Code, req.Names)
 		return struct {
 			python.Response
 			Environment string `json:"environment"`

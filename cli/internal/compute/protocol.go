@@ -3,6 +3,7 @@
 package compute
 
 import (
+	"io"
 	"time"
 
 	kavlaconfig "github.com/aleda145/kavla/cli/internal/config"
@@ -38,12 +39,15 @@ type ready struct {
 }
 
 type request struct {
-	chart           bool // Client-side cancellation policy for a read-only chart request.
+	arrow           io.Reader // Only for python-result. Follows the JSON header on the wire.
+	chart           bool      // Client-side cancellation policy for a read-only chart request.
 	StartedAt       time.Time
 	FinishedAt      time.Time
 	Op              string
 	SQL             string
 	ID              string
+	SnapshotID      string
+	SnapshotIDs     []string
 	Source          string
 	ExecutionEngine string
 	FileName        string

@@ -516,10 +516,6 @@ func rowsToArrow(ctx context.Context, rows *sql.Rows) (array.RecordReader, error
 	return array.NewRecordReader(schema, records)
 }
 
-func ParquetResultSQL(path string) string {
-	return "SELECT * FROM read_parquet(" + sqlStringLiteral(path) + ")"
-}
-
 func ResultTableName(resultID string) string {
 	digest := sha256.Sum256([]byte(resultID))
 	return fmt.Sprintf("_kavla_result_%x", digest[:16])
@@ -553,7 +549,13 @@ func (e *Engine) ResultRowCount(ctx context.Context, resultID string) (int64, er
 }
 
 func (e *Engine) ResultSchema(ctx context.Context, resultID string) ([]ResultColumn, error) {
-	rows, err := e.db.QueryContext(ctx, fmt.Sprintf(
+	return resultSchema(ctx, e.db, resultID)
+}
+
+func resultSchema(ctx context.Context, conn interface {
+	QueryContext(context.Context, string, ...any) (*sql.Rows, error)
+}, resultID string) ([]ResultColumn, error) {
+	rows, err := conn.QueryContext(ctx, fmt.Sprintf(
 		"DESCRIBE SELECT * FROM %s",
 		quoteIdentifier(ResultTableName(resultID)),
 	))
@@ -586,15 +588,6 @@ func (e *Engine) QueryResultPage(ctx context.Context, resultID string, offset, l
 		limit,
 		offset,
 	))
-}
-
-// Export the prepared query directly, so Python sees every row in one scan.
-func (e *Engine) ExportPythonInput(ctx context.Context, query, path string) error {
-	if err := e.ensureDeferredTables(ctx, query); err != nil {
-		return err
-	}
-	_, err := e.db.ExecContext(ctx, "COPY ("+query+"\n) TO "+sqlStringLiteral(path)+" (FORMAT PARQUET, COMPRESSION SNAPPY)")
-	return err
 }
 
 func (e *Engine) ExportResult(ctx context.Context, resultID, format, outputPath string) error {

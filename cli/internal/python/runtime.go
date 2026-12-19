@@ -1,4 +1,4 @@
-// Package python runs explicitly requested canvas scripts in fresh processes.
+// Package python runs explicitly requested canvas scripts in a per-document kernel.
 package python
 
 import (
@@ -76,43 +76,34 @@ func (w *limitedOutput) Write(p []byte) (int, error) {
 	return len(p), nil
 }
 
-func command(ctx context.Context, dir string, input []byte, program string, args ...string) (string, error) {
+func (w *limitedOutput) text() string {
+	text := w.buffer.String()
+	if w.truncated {
+		text += "\n[Output truncated at 64 KiB]"
+	}
+	return text
+}
+
+func command(ctx context.Context, dir, program string, args ...string) (string, error) {
 	cmd := exec.CommandContext(ctx, program, args...)
 	cmd.Dir = dir
-	cmd.Stdin = bytes.NewReader(input)
 	cmd.WaitDelay = 2 * time.Second
 	configureProcess(cmd)
 	var output, diagnostics limitedOutput
 	cmd.Stdout = &output
 	cmd.Stderr = &diagnostics
-	if input != nil {
-		// Keep Python prints, warnings and subprocess output in order. With uv,
-		// only stdout is package data and stderr contains progress messages.
-		cmd.Stderr = &output
-	}
 	err := cmd.Run()
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
-	text := output.buffer.String()
-	if output.truncated {
-		text += "\n[Output truncated at 64 KiB]"
-	}
+	text := output.text()
 	if err != nil {
 		return "", fmt.Errorf("%s: %w\n%s", filepath.Base(program), err, strings.TrimSpace(text+diagnostics.buffer.String()))
 	}
 	return text, nil
 }
 
-func Invoke(ctx context.Context, executable, dir string, request any) (Response, error) {
-	data, err := json.Marshal(request)
-	if err != nil {
-		return Response{}, err
-	}
-	output, err := command(ctx, dir, data, executable, "-I", "-B", "-u", "-c", worker)
-	if err != nil {
-		return Response{}, err
-	}
+func readResponse(dir, output string) (Response, error) {
 	file, err := os.Open(filepath.Join(dir, "response.json"))
 	if err != nil {
 		return Response{}, fmt.Errorf("Python exited without returning a result: %w", err)
@@ -182,7 +173,7 @@ func Ensure(ctx context.Context, documentID string, config Config, logf func(str
 	}
 	defer os.RemoveAll(temp)
 	logf("Preparing Python %s and packages for this canvas", config.Version)
-	if _, err := command(ctx, root, nil, uv, "venv", "--no-config", "--no-project", "--relocatable", "--python", config.Version, temp); err != nil {
+	if _, err := command(ctx, root, uv, "venv", "--no-config", "--no-project", "--relocatable", "--python", config.Version, temp); err != nil {
 		return "", config, err
 	}
 	python := interpreter(temp)
@@ -195,10 +186,10 @@ func Ensure(ctx context.Context, documentID string, config Config, logf func(str
 	}
 	args = append(args, config.Requirements...)
 	args = append(args, strings.Fields(config.Lock)...)
-	if _, err := command(ctx, root, nil, uv, args...); err != nil {
+	if _, err := command(ctx, root, uv, args...); err != nil {
 		return "", config, err
 	}
-	lock, err := command(ctx, root, nil, uv, "pip", "freeze", "--no-config", "--python", python, "--color", "never")
+	lock, err := command(ctx, root, uv, "pip", "freeze", "--no-config", "--python", python, "--color", "never")
 	if err != nil {
 		return "", config, err
 	}

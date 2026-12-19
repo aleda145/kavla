@@ -11,6 +11,7 @@ import (
 	"github.com/aleda145/kavla/cli/internal/compute"
 	kavlaconfig "github.com/aleda145/kavla/cli/internal/config"
 	"github.com/aleda145/kavla/cli/internal/engine"
+	"github.com/aleda145/kavla/cli/internal/python"
 	"github.com/aleda145/kavla/cli/internal/runner"
 	"github.com/aleda145/kavla/cli/internal/sources"
 	"github.com/apache/arrow/go/v14/arrow/array"
@@ -28,6 +29,7 @@ type Session struct {
 	sources            map[string]kavlaconfig.SourceConfig
 	allowedDirectories []string
 	engine             *compute.Client
+	pythonRunner       python.Runner
 	logf               func(string, ...interface{})
 	verbosef           func(string, ...interface{})
 	ctx                context.Context
@@ -141,6 +143,7 @@ func (s *Session) Cancel() {
 
 func (s *Session) Close() error {
 	s.Cancel()
+	s.pythonRunner.Close()
 	if s.engine == nil {
 		return nil
 	}
@@ -155,6 +158,7 @@ func (s *Session) RestartCompute(ctx context.Context) error {
 }
 
 func (s *Session) SuspendCompute(ctx context.Context) error {
+	s.pythonRunner.Close()
 	if s.engine == nil {
 		return nil
 	}

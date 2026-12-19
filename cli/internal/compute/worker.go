@@ -120,7 +120,8 @@ func runWorker() error {
 
 func serveOperation(eng *engine.Engine, w http.ResponseWriter, r *http.Request) {
 	var req request
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	decoder := json.NewDecoder(r.Body)
+	if err := decoder.Decode(&req); err != nil {
 		writeResponse(w, response{}, err)
 		return
 	}
@@ -154,7 +155,26 @@ func serveOperation(eng *engine.Engine, w http.ResponseWriter, r *http.Request) 
 	case "schema":
 		result.Schema, err = eng.ResultSchema(ctx, req.ID)
 	case "python-input":
-		err = eng.ExportPythonInput(ctx, req.SQL, req.Path)
+		w.Header().Set("Content-Type", "application/vnd.apache.arrow.stream")
+		w.Header().Set("Trailer", completeTrailer)
+		out := &pythonInputWriter{ResponseWriter: w}
+		err = eng.WritePythonInput(ctx, req.SQL, out)
+		if err == nil {
+			w.Header().Set(completeTrailer, "1")
+			return
+		}
+		if out.started {
+			panic(http.ErrAbortHandler)
+		}
+		w.Header().Del("Trailer")
+	case "python-attach":
+		err = eng.AttachPythonCatalog(ctx, req.Path)
+	case "python-result":
+		err = eng.ReadPythonResult(ctx, req.ID, io.MultiReader(decoder.Buffered(), r.Body))
+	case "python-publish":
+		result.Schema, result.Count, err = eng.PublishPythonResult(ctx, req.ID, req.SnapshotID)
+	case "python-drop":
+		err = eng.DropPythonResults(ctx, req.SnapshotIDs)
 	case "export-result":
 		err = eng.ExportResult(ctx, req.ID, req.Format, req.Path)
 	case "drop-view":
@@ -215,4 +235,15 @@ func writeResponse(w http.ResponseWriter, result response, err error) {
 	if err := json.NewEncoder(w).Encode(result); err != nil {
 		panic(http.ErrAbortHandler)
 	}
+}
+
+// Before the first batch, input errors can still be returned as JSON.
+type pythonInputWriter struct {
+	http.ResponseWriter
+	started bool
+}
+
+func (w *pythonInputWriter) Write(data []byte) (int, error) {
+	w.started = true
+	return w.ResponseWriter.Write(data)
 }

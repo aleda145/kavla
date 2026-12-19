@@ -163,8 +163,8 @@ export class PythonShapeUtil extends ShapeUtil<PythonShape> {
           )}
           <button
             type="button"
-            aria-label="Python packages"
-            title="Python packages for this document"
+            aria-label="Python packages and kernel"
+            title="Manage packages or restart this document’s Python kernel"
             className="flex h-6 cursor-pointer items-center gap-1 rounded border-2 border-black bg-white px-2 text-xs hover:bg-slate-200"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={() => setPackagesOpen(true)}

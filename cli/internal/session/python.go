@@ -3,9 +3,12 @@ package session
 import (
 	"context"
 	"fmt"
+	"net"
+	"net/http"
 	"os"
-	"path/filepath"
 	"strings"
+	"sync/atomic"
+	"time"
 
 	"github.com/aleda145/kavla/cli/internal/python"
 	"github.com/aleda145/kavla/cli/internal/runner"
@@ -39,12 +42,25 @@ func (s *Session) BeginPythonOperation(ctx context.Context, shapeID, name string
 	return ctx, func() { finish(nil) }
 }
 
+func (s *Session) RestartPython() {
+	s.pythonRunner.Close()
+}
+
+func (s *Session) AnalyzePython(ctx context.Context, executable, dir, code string, names []string) (python.Response, error) {
+	return s.pythonRunner.Invoke(ctx, s.ctx, executable, dir, map[string]any{
+		"mode": "analyze", "code": code, "names": names,
+	})
+}
+
 func (s *Session) RunPython(ctx context.Context, executable, root string, req PythonRequest) (*PythonResult, error) {
 	dir, err := os.MkdirTemp(root, "python-run-*")
 	if err != nil {
 		return nil, err
 	}
 	defer os.RemoveAll(dir)
+	// A run gets access only to its prepared inputs and one output stream.
+	// Keep the worker's credentials and arbitrary SQL execution out of Python.
+	mux := http.NewServeMux()
 	inputs := make(map[string]string, len(req.Inputs))
 	for i, input := range req.Inputs {
 		if err := ctx.Err(); err != nil {
@@ -59,30 +75,76 @@ func (s *Session) RunPython(ctx context.Context, executable, root string, req Py
 		if err != nil {
 			return nil, fmt.Errorf("prepare Python input %q: %w", input.Name, err)
 		}
-		path := filepath.Join(dir, fmt.Sprintf("input-%d.parquet", i))
-		if err := s.engine.ExportPythonInput(ctx, sql, path); err != nil {
-			return nil, fmt.Errorf("load Python input %q: %w", input.Name, err)
-		}
+		path := fmt.Sprintf("/input/%d", i)
 		inputs[input.Name] = path
+		mux.HandleFunc("GET "+path, func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Content-Type", "application/vnd.apache.arrow.stream")
+			if n, err := s.engine.WritePythonInput(r.Context(), sql, w); err != nil {
+				// Abort a partial response. An IPC reader can otherwise mistake
+				// EOF at a batch boundary for a complete input.
+				if n > 0 {
+					panic(http.ErrAbortHandler)
+				}
+				http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			}
+		})
 	}
-	response, err := python.Invoke(ctx, executable, dir, map[string]any{
-		"mode": "run", "code": req.Code, "inputs": inputs,
+	snapshotID := "python:" + uuid.NewString()
+	var staging, staged atomic.Bool
+	mux.HandleFunc("PUT /result", func(w http.ResponseWriter, r *http.Request) {
+		if !staging.CompareAndSwap(false, true) {
+			http.Error(w, "result already sent", http.StatusConflict)
+			return
+		}
+		if err := s.engine.StagePythonResult(r.Context(), root, snapshotID, r.Body); err != nil {
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		staged.Store(true)
+		w.WriteHeader(http.StatusNoContent)
 	})
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, fmt.Errorf("open Python Arrow exchange: %w", err)
+	}
+	defer listener.Close()
+	token := uuid.NewString()
+	server := &http.Server{
+		ReadHeaderTimeout: 5 * time.Second,
+		BaseContext:       func(net.Listener) context.Context { return ctx },
+		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Header.Get("Authorization") != "Bearer "+token {
+				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			mux.ServeHTTP(w, r)
+		}),
+	}
+	go func() {
+		if err := server.Serve(listener); err != http.ErrServerClosed {
+			s.log("Python Arrow exchange stopped: %v", err)
+		}
+	}()
+	response, err := s.pythonRunner.Invoke(ctx, s.ctx, executable, dir, map[string]any{
+		"mode": "run", "code": req.Code, "inputs": inputs,
+		"port": listener.Addr().(*net.TCPAddr).Port, "auth": token,
+	})
+	server.Close()
+	if staging.Load() && (err != nil || response.Error != "" || !staged.Load()) {
+		s.engine.DiscardPythonResult(snapshotID)
+	}
 	if err != nil {
 		return nil, err
 	}
 	if response.Error != "" {
 		return &PythonResult{Response: response}, nil
 	}
-
-	// Only the output survives the run. The compute journal owns its lifetime.
-	path := filepath.Join(root, "python-"+uuid.NewString()+".parquet")
-	if err := os.Rename(filepath.Join(dir, "result.parquet"), path); err != nil {
-		return nil, fmt.Errorf("stage Python result: %w", err)
+	if !staged.Load() {
+		return nil, fmt.Errorf("Python exited without sending a result")
 	}
-	table, count, columns, err := s.engine.PublishPythonResult(ctx, req.ShapeID, path)
+	table, count, columns, err := s.engine.PublishPythonResult(ctx, req.ShapeID, snapshotID)
 	if err != nil {
-		_ = os.Remove(path)
+		s.engine.DiscardPythonResult(snapshotID)
 		return nil, fmt.Errorf("publish Python result: %w", err)
 	}
 	schema := make([]ResultColumn, len(columns))
