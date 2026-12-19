@@ -15,9 +15,9 @@ export const AutoPlacementDebug = track(function AutoPlacementDebug() {
       if (getLayoutInProgress(editor).get()) return [];
       const parents = editor
         .getSelectedShapes()
-        .filter((shape) => ["data-source", "sql-text-area", "chart-shape"].includes(shape.type));
+        .filter((shape) => ["data-source", "query-node", "chart-shape"].includes(shape.type));
       if (!parents.length) return [];
-      const child = editor.getShapeUtil<SQLTextAreaShape>("sql-text-area").getDefaultProps();
+      const child = editor.getShapeUtil<SQLTextAreaShape>("query-node").getDefaultProps();
       const obstacles = getQueryPlacementObstacles(editor);
       // The radius expands for node occupancy, not arrow preferences. Finding
       // one free position is enough; share a budget across the entire selection.

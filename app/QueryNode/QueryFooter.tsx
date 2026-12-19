@@ -1,7 +1,7 @@
+import { isPythonShape, resultLanguage, type QueryNodeShape } from "./types";
 import type { CSSProperties, ReactNode } from "react";
 import { ElapsedTime, useDelayedRunning } from "../util/ElapsedTime";
 import { ErrorPanel } from "../util/ErrorPanel";
-import type { ComputeShape } from "../Python/types";
 import { getErrorMessage } from "../util/error-message";
 import { formatEstimatedQueryCost, formatProcessedBytes } from "../client/queryEstimate";
 
@@ -18,16 +18,17 @@ const footerStyle: CSSProperties = {
   borderBottomRightRadius: 8,
 };
 
-export function SQLTextAreaFooter({ shape, estimate }: { shape: ComputeShape; estimate?: ReactNode }) {
+export function QueryFooter({ shape, estimate }: { shape: QueryNodeShape; estimate?: ReactNode }) {
   const started = shape.props.isRunning ? shape.props.queryStartTime : null;
-  const showProgress = useDelayedRunning(shape.meta.selectedAreaChartId ? started : null);
-  const running = started !== null && (!shape.meta.selectedAreaChartId || showProgress);
+  const showProgress = useDelayedRunning(!isPythonShape(shape) && shape.meta.selectedAreaChartId ? started : null);
+  const running = started !== null && (isPythonShape(shape) || !shape.meta.selectedAreaChartId || showProgress);
+  const published = resultLanguage(shape);
   const stats = shape.props.lastRunStats;
   const errorContent = shape.props.error && !running && (
     <ErrorPanel
-      label={shape.type === "python-text-area" ? "Python error" : "Query error"}
-      maxRows={shape.type === "python-text-area" ? 5 : undefined}
-      errorMessage={shape.type === "python-text-area" ? shape.props.error : getErrorMessage(shape.props.error)}
+      label={isPythonShape(shape) ? "Python error" : "Query error"}
+      maxRows={isPythonShape(shape) ? 5 : undefined}
+      errorMessage={isPythonShape(shape) ? shape.props.error : getErrorMessage(shape.props.error)}
     />
   );
 
@@ -35,6 +36,11 @@ export function SQLTextAreaFooter({ shape, estimate }: { shape: ComputeShape; es
 
   return (
     <div style={footerStyle}>
+      {!running && published && published !== shape.props.language && (
+        <div className="bg-amber-100 px-2 py-1 text-amber-900">
+          Previous {published === "python" ? "Python" : "SQL"} result · Run to replace
+        </div>
+      )}
       {errorContent}
       {!errorContent && (running || stats || estimate) && (
         <div
@@ -51,7 +57,7 @@ export function SQLTextAreaFooter({ shape, estimate }: { shape: ComputeShape; es
             <span title={stats?.runnerName}>
               {running ? (
                 <>
-                  {shape.type === "python-text-area" && shape.props.runnerName === "Preparing Python"
+                  {isPythonShape(shape) && shape.props.runnerName === "Preparing Python"
                     ? "Preparing Python"
                     : "Running"}
                   {" · "}

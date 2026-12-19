@@ -1,21 +1,22 @@
 import { createShapeId, type Editor, type TLShapeId } from "tldraw";
 import { getFallbackNodePosition } from "../client/canvas/fallbackNodePosition";
 import { connectShapes } from "../util/shapeConnections";
-import type { SQLTextAreaShape } from "./sql-text-area-types";
+import type { QueryNodeShape } from "./types";
+import { pythonDefaults } from "./defaults";
 
 export function createLinkedQuery(
   editor: Editor,
   sourceId: TLShapeId,
-  props: Partial<SQLTextAreaShape["props"]> & { text: string },
-  options: { meta?: SQLTextAreaShape["meta"]; focus?: boolean } = {}
+  props: Partial<QueryNodeShape["props"]> & { text: string },
+  options: { meta?: QueryNodeShape["meta"]; focus?: boolean } = {}
 ) {
   const id = createShapeId();
   editor.run(() => {
-    editor.createShape<SQLTextAreaShape>({
-      type: "sql-text-area",
+    editor.createShape<QueryNodeShape>({
+      type: "query-node",
       id,
       ...getFallbackNodePosition(editor, sourceId),
-      props,
+      props: props.language === "python" ? { ...pythonDefaults(editor), ...props } : props,
       meta: options.meta ?? {},
     });
     connectShapes(editor, sourceId, id);

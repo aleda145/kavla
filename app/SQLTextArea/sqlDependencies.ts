@@ -1,15 +1,15 @@
+import { isPythonShape, isSQLShape, type QueryNodeShape } from "../QueryNode/types.ts";
 import { analyzeQuery } from "@polyglot-sql/sdk";
 import type { Editor, TLShapeId } from "tldraw";
 import type { DataSourceShape } from "../DataSource/data-source-types";
 import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
 import { extractTableNames } from "../util/parseSql.ts";
-import type { ComputeShape } from "../Python/types";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { getSelectedAreaSource } from "./selected-area";
 import { sqlPageShapes } from "./sqlPageShapes.ts";
 import { getSQLKnobs } from "../Knob/knobSQL";
 
-export type SQLDependencyShape = ComputeShape | DataSourceShape;
+export type SQLDependencyShape = QueryNodeShape | DataSourceShape;
 export type AreaInput = NonNullable<ReturnType<typeof getSelectedAreaSource>>;
 
 // Keep knob arrows when repairing a chart link, just as on manual execution.
@@ -38,13 +38,12 @@ export function getOrderedDependenciesForSQL(
   const areaInputs: AreaInput[] = [];
   const visited = new Set<TLShapeId>();
   const shapes = sqlPageShapes(editor).filter(
-    (shape): shape is SQLDependencyShape =>
-      shape.type === "sql-text-area" || shape.type === "python-text-area" || shape.type === "data-source"
+    (shape): shape is SQLDependencyShape => shape.type === "query-node" || shape.type === "data-source"
   );
   const inputNames = (sql: string) => {
     // A local CTE can shadow a Python node. Also account for comma joins,
     // where the second input has no FROM or JOIN keyword of its own.
-    if (/\bwith\b|\bfrom\b[^;]*,/i.test(sql) && shapes.some((shape) => shape.type === "python-text-area")) {
+    if (/\bwith\b|\bfrom\b[^;]*,/i.test(sql) && shapes.some((shape) => isPythonShape(shape))) {
       const result = analyzeQuery(sql, "duckdb");
       if (result.success && result.analysis) return result.analysis.baseTables.map((table) => table.name);
     }
@@ -69,7 +68,7 @@ export function getOrderedDependenciesForSQL(
     visited.add(currentShape.id);
 
     // Saved arrows can lag behind SQL edits or point to deleted nodes.
-    if (currentShape.type === "sql-text-area") {
+    if (isSQLShape(currentShape)) {
       for (const upstreamShape of resolveInputs(currentShape.props.text, currentShape).inputs) {
         getOrderedDeps(upstreamShape);
       }

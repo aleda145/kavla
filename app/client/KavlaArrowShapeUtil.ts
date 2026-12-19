@@ -1,3 +1,4 @@
+import { isSQLShape } from "../QueryNode/types.ts";
 import { createElement, type ReactElement } from "react";
 import {
   ArrowBindingUtil,
@@ -376,7 +377,7 @@ export class KavlaArrowBindingUtil extends ArrowBindingUtil {
     const bindings = getArrowBindings(this.editor, arrow);
     const start = bindings.start && this.editor.getShape(bindings.start.toId);
     const end = bindings.end && this.editor.getShape(bindings.end.toId);
-    if (end?.type === "knob" || (start?.type === "knob" && end && end.type !== "sql-text-area")) {
+    if (end?.type === "knob" || (start?.type === "knob" && end && !isSQLShape(end))) {
       this.editor.deleteBindings([binding.id]);
       return true;
     }

@@ -1,8 +1,9 @@
 import { BaseBoxShapeTool } from "tldraw";
-export class SQLTextAreaTool extends BaseBoxShapeTool {
-  static override id = "sql-text-area";
+
+export class QueryNodeTool extends BaseBoxShapeTool {
+  static override id = "query-node";
   static override initial = "idle";
-  override shapeType = "sql-text-area";
+  override shapeType = "query-node";
 
   override onPointerDown() {
     const { currentPagePoint } = this.editor.inputs;

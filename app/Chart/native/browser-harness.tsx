@@ -1,3 +1,4 @@
+import { isSQLShape } from "../../QueryNode/types.ts";
 // Headless integration fixture. Not included in the application's build.
 import { createRoot } from "react-dom/client";
 import { StrictMode } from "react";
@@ -6,7 +7,7 @@ import "tldraw/tldraw.css";
 import { getAssetUrlsByImport } from "@tldraw/assets/imports.vite";
 import { tableFromIPC } from "apache-arrow";
 import { ChartUtil } from "../ChartUtil";
-import { SQLTextAreaUtil } from "../../SQLTextArea/SQLTextAreaUtil";
+import { QueryNodeUtil } from "../../QueryNode/QueryNodeUtil";
 import { SQLResultTableUtil } from "../../SQLResultArea/SQLResultAreaUtil";
 import { KavlaArrowBindingUtil } from "../../client/KavlaArrowShapeUtil";
 import { LocalServerContext } from "../../client/localServer/LocalServerProvider";
@@ -99,7 +100,7 @@ async function setup(n = 1000000) {
   const sql = sourceSQL(n);
   editor.createShape<SQLTextAreaShape>({
     id: sourceId,
-    type: "sql-text-area",
+    type: "query-node",
     x: -1000,
     y: 0,
     props: { name: "observations", text: sql, isDirty: true, showTable: false },
@@ -160,7 +161,7 @@ async function programmaticLasso() {
   queryButton.click();
   await waitUntil(() => {
     const selected = editor.getOnlySelectedShape();
-    return selected?.type === "sql-text-area" && selected.id !== sourceId;
+    return isSQLShape(selected) && selected.id !== sourceId;
   }, "focused SQL branch");
   const draft = editor.getOnlySelectedShape() as SQLTextAreaShape;
   const run = await executeSQLShape(editor, data, draft.id, draft.props.text, new AbortController().signal);
@@ -382,7 +383,7 @@ createRoot(document.getElementById("root")!).render(
       <VisualizationContext.Provider value={viz}>
         <div style={{ position: "fixed", inset: 0 }}>
           <Tldraw
-            shapeUtils={[ChartUtil, ChartDrawingUtil, SQLTextAreaUtil, SQLResultTableUtil]}
+            shapeUtils={[ChartUtil, ChartDrawingUtil, QueryNodeUtil, SQLResultTableUtil]}
             bindingUtils={[KavlaArrowBindingUtil]}
             assetUrls={getAssetUrlsByImport()}
             onMount={(value) => {

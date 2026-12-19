@@ -2,7 +2,7 @@ import { type Editor, useToasts } from "tldraw";
 import { RefreshCw, Search } from "lucide-react";
 import { createLinkedPython } from "../Python/createLinkedPython";
 import { PythonIcon } from "../Python/PythonIcon";
-import { createLinkedQuery } from "../SQLTextArea/createLinkedQuery";
+import { createLinkedQuery } from "../QueryNode/createLinkedQuery";
 import { type TableDownloadFormat } from "../util/downloadTable";
 import { TableDownloadButtons } from "@/components/TableDownloadButtons";
 import { useData } from "../client/useLocalServer";

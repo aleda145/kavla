@@ -1,3 +1,4 @@
+import { isPythonShape, isSQLShape } from "../QueryNode/types.ts";
 import type { Editor, RecordsDiff, TLRecord, TLShapeId } from "tldraw";
 import type { LocalServerContextType } from "../client/localServer/types";
 import type { PythonShape } from "../Python/types";
@@ -42,7 +43,7 @@ export function createKnobRuntime(
         creationTimers.delete(id);
         if (disposed || editor.isDisposed || editor.getInstanceState().isReadonly) return;
         const query = editor.getShape<SQLTextAreaShape>(id);
-        if (query?.type === "sql-text-area") ensureQueryKnobs(editor, query, query.props.text);
+        if (isSQLShape(query)) ensureQueryKnobs(editor, query, query.props.text);
         schedule();
       }, 1000)
     );
@@ -98,7 +99,7 @@ export function createKnobRuntime(
           dependency.id,
           dependency.type === "data-source"
             ? dependency.props.remoteTableRef
-            : dependency.type === "python-text-area"
+            : isPythonShape(dependency)
               ? dependency.meta.nativeQueryRevision
               : dependency.props.text,
         ]),
@@ -118,7 +119,7 @@ export function createKnobRuntime(
           if (disposed || controller.signal.aborted || !current || current.props.inferFromColumn === false) return;
           const query = editor.getShape<SQLTextAreaShape>(context.query.id);
           if (
-            !query ||
+            !isSQLShape(query) ||
             !isKnobQueryConnected(current, query) ||
             getKnobInferenceContext(editor, current, [query])?.sql !== context.sql
           )
@@ -171,7 +172,7 @@ export function createKnobRuntime(
         knobsChanged = true;
         relevant = true;
       }
-      if (record.type === "sql-text-area") {
+      if (isSQLShape(record)) {
         if (editor.getShape(record.id)) scheduleCreation(record.id);
         else {
           clearTimeout(creationTimers.get(record.id));
@@ -179,7 +180,7 @@ export function createKnobRuntime(
         }
         relevant = true;
       }
-      if (record.type === "data-source" || record.type === "python-text-area") relevant = true;
+      if (record.type === "data-source" || isPythonShape(record)) relevant = true;
     }
     for (const [before, after] of Object.values(changes.updated)) {
       if (before.typeName !== "shape" || after.typeName !== "shape") continue;
@@ -206,7 +207,13 @@ export function createKnobRuntime(
         )
           relevant = true;
       }
-      if (before.type === "sql-text-area" && after.type === "sql-text-area") {
+      if (isSQLShape(before) !== isSQLShape(after)) {
+        clearTimeout(creationTimers.get(after.id));
+        creationTimers.delete(after.id);
+        if (isSQLShape(after)) scheduleCreation(after.id);
+        relevant = true;
+      }
+      if (isSQLShape(before) && isSQLShape(after)) {
         const a = before as SQLTextAreaShape;
         const b = after as SQLTextAreaShape;
         if (a.props.text !== b.props.text) {
@@ -219,7 +226,7 @@ export function createKnobRuntime(
         }
         if (a.props.name !== b.props.name || a.props.upstreamShapeIds !== b.props.upstreamShapeIds) relevant = true;
       }
-      if (before.type === "python-text-area" && after.type === "python-text-area") {
+      if (isPythonShape(before) && isPythonShape(after)) {
         const a = before as PythonShape;
         const b = after as PythonShape;
         if (a.props.name !== b.props.name || a.meta.nativeQueryRevision !== b.meta.nativeQueryRevision) relevant = true;
@@ -256,7 +263,7 @@ export function createKnobRuntime(
       const names = [
         ...new Set(
           [query, ...orderedDependencies].flatMap((dependency) =>
-            dependency.type === "sql-text-area" ? getKnobNames(dependency.props.text) : []
+            isSQLShape(dependency) ? getKnobNames(dependency.props.text) : []
           )
         ),
       ].sort();
@@ -287,7 +294,7 @@ export function createKnobRuntime(
     return [query, ...dependencies].some(
       (dependency) =>
         creationTimers.has(dependency.id) ||
-        (dependency.type === "sql-text-area" &&
+        (isSQLShape(dependency) &&
           getSQLKnobs(editor, dependency.props.text).some((knob) => knob.props.inferenceStatus === "loading"))
     );
   }

@@ -3,8 +3,7 @@ import type { Editor, TLShape, TLShapeId } from "tldraw";
 // Explicitly opt in: native tldraw shapes and the hidden agent-chat record aren't nodes.
 const nodeTypes = new Set([
   "data-source",
-  "sql-text-area",
-  "python-text-area",
+  "query-node",
   "sql-result-table",
   "chart-shape",
   "lens-shape",

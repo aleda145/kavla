@@ -2,7 +2,7 @@ import ELK, { type ElkExtendedEdge, type ElkNode } from "elkjs/lib/elk-api";
 import elkWorkerUrl from "elkjs/lib/elk-worker.min.js?url";
 import { getArrowBindings, type Editor, type TLArrowShape, type TLShape, type TLShapeId } from "tldraw";
 import type { DataSourceShape } from "../../DataSource/data-source-types";
-import { isComputeShape, type ComputeShape } from "../../Python/types";
+import { isSQLShape, isQueryNode, type QueryNodeShape } from "../../QueryNode/types";
 import type { KnobShape } from "../../Knob/knob-types";
 import type { ChartShape } from "../../Chart/chart-shape-types";
 import type { SQLResultTableShape } from "../../SQLResultArea/sql-result-table-types";
@@ -46,7 +46,7 @@ export async function layoutKavlaNodes(editor: Editor, selection = editor.getSel
   const shapesById = new Map(shapes.map((shape) => [shape.id, shape]));
   const queryByTable = new Map<TLShapeId, TLShapeId>();
   for (const shape of shapes) {
-    if (!isComputeShape(shape)) continue;
+    if (!isQueryNode(shape)) continue;
     const tableId = shape.props.linkedTableId;
     if (tableId) queryByTable.set(tableId as TLShapeId, shape.id);
   }
@@ -56,18 +56,17 @@ export async function layoutKavlaNodes(editor: Editor, selection = editor.getSel
   function recordEdge(from: string, to: string) {
     shapeEdges.push({ from, to });
     const parent = shapesById.get(from as TLShapeId);
-    if (parent?.type === "chart-shape" && shapesById.get(to as TLShapeId)?.type === "sql-text-area")
-      upstreamCharts.add(parent.id);
+    if (parent?.type === "chart-shape" && isSQLShape(shapesById.get(to as TLShapeId))) upstreamCharts.add(parent.id);
   }
   for (const shape of shapes) {
     if (shape.type === "arrow") {
       const { start, end } = getArrowBindings(editor, shape as TLArrowShape);
       if (start && end) recordEdge(start.toId, end.toId);
-    } else if (shape.type === "data-source" || isComputeShape(shape) || shape.type === "knob") {
-      const props = (shape as DataSourceShape | ComputeShape | KnobShape).props;
+    } else if (shape.type === "data-source" || isQueryNode(shape) || shape.type === "knob") {
+      const props = (shape as DataSourceShape | QueryNodeShape | KnobShape).props;
       for (const id of props.upstreamShapeIds ?? []) recordEdge(id, shape.id);
       for (const id of props.downstreamShapeIds ?? []) recordEdge(shape.id, id);
-      if (isComputeShape(shape)) {
+      if (isQueryNode(shape)) {
         const resultId = shape.props.linkedTableId;
         if (resultId) recordEdge(shape.id, resultId);
       }
@@ -84,7 +83,7 @@ export async function layoutKavlaNodes(editor: Editor, selection = editor.getSel
     const visited = new Set<TLShapeId>();
     while (current && !visited.has(current.id)) {
       visited.add(current.id);
-      if (isComputeShape(current) || upstreamCharts.has(current.id)) return current.id;
+      if (isQueryNode(current) || upstreamCharts.has(current.id)) return current.id;
       if (!isQueryView(current)) return;
       const source: string | null = current.props.sourceShapeId;
       // Some older documents only have the query's linkedTableId reference.
@@ -113,7 +112,7 @@ export async function layoutKavlaNodes(editor: Editor, selection = editor.getSel
   }
 
   const branchNodeIds = new Set(
-    [...membersByGroup.keys()].filter((id) => isComputeShape(shapesById.get(id)) || upstreamCharts.has(id))
+    [...membersByGroup.keys()].filter((id) => isQueryNode(shapesById.get(id)) || upstreamCharts.has(id))
   );
   const groups = new Map<TLShapeId, LayoutGroup>();
   const viewGap = 40;
@@ -332,8 +331,8 @@ export async function layoutKavlaNodes(editor: Editor, selection = editor.getSel
         const target = editor.getShape(end.toId);
         if (
           !source ||
-          !isComputeShape(target) ||
-          !["sql-text-area", "python-text-area", "data-source", "knob", "chart-shape"].includes(source.type)
+          !isQueryNode(target) ||
+          !["query-node", "data-source", "knob", "chart-shape"].includes(source.type)
         )
           continue;
         editor.updateBindings(

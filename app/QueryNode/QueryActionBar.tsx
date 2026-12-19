@@ -1,8 +1,16 @@
-import { BarChart3, Eye, EyeOff, Play, Search, Square } from "lucide-react";
-import { useEditor } from "tldraw";
+import { isPythonShape, type QueryNodeShape } from "./types";
+import { BarChart3, Eye, EyeOff, Play, Plus, Square } from "lucide-react";
+import {
+  TldrawUiDropdownMenuRoot,
+  TldrawUiDropdownMenuTrigger,
+  TldrawUiDropdownMenuContent,
+  TldrawUiDropdownMenuItem,
+  useEditor,
+} from "tldraw";
+import { createLinkedQuery } from "./createLinkedQuery";
+import { quoteIdentifier } from "../src/duckdb/sql";
 import { createLinkedPython } from "../Python/createLinkedPython";
 import { PythonIcon } from "../Python/PythonIcon";
-import type { ComputeShape } from "../Python/types";
 import { useDelayedRunning } from "../util/ElapsedTime";
 
 const buttonBaseClass =
@@ -17,31 +25,35 @@ const buttonPressedClass = "shadow-[inset_2px_2px_0px_0px_rgba(0,0,0,0.1)] trans
 const ctaButtonClass =
   "h-9 px-4 text-xs font-black bg-orange-100 text-black border-2 border-black hover:bg-orange-200 shadow-[2px_2px_0px_0px_rgba(0,0,0,0.2)] hover:shadow-[3px_3px_0px_0px_rgba(0,0,0,1)] transition-all tracking-tight flex items-center gap-2 justify-center rounded cursor-pointer";
 
-interface SQLTextAreaActionBarProps {
+interface QueryActionBarProps {
   hasFooter: boolean;
   isRemoteRunning: boolean;
-  shape: ComputeShape;
+  shape: QueryNodeShape;
   onCancel: () => void;
-  onChainQuery: () => void;
   onCreateChart: () => void;
   onRun: () => void;
   onToggleTable: () => void;
 }
 
-export function SQLTextAreaActionBar({
+export function QueryActionBar({
   hasFooter,
   isRemoteRunning,
   shape,
   onCancel,
-  onChainQuery,
   onCreateChart,
   onRun,
   onToggleTable,
-}: SQLTextAreaActionBarProps) {
+}: QueryActionBarProps) {
   const editor = useEditor();
-  const python = shape.type === "python-text-area";
+  const python = isPythonShape(shape);
+  const chainSQL = () =>
+    createLinkedQuery(editor, shape.id, {
+      text: "SELECT * FROM " + quoteIdentifier(shape.props.name),
+      isDirty: true,
+    });
   const chainPython = () => createLinkedPython(editor, shape.id, shape.props.name);
-  const started = shape.meta.selectedAreaChartId && shape.props.isRunning ? shape.props.queryStartTime : null;
+  const started =
+    !python && shape.meta.selectedAreaChartId && shape.props.isRunning ? shape.props.queryStartTime : null;
   const showProgress = useDelayedRunning(started);
   const running = shape.props.isRunning && (started === null || showProgress);
   const runOrCancel = () => {
@@ -115,37 +127,40 @@ export function SQLTextAreaActionBar({
         )}
       </button>
 
-      <button
-        onClick={onChainQuery}
-        onPointerDown={(event) => {
-          event.stopPropagation();
-          if (event.pointerType === "touch") onChainQuery();
-        }}
-        className={queryActionButtonClass}
-        style={{
-          width: "100%",
-          justifyContent: "center",
-          touchAction: "none",
-        }}
-        aria-label="Chain Query"
-        title="Chain Query"
-      >
-        <Search size={16} /> <span className="kavla-control-label">Query</span>
-      </button>
-
-      <button
-        onClick={chainPython}
-        onPointerDown={(event) => {
-          event.stopPropagation();
-          if (event.pointerType === "touch") chainPython();
-        }}
-        className={`${buttonBaseClass} ${buttonShadowClass}`}
-        style={{ width: "100%", touchAction: "none", backgroundColor: "#dcfce7" }}
-        aria-label="Chain Python"
-        title="Use this result in a new Python node"
-      >
-        <PythonIcon /> <span className="kavla-control-label">Python</span>
-      </button>
+      <div className="w-full" onPointerDown={(event) => event.stopPropagation()}>
+        <TldrawUiDropdownMenuRoot id={"chain-" + shape.id}>
+          <TldrawUiDropdownMenuTrigger>
+            <button
+              type="button"
+              className={queryActionButtonClass + " w-full"}
+              aria-label="Chain query"
+              title="Use this result in a new query"
+            >
+              <Plus size={16} /> <span className="kavla-control-label">Chain</span>
+            </button>
+          </TldrawUiDropdownMenuTrigger>
+          <TldrawUiDropdownMenuContent alignOffset={0} sideOffset={4}>
+            <TldrawUiDropdownMenuItem>
+              <button
+                type="button"
+                className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-sm font-bold hover:bg-yellow-100"
+                onClick={chainSQL}
+              >
+                SQL query
+              </button>
+            </TldrawUiDropdownMenuItem>
+            <TldrawUiDropdownMenuItem>
+              <button
+                type="button"
+                className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-sm font-bold hover:bg-green-100"
+                onClick={chainPython}
+              >
+                <PythonIcon /> Python transformation
+              </button>
+            </TldrawUiDropdownMenuItem>
+          </TldrawUiDropdownMenuContent>
+        </TldrawUiDropdownMenuRoot>
+      </div>
 
       <button
         onClick={runOrCancel}

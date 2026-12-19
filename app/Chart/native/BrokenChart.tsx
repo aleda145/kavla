@@ -1,6 +1,6 @@
 import { createPortal } from "react-dom";
 import { useValue, type Editor } from "tldraw";
-import { isComputeShape } from "../../Python/types";
+import { isQueryNode } from "../../QueryNode/types";
 import { ErrorPanel } from "../../util/ErrorPanel";
 import type { ChartFailure } from "./chart-error";
 
@@ -18,7 +18,7 @@ export function BrokenChart({
     "broken chart query",
     () => {
       const shape = queryId && editor.getShape(queryId);
-      return isComputeShape(shape) ? shape : null;
+      return isQueryNode(shape) ? shape : null;
     },
     [editor, queryId]
   );

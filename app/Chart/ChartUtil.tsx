@@ -25,15 +25,9 @@ export class ChartUtil extends ShapeUtil<ChartShape> {
 
   canReceiveNewChildrenOfType(shape: ChartShape, type: TLShape["type"]) {
     if (shape.isLocked) return false;
-    return ![
-      "data-source",
-      "python-text-area",
-      "sql-text-area",
-      "sql-result-table",
-      "chart-shape",
-      "lens-shape",
-      "summary-shape",
-    ].includes(type);
+    return !["data-source", "query-node", "sql-result-table", "chart-shape", "lens-shape", "summary-shape"].includes(
+      type
+    );
   }
 
   providesBackgroundForChildren(): boolean {

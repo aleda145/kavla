@@ -1,3 +1,4 @@
+import { isSQLShape } from "../QueryNode/types.ts";
 import { useMemo, useRef, useCallback, useEffect } from "react";
 import CodeMirror from "@uiw/react-codemirror";
 import { pythonExtensions } from "../Python/editor";
@@ -417,7 +418,7 @@ export const LiveCodeMirror = ({
         continue;
       }
 
-      if (entry.type === "python-text-area") {
+      if (entry.language === "python") {
         const shape = editor.getShape<PythonShape>(shapeId as TLShapeId);
         const table = shape && pythonResultTable(shape);
         if (table && !shape?.props.stale && !shape?.props.isDirty) {
@@ -434,7 +435,7 @@ export const LiveCodeMirror = ({
       }
 
       const queryShape = editor.getShape<SQLTextAreaShape>(shapeId as TLShapeId);
-      if (!queryShape) continue;
+      if (!isSQLShape(queryShape)) continue;
 
       const dagWalk = walkSQLDag(editor, queryShape.props.text, queryShape.id);
       if (!dagWalk.ok) continue;
@@ -616,7 +617,7 @@ export const LiveCodeMirror = ({
           resizeTimeoutRef.current = setTimeout(() => {
             resizeTimeoutRef.current = null;
             const shape = editor.getShape(shapeId);
-            if (!shape || shape.type !== "sql-text-area") return;
+            if (!shape || !isSQLShape(shape)) return;
             if ((shape.props as any).isManuallyResized) return;
 
             let { w, h } = shape.props as any;
@@ -645,7 +646,7 @@ export const LiveCodeMirror = ({
             if (changed) {
               editor.updateShape({
                 id: shapeId,
-                type: "sql-text-area",
+                type: "query-node",
                 props: { w, h },
               });
             }

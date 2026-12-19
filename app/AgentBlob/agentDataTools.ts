@@ -1,6 +1,6 @@
+import { isQueryNode, type QueryNodeShape } from "../QueryNode/types.ts";
 import type { Editor, TLShapeId } from "tldraw";
 import type { DataSourceShape } from "../DataSource/data-source-types";
-import type { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
 import type { AgentToolEnvironment } from "../client/localServer/agentRuns";
 import { quoteIdentifier } from "../src/duckdb/sql";
 import { buildColumnStatsQuery, parseColumnStatsRows } from "../src/duckdb/column-stats-sql";
@@ -9,13 +9,12 @@ import { walkSQLDag, buildRemoteSQLFromDag } from "../SQLTextArea/walkSQLDag";
 import { loadQueryResultRows } from "../client/loadQueryResultRows";
 import { randomUUID } from "../util/randomUUID";
 
-export function resolveAgentDataShape(editor: Editor, shapeId: string): DataSourceShape | SQLTextAreaShape {
+export function resolveAgentDataShape(editor: Editor, shapeId: string): DataSourceShape | QueryNodeShape {
   const seen = new Set<string>();
   let shape = editor.getShape(shapeId as TLShapeId);
   while (shape && !seen.has(shape.id)) {
     seen.add(shape.id);
-    if (shape.type === "data-source" || shape.type === "sql-text-area")
-      return shape as DataSourceShape | SQLTextAreaShape;
+    if (shape.type === "data-source" || isQueryNode(shape)) return shape as DataSourceShape | QueryNodeShape;
     shape =
       "sourceShapeId" in shape.props && typeof shape.props.sourceShapeId === "string"
         ? editor.getShape(shape.props.sourceShapeId as TLShapeId)
@@ -32,7 +31,7 @@ export async function getAgentDataPreview(
   signal?: AbortSignal
 ): Promise<Record<string, unknown>[]> {
   const shape = resolveAgentDataShape(editor, shapeId);
-  if (shape.type !== "sql-text-area") throw new Error("Create a visible query to preview this source.");
+  if (!isQueryNode(shape)) throw new Error("Create a visible query to preview this source.");
   if (shape.props.isDirty || shape.props.stale || shape.props.error || !shape.props.lastRunStats)
     throw new Error("Run the source query first.");
   return loadQueryResultRows(data.getQueryResultPage, shape.id, limit, signal);
@@ -44,7 +43,7 @@ export async function computeAgentProfiles(
   env: AgentToolEnvironment
 ): Promise<Record<string, unknown>> {
   const shape = resolveAgentDataShape(editor, String(args.shapeId || ""));
-  if (shape.type === "sql-text-area" && (shape.props.isDirty || shape.props.stale || shape.props.error))
+  if (isQueryNode(shape) && (shape.props.isDirty || shape.props.stale || shape.props.error))
     throw new Error("Run this visible query before profiling its output.");
   const schema = (shape.type === "data-source" ? shape.props.metadata : shape.props.outputSchema) || [];
   const columns = Array.isArray(args.columns) ? args.columns : schema.slice(0, 12).map((column) => column.name);
@@ -106,16 +105,19 @@ export async function computeAgentProfiles(
       )
     ) as ColumnStats;
     profiles[column.name] = profile;
-    const current = editor.getShape<DataSourceShape | SQLTextAreaShape>(shape.id);
+    const current = editor.getShape<DataSourceShape | QueryNodeShape>(shape.id);
     if (
       !current ||
       current.props.name !== shape.props.name ||
-      (shape.type === "sql-text-area" &&
-        current.type === "sql-text-area" &&
-        (current.props.text !== shape.props.text || current.props.isDirty || current.props.stale))
+      (isQueryNode(shape) &&
+        isQueryNode(current) &&
+        (current.props.language !== shape.props.language ||
+          current.props.text !== shape.props.text ||
+          current.props.isDirty ||
+          current.props.stale))
     )
       throw new Error("The source changed while profiling it.");
-    editor.updateShape<DataSourceShape | SQLTextAreaShape>({
+    editor.updateShape<DataSourceShape | QueryNodeShape>({
       id: shape.id,
       type: shape.type,
       props: { columnStats: { ...current.props.columnStats, ...profiles } },

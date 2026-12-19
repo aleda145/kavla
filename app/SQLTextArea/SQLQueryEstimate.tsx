@@ -1,3 +1,4 @@
+import { isSQLShape } from "../QueryNode/types";
 import { useValue, type Editor } from "tldraw";
 import { QueryEstimate } from "../util/QueryEstimate";
 import type { QueryEstimateRequest } from "../client/queryEstimate";
@@ -10,7 +11,7 @@ export function SQLQueryEstimate({ editor, shape }: { editor: Editor; shape: SQL
     "SQL dry run inputs",
     (): { request: QueryEstimateRequest | null; unavailableReason?: string } => {
       const current = editor.getShape<SQLTextAreaShape>(shape.id);
-      if (!current) return { request: null };
+      if (!isSQLShape(current)) return { request: null };
       try {
         const { orderedDependencies } = getOrderedDependenciesForSQL(editor, current.props.text, current.id);
         const execution = describeQueryExecution(orderedDependencies);

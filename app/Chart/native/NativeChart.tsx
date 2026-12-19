@@ -1,3 +1,4 @@
+import { isSQLShape, type QueryNodeShape } from "../../QueryNode/types.ts";
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import {
@@ -57,17 +58,16 @@ import type { GroupBarsBy } from "./bar-query";
 import { chartFailure, type ChartFailure, UpstreamChartError } from "./chart-error";
 import { BrokenChart } from "./BrokenChart";
 import { AutoChartSuggestion } from "./AutoChartSuggestion";
-import type { ComputeShape } from "../../Python/types";
 import { useData } from "../../client/useLocalServer";
 import { useJustIcons } from "../../client/justIcons";
-import { queryActionButtonClass } from "../../SQLTextArea/SQLTextAreaActionBar";
+import { queryActionButtonClass } from "../../QueryNode/QueryActionBar";
 import { SQL_RESULT_BUTTON_CLASS } from "../../SQLResultArea/sql-result-area-styles";
 import { setSQLResultSort } from "../../SQLResultArea/sql-result-sorting";
 import { executeSQLShape } from "../../SQLTextArea/executeSQLShape";
 import { ElapsedTime, useDelayedRunning } from "../../util/ElapsedTime";
 import { toValidSqlName } from "../../util/sql";
 import { getUniqueName } from "../../util/getUniqueName";
-import { createLinkedQuery } from "../../SQLTextArea/createLinkedQuery";
+import { createLinkedQuery } from "../../QueryNode/createLinkedQuery";
 import { chartSlice, type SliceSide } from "./chart-slice";
 import {
   drawingVertices,
@@ -197,7 +197,7 @@ async function withResultView<T>(
     return await load();
   } catch (error) {
     if (!isCurrent() || !/_kavla_result_[a-f0-9]+.*does not exist/is.test(message(error))) throw error;
-    const sourceShape = editor.getShape<ComputeShape>(sourceId);
+    const sourceShape = editor.getShape<QueryNodeShape>(sourceId);
     if (!sourceShape) throw new Error("The source query no longer exists.");
     try {
       await restoreRemoteQueryView(editor, sourceShape, runRemoteQuery);
@@ -772,8 +772,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }
   async function orderSourceByX() {
     if (!source || !currentPlot?.lineBacktracks || !canEditSource) return;
-    const upstream = editor.getShape<ComputeShape>(source.id);
-    if (upstream?.type !== "sql-text-area" || upstream.props.isRunning || upstream.props.isDirty) return;
+    const upstream = editor.getShape<QueryNodeShape>(source.id);
+    if (!isSQLShape(upstream) || upstream.props.isRunning || upstream.props.isDirty) return;
     try {
       const columns = (upstream.props.outputSchema ?? []).map((column) => column.name);
       const sql = setSQLResultSort(upstream.props.text, currentPlot.x.field, columns, "asc");
@@ -1792,23 +1792,20 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           {shape.props.name}
         </strong>
         {currentPlot && plotControls}
-        {currentPlot?.lineBacktracks &&
-          canEditSource &&
-          source &&
-          editor.getShape(source.id)?.type === "sql-text-area" && (
-            <button
-              type="button"
-              className="kavla-scatter__button kavla-chart__order-source"
-              title={`This line doubles back. Order ${source?.name} by ${currentPlot.x.field} and rerun it.`}
-              disabled={busy}
-              onPointerDown={(event) => event.stopPropagation()}
-              onKeyDown={(event) => event.stopPropagation()}
-              onDoubleClick={(event) => event.stopPropagation()}
-              onClick={() => void orderSourceByX()}
-            >
-              <span>Order by {currentPlot.x.field}</span>
-            </button>
-          )}
+        {currentPlot?.lineBacktracks && canEditSource && source && isSQLShape(editor.getShape(source.id)) && (
+          <button
+            type="button"
+            className="kavla-scatter__button kavla-chart__order-source"
+            title={`This line doubles back. Order ${source?.name} by ${currentPlot.x.field} and rerun it.`}
+            disabled={busy}
+            onPointerDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            onDoubleClick={(event) => event.stopPropagation()}
+            onClick={() => void orderSourceByX()}
+          >
+            <span>Order by {currentPlot.x.field}</span>
+          </button>
+        )}
         {chartNotice && (
           <span role="status" aria-label={chartNotice} title={chartNotice}>
             <CircleAlert size={16} />

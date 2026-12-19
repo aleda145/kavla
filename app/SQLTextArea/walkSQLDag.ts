@@ -1,3 +1,4 @@
+import { isPythonShape, isSQLShape } from "../QueryNode/types.ts";
 import type { Editor, TLShapeId } from "tldraw";
 import { pythonResultTable, type PythonShape } from "../Python/types";
 import type { DataSourceShape } from "../DataSource/data-source-types";
@@ -48,7 +49,7 @@ type SQLDagWalkResult =
 
 export function getMissingSourceMessage(orderedDependencies: SQLDependencyShape[]): string | null {
   for (const shape of orderedDependencies) {
-    if (shape.type !== "python-text-area") continue;
+    if (!isPythonShape(shape)) continue;
     if (shape.props.isRunning) return `Python node "${shape.props.name}" is running. Wait for it to finish.`;
     if (shape.props.isDirty || shape.props.stale || shape.props.error || !pythonResultTable(shape))
       return `Run Python node "${shape.props.name}" to refresh its result first.`;
@@ -63,10 +64,10 @@ export function getMissingSourceMessage(orderedDependencies: SQLDependencyShape[
 // A Python node may be edited or republished during a long SQL execution.
 export function pythonInputsChanged(editor: Editor, dependencies: SQLDependencyShape[]) {
   return dependencies.some((input) => {
-    if (input.type !== "python-text-area") return false;
+    if (!isPythonShape(input)) return false;
     const current = editor.getShape<PythonShape>(input.id);
     return (
-      !current ||
+      !isPythonShape(current) ||
       current.props.name !== input.props.name ||
       current.props.stale ||
       current.props.isDirty ||
@@ -120,7 +121,7 @@ export function describeQueryExecution(orderedDependencies: SQLDependencyShape[]
     Boolean(sourceName && sourceType) &&
     mountedFileDependencyCount === 0 &&
     orderedDependencies.every((dependency) => {
-      if (dependency.type === "python-text-area") return false;
+      if (isPythonShape(dependency)) return false;
       if (dependency.type !== "data-source") {
         return true;
       }
@@ -208,7 +209,7 @@ export function walkSQLDag(
       throw new Error("A query cannot read its own output, including through a chart selection.");
     resolveSelectedAreaSQL(editor, sqlText, shapeId);
     for (const dependency of dependencies.orderedDependencies) {
-      if (dependency.type === "sql-text-area") resolveSelectedAreaSQL(editor, dependency.props.text, dependency.id);
+      if (isSQLShape(dependency)) resolveSelectedAreaSQL(editor, dependency.props.text, dependency.id);
     }
   } catch (error) {
     return {
@@ -223,7 +224,7 @@ export function walkSQLDag(
     try {
       resolveKnobSQL(editor, sqlText);
       for (const dependency of orderedDependencies) {
-        if (dependency.type === "sql-text-area") resolveKnobSQL(editor, dependency.props.text);
+        if (isSQLShape(dependency)) resolveKnobSQL(editor, dependency.props.text);
       }
     } catch (error) {
       return {
@@ -269,12 +270,12 @@ export function buildRemoteSQLFromDag(
     return resolveSelectedAreaSQL(editor, sql, ownerId);
   };
   const ctes = orderedDependencies.map((dependency) => {
-    if (dependency.type === "python-text-area") {
+    if (isPythonShape(dependency)) {
       const table = pythonResultTable(dependency);
       if (!table) throw new Error(`Run Python node "${dependency.props.name}" first.`);
       return `${quoteIdentifier(dependency.props.name)} AS (SELECT * FROM ${quoteIdentifier(table)})`;
     }
-    if (dependency.type === "sql-text-area")
+    if (isSQLShape(dependency))
       return `${quoteIdentifier(dependency.props.name)} AS (${prepareQuery(dependency.props.text, dependency.id)}\n)`;
     const source = getRemoteSourceMetadata(dependency);
     if (!source) throw new Error(`Source "${dependency.props.name}" is unavailable.`);

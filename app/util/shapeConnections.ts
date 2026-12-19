@@ -1,10 +1,10 @@
 import { getArrowBindings, type Editor, type TLArrowShape, type TLShape, type TLShapeId } from "tldraw";
 import type { DataSourceShape } from "../DataSource/data-source-types";
-import { isComputeShape, type ComputeShape } from "../Python/types";
+import { isSQLShape, isQueryNode, type QueryNodeShape } from "../QueryNode/types";
 import type { KnobShape } from "../Knob/knob-types";
 import createArrowBetweenShapes from "./CreateArrowBetweenShapes";
 
-type ConnectionShape = DataSourceShape | ComputeShape | KnobShape;
+type ConnectionShape = DataSourceShape | QueryNodeShape | KnobShape;
 type ConnectionProps = Pick<ConnectionShape["props"], "downstreamShapeIds" | "upstreamShapeIds">;
 
 interface ConnectorArrow {
@@ -14,7 +14,7 @@ interface ConnectorArrow {
 }
 
 function isConnectionShape(shape: TLShape | undefined): shape is ConnectionShape {
-  return shape?.type === "data-source" || isComputeShape(shape) || shape?.type === "knob";
+  return shape?.type === "data-source" || isQueryNode(shape) || shape?.type === "knob";
 }
 
 function updateConnectionProps(editor: Editor, shape: ConnectionShape, props: Partial<ConnectionProps>) {
@@ -31,7 +31,7 @@ function updateConnectionProps(editor: Editor, shape: ConnectionShape, props: Pa
     return;
   }
 
-  editor.updateShape<ComputeShape>({
+  editor.updateShape<QueryNodeShape>({
     id: shape.id,
     type: shape.type,
     props,
@@ -91,9 +91,9 @@ export function connectShapes(editor: Editor, upstreamShapeId: TLShapeId, downst
   if (!downstreamShape) {
     throw new Error(`Downstream shape ${downstreamShapeId} does not exist.`);
   }
-  if (upstreamShape.type === "chart-shape" && downstreamShape.type !== "sql-text-area")
+  if (upstreamShape.type === "chart-shape" && !isSQLShape(downstreamShape))
     throw new Error("Chart selections connect to SQL queries.");
-  if (downstreamShape.type === "knob" || (upstreamShape.type === "knob" && downstreamShape.type !== "sql-text-area")) {
+  if (downstreamShape.type === "knob" || (upstreamShape.type === "knob" && !isSQLShape(downstreamShape))) {
     throw new Error("Knobs can only connect to SQL queries, as inputs.");
   }
 

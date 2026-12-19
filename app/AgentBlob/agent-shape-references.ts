@@ -1,3 +1,4 @@
+import { isPythonShape } from "../QueryNode/types";
 import { renderPlaintextFromRichText, type Editor, type TLNoteShape, type TLShape } from "tldraw";
 
 export type ContextBadge = {
@@ -10,7 +11,7 @@ export type ContextBadge = {
 export function isContextShape(shape: TLShape) {
   return [
     "data-source",
-    "sql-text-area",
+    "query-node",
     "sql-result-table",
     "chart-shape",
     "note",
@@ -46,7 +47,7 @@ export function getCanvasBadges(editor: Editor): ContextBadge[] {
       names.add(name.toLowerCase());
       const colors: Record<string, [string, string]> = {
         "data-source": ["#dbeafe", "#3b82f6"],
-        "sql-text-area": ["#fef9c3", "#ca8a04"],
+        "query-node": isPythonShape(shape) ? ["#dcfce7", "#16a34a"] : ["#fef9c3", "#ca8a04"],
         "sql-result-table": ["#dcfce7", "#16a34a"],
         "chart-shape": ["#fce7f3", "#db2777"],
         "lens-shape": ["#fce7f3", "#db2777"],

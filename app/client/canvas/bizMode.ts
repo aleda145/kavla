@@ -1,3 +1,4 @@
+import { isSQLShape } from "../../QueryNode/types.ts";
 import { atom, useValue, type Editor, type TLShapeId } from "tldraw";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { getLayoutSelection } from "./layoutSelection";
@@ -19,7 +20,7 @@ function modeFor(editor: Editor) {
 }
 
 export function getBizModeSelection(editor: Editor): SQLTextAreaShape[] {
-  return getLayoutSelection(editor).filter((shape): shape is SQLTextAreaShape => shape.type === "sql-text-area");
+  return getLayoutSelection(editor).filter((shape): shape is SQLTextAreaShape => isSQLShape(shape));
 }
 
 export function isBizMode(editor: Editor, shapeId: TLShapeId) {

@@ -39,7 +39,6 @@ import {
   Save,
   Sparkles,
 } from "lucide-react";
-import { PythonIcon } from "../../Python/PythonIcon";
 import { AgentLayer } from "../../AgentBlob/AgentOverlay";
 import { useAgentChatLayout } from "../../AgentBlob/AgentChatLayout";
 import { createOrFocusAgentChat } from "../../AgentBlob/agent-chat-store";
@@ -57,18 +56,12 @@ export const localUiOverrides: TLUiOverrides = {
   actions: (editor, actions, helpers) =>
     layoutActions(editor, canvasPreferenceActions(editor, actions, helpers), helpers),
   tools(editor, tools) {
-    tools["sql-text-area"] = {
-      id: "sql-text-area",
+    tools["query-node"] = {
+      id: "query-node",
       icon: "sql",
-      label: "sql-text-area",
+      label: "Query",
       kbd: "c",
-      onSelect: () => editor.setCurrentTool("sql-text-area"),
-    };
-    tools["python-text-area"] = {
-      id: "python-text-area",
-      icon: "sql",
-      label: "Python",
-      onSelect: () => editor.setCurrentTool("python-text-area"),
+      onSelect: () => editor.setCurrentTool("query-node"),
     };
     tools["data-source"] = {
       id: "data-source",
@@ -437,8 +430,7 @@ const LocalMenuPanel = memo(function LocalMenuPanel({
 function LocalToolbar(props: ComponentProps<typeof DefaultToolbar>) {
   const tools = useTools();
   const sourceSelected = useIsToolSelected(tools["data-source"]);
-  const sqlSelected = useIsToolSelected(tools["sql-text-area"]);
-  const pythonSelected = useIsToolSelected(tools["python-text-area"]);
+  const querySelected = useIsToolSelected(tools["query-node"]);
 
   return (
     <DefaultToolbar {...props}>
@@ -446,11 +438,8 @@ function LocalToolbar(props: ComponentProps<typeof DefaultToolbar>) {
         <DataToolButton tool={tools["data-source"]} selected={sourceSelected} label="Source">
           <Database size={20} strokeWidth={2} />
         </DataToolButton>
-        <DataToolButton tool={tools["sql-text-area"]} selected={sqlSelected} label="Query">
+        <DataToolButton tool={tools["query-node"]} selected={querySelected} label="Query">
           <FileTerminal size={20} strokeWidth={2} />
-        </DataToolButton>
-        <DataToolButton tool={tools["python-text-area"]} selected={pythonSelected} label="Python">
-          <PythonIcon size={20} />
         </DataToolButton>
         <div className="kavla-toolbar-divider" aria-hidden="true" />
       </div>
@@ -528,7 +517,7 @@ export function useLocalComponents({
         return (
           <DefaultKeyboardShortcutsDialog {...props}>
             <TldrawUiMenuItem {...tools["data-source"]} />
-            <TldrawUiMenuItem {...tools["sql-text-area"]} />
+            <TldrawUiMenuItem {...tools["query-node"]} />
             <TldrawUiMenuItem {...actions["toggle-biz-mode"]} icon="sql" />
             <TldrawUiMenuItem {...actions["toggle-just-icons"]} icon={undefined} />
             <TldrawUiMenuItem {...actions["layout-kavla-nodes"]} icon={undefined} />

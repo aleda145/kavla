@@ -1,3 +1,4 @@
+import { isSQLShape } from "../QueryNode/types.ts";
 import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { Pipette } from "lucide-react";
@@ -18,7 +19,7 @@ function getSourceSamples(editor: Editor, shapeId: TLShapeId) {
     if (!shape) return;
     if (shape.type === "data-source") {
       sources.set(id, shape as DataSourceShape);
-    } else if (shape.type === "sql-text-area") {
+    } else if (isSQLShape(shape)) {
       const query = shape as SQLTextAreaShape;
       // Follow the same SQL dependencies as execution, rather than saved arrows.
       for (const dependency of getOrderedDependenciesForSQL(editor, query.props.text, query.id).orderedDependencies) {

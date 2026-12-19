@@ -1,3 +1,4 @@
+import { isSQLShape } from "../QueryNode/types.ts";
 import { HTMLContainer, Rectangle2d, ShapeUtil, resizeBox, useValue, type TLResizeInfo, type TLShapeId } from "tldraw";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { format } from "sql-formatter";
@@ -55,7 +56,7 @@ export class LensUtil extends ShapeUtil<LensShape> {
       "Lens source",
       () => {
         const value = shape.props.sourceShapeId ? editor.getShape(shape.props.sourceShapeId as TLShapeId) : undefined;
-        return value?.type === "sql-text-area" ? (value as SQLTextAreaShape) : undefined;
+        return isSQLShape(value) ? (value as SQLTextAreaShape) : undefined;
       },
       [editor, shape.props.sourceShapeId]
     );

@@ -1,3 +1,4 @@
+import { isSQLShape } from "../QueryNode/types.ts";
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type SyntheticEvent } from "react";
 import {
   AlertCircle,
@@ -187,7 +188,7 @@ function Knob({ shape, editor }: { shape: KnobShape; editor: Editor }) {
         .getCurrentPageShapes()
         .filter(
           (candidate): candidate is SQLTextAreaShape =>
-            candidate.type === "sql-text-area" && isKnobQueryConnected(current, candidate as SQLTextAreaShape)
+            isSQLShape(candidate) && isKnobQueryConnected(current, candidate as SQLTextAreaShape)
         );
       return getKnobUpstreamSources(editor, queries).flatMap(({ query, source }) => {
         const columns = source.type === "data-source" ? source.props.metadata : source.props.outputSchema;
@@ -253,14 +254,14 @@ function Knob({ shape, editor }: { shape: KnobShape; editor: Editor }) {
     if (disabled || nextName === name) return;
     editor.run(() => {
       for (const query of editor.getCurrentPageShapes()) {
-        if (query.type !== "sql-text-area") continue;
+        if (!isSQLShape(query)) continue;
         const sqlQuery = query as SQLTextAreaShape;
         const text = mapKnobParameters(
           sqlQuery.props.text,
           (parameter) => `{${parameter.toUpperCase() === name.toUpperCase() ? nextName : parameter}}`
         );
         if (text !== sqlQuery.props.text)
-          editor.updateShape<SQLTextAreaShape>({ id: query.id, type: "sql-text-area", props: { text, isDirty: true } });
+          editor.updateShape<SQLTextAreaShape>({ id: query.id, type: "query-node", props: { text, isDirty: true } });
       }
       update({ name: nextName });
     });

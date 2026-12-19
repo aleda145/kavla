@@ -2,7 +2,7 @@ import { createShapeId, type Editor, type TLShapeId } from "tldraw";
 import type { LocalServerContextType } from "../../client/localServer/types";
 import { cancelPendingAutoPlacement, getAdjacentPlacement } from "../../client/canvas/autoPlacement";
 import { executeSQLShape } from "../../SQLTextArea/executeSQLShape";
-import { isComputeShape } from "../../Python/types";
+import { isQueryNode } from "../../QueryNode/types";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { getUniqueName } from "../../util/getUniqueName";
 import { connectShapes, disconnectShapes } from "../../util/shapeConnections";
@@ -21,7 +21,7 @@ export async function createBarQuery(
   if (!current || current.props !== chart.props || chart.props.chartType !== "bar")
     throw new Error("The chart configuration changed.");
   const source = editor.getShape(chart.props.sourceShapeId as TLShapeId);
-  if (!isComputeShape(source) || source.props.stale || source.props.isRunning || source.props.isDirty)
+  if (!isQueryNode(source) || source.props.stale || source.props.isRunning || source.props.isDirty)
     throw new Error("Run the source query before grouping its rows.");
   if (editor.getIsReadonly() || editor.isShapeOrAncestorLocked(chart.id) || editor.isShapeOrAncestorLocked(source.id))
     throw new Error("Unlock the chart and its source to create a grouped query.");
@@ -45,7 +45,7 @@ export async function createBarQuery(
     editor.run(() => {
       editor.createShape<SQLTextAreaShape>({
         id: queryId,
-        type: "sql-text-area",
+        type: "query-node",
         parentId: current.parentId,
         x: current.x,
         y: current.y,

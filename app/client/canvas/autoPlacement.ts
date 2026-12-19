@@ -6,7 +6,7 @@ import {
   type TLShape,
   type TLShapeId,
 } from "tldraw";
-import { isComputeShape } from "../../Python/types";
+import { isSQLShape, isQueryNode } from "../../QueryNode/types";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { getSelectedAreaSource } from "../../SQLTextArea/selected-area";
 import { extractTableNames } from "../../util/parseSql";
@@ -227,8 +227,7 @@ export function cancelPendingAutoPlacement(editor: Editor, id: TLShapeId): void 
 
 const nodeTypes = new Set([
   "data-source",
-  "sql-text-area",
-  "python-text-area",
+  "query-node",
   "sql-result-table",
   "chart-shape",
   "lens-shape",
@@ -264,7 +263,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
       const box = editor.getShapePageBounds(shape);
       if (box) occupied.set(shape.id, { x: box.x, y: box.y, w: box.w, h: box.h });
     }
-    if (isComputeShape(shape) || shape.type === "data-source") {
+    if (isQueryNode(shape) || shape.type === "data-source") {
       names.set(String((shape.props as { name: string }).name).toLowerCase(), shape.id);
     }
     for (const binding of editor.getBindingsToShape(shape.id, "arrow")) dirtyArrows.add(binding.fromId);
@@ -287,16 +286,14 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
       artifacts?: { shapeId: string }[];
     };
     const area =
-      shape.type === "sql-text-area" && props.text
-        ? getSelectedAreaSource(editor, props.text, shape as SQLTextAreaShape)
-        : null;
+      isSQLShape(shape) && props.text ? getSelectedAreaSource(editor, props.text, shape as SQLTextAreaShape) : null;
     // A selection query can also join other tables. Its placement starts at the chart.
     const ids = new Set<string>(area?.chart ? [area.chart.id] : []);
     for (const id of props.upstreamShapeIds ?? []) ids.add(id);
     if (props.sourceShapeId) ids.add(props.sourceShapeId);
     if (props.artifacts) props.artifacts.forEach((artifact) => ids.add(artifact.shapeId));
     if (shape.type === "knob") props.downstreamShapeIds?.forEach((id) => ids.add(id));
-    if (shape.type === "sql-text-area" && props.text) {
+    if (isSQLShape(shape) && props.text) {
       for (const name of extractTableNames(props.text)) {
         if (area?.relations.some((relation) => relation === name.toLowerCase())) continue;
         const id = names.get(name.toLowerCase());
@@ -334,7 +331,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
     const connectorIds = new Set(bindings.map((binding) => binding.fromId));
     // Creation helpers add bindings just after creating the shape. Wait for
     // those so we can measure the real connector, rather than guessing its path.
-    if (isComputeShape(shape) || views.has(shape.type)) {
+    if (isQueryNode(shape) || views.has(shape.type)) {
       const connectedInputs = new Set(
         bindings
           .filter((binding) => binding.props.terminal === "end")
@@ -350,7 +347,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
     let anchorId = inputs.find((id) => editor.getShape(id)?.type !== "knob") ?? inputs[0];
     const visited = new Set<TLShapeId>();
     while (anchorId && views.has(editor.getShape(anchorId)!.type) && !visited.has(anchorId)) {
-      if (shape.type === "sql-text-area" && editor.getShape(anchorId)!.type === "chart-shape") break;
+      if (isSQLShape(shape) && editor.getShape(anchorId)!.type === "chart-shape") break;
       visited.add(anchorId);
       const source = parents(editor.getShape(anchorId)!)[0];
       if (!source) break;
@@ -358,14 +355,13 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
     }
     const anchor = anchorId && editor.getShapePageBounds(anchorId);
     let preferred = anchorId ? establishedDirection(anchorId) : "RIGHT";
-    if (isComputeShape(shape) && anchorId && anchor) {
+    if (isQueryNode(shape) && anchorId && anchor) {
       const counts = new Map<LayoutDirection, number>();
       for (const binding of editor.getBindingsToShape<TLArrowBinding>(anchorId, "arrow")) {
         if (binding.props.terminal !== "start") continue;
         const arrow = editor.getShape<TLArrowShape>(binding.fromId);
         const end = arrow && getArrowBindings(editor, arrow).end;
-        if (!end || end.toId === shape.id || pending.has(end.toId) || !isComputeShape(editor.getShape(end.toId)))
-          continue;
+        if (!end || end.toId === shape.id || pending.has(end.toId) || !isQueryNode(editor.getShape(end.toId))) continue;
         const sibling = occupied.get(end.toId);
         if (!sibling) continue;
         const direction = directionBetween(anchor, sibling);
@@ -542,7 +538,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
       for (const id of pending) dirty.add(id);
     }),
     editor.sideEffects.registerAfterChangeHandler("shape", (before, after) => {
-      if (isComputeShape(before) || before.type === "data-source") {
+      if (isQueryNode(before) || before.type === "data-source") {
         const name = String((before.props as { name: string }).name).toLowerCase();
         if (names.get(name) === before.id) names.delete(name);
       }
@@ -558,7 +554,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
       // Native text/drawings can change bounds without explicit dimensions.
       if (after.type === "draw" || after.type === "highlight") dirtyStrokes.add(after.id);
       else if (geometryChanged || !nodeTypes.has(after.type)) index(after);
-      else if (isComputeShape(after) || after.type === "data-source") {
+      else if (isQueryNode(after) || after.type === "data-source") {
         names.set(String((after.props as { name: string }).name).toLowerCase(), after.id);
       }
       if (

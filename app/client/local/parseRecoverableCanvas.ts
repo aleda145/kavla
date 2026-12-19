@@ -1,3 +1,4 @@
+import { migrateLegacyQuery } from "../../QueryNode/migrations";
 import { parseTldrawJsonFile, type Editor, type SerializedSchema, type TLRecord, type TLStoreSnapshot } from "tldraw";
 
 type RawRecord = Record<string, unknown> & { id: string; typeName: string };
@@ -11,9 +12,17 @@ export function parseRecoverableCanvas(editor: Editor, json: string): CanvasReco
   // The Kavla archive also carries undo history, which tldraw's file
   // validator does not accept as a top-level field.
   const { kavlaUndo: _undo, ...canvasFile } = JSON.parse(json) as Record<string, unknown>;
+  const input = canvasFile as { tldrawFileFormatVersion: number; schema: SerializedSchema; records: unknown[] };
+  if (Array.isArray(input.records)) input.records.forEach(migrateLegacyQuery);
+  if (input.schema?.schemaVersion === 2 && input.schema.sequences) {
+    const sequences = input.schema.sequences;
+    // The first eleven migrations belong to the original SQL props.
+    sequences["com.tldraw.shape.query-node"] ??= sequences["com.tldraw.shape.sql-text-area"] ?? 0;
+    delete sequences["com.tldraw.shape.sql-text-area"];
+    delete sequences["com.tldraw.shape.python-text-area"];
+  }
   const strict = parseTldrawJsonFile({ json: JSON.stringify(canvasFile), schema: editor.store.schema });
   if (strict.ok) return { snapshot: strict.value.getStoreSnapshot(), warnings: [] };
-  const input = canvasFile as { tldrawFileFormatVersion: number; schema: SerializedSchema; records: unknown[] };
   if (input.tldrawFileFormatVersion !== 1 || !Array.isArray(input.records) || input.schema?.schemaVersion !== 2) {
     throw new Error("This file is not a supported Kavla canvas document.");
   }

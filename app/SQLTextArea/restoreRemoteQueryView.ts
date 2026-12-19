@@ -1,8 +1,8 @@
+import { isPythonShape, isSQLShape, resultLanguage, type QueryNodeShape } from "../QueryNode/types.ts";
 import { backendRevision } from "../client/backendCompute";
 import type { Editor } from "tldraw";
 import type { LocalServerContextType } from "../client/localServer/types";
 import { MissingQueryResultError } from "../client/localServer/types";
-import type { ComputeShape } from "../Python/types";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
 import { buildRemoteSQLFromDag, walkSQLDag, type SQLDagExecutionPlan } from "./walkSQLDag";
@@ -39,7 +39,7 @@ export function prepareQueryResult(
 ) {
   const { executionState, orderedDependencies } = plan;
   const sql = buildRemoteSQLFromDag(text, orderedDependencies, editor, queryId);
-  const pythonInputIds = orderedDependencies.filter((d) => d.type === "python-text-area").map((d) => d.id);
+  const pythonInputIds = orderedDependencies.filter((d) => isPythonShape(d)).map((d) => d.id);
   return {
     execution: {
       sql,
@@ -79,7 +79,7 @@ function savedQueryResult(editor: Editor, query: SQLTextAreaShape) {
   const dag = walkSQLDag(editor, query.props.text, query.id, { skipBigQueryKnobValues: true });
   if (!dag.ok) throw new Error(dag.error.message);
   if (hasBigQueryDependency(dag.plan.orderedDependencies)) throw new MissingQueryResultError(bigQueryRestoreMessage);
-  if (dag.plan.orderedDependencies.some((d) => d.type === "sql-text-area" && d.props.isDirty)) {
+  if (dag.plan.orderedDependencies.some((d) => isSQLShape(d) && d.props.isDirty)) {
     throw new MissingQueryResultError(
       "The saved result is unavailable and its upstream SQL has edits. Run the query to load a result."
     );
@@ -97,7 +97,7 @@ export function clearRestoredRemoteQueryMetadata(shapeId: string): void {
 
 export function restoreRemoteQueryView(
   editor: Editor,
-  queryShape: ComputeShape,
+  queryShape: QueryNodeShape,
   runRemoteQuery: LocalServerContextType["runRemoteQuery"]
 ): Promise<RestoredRemoteQueryMetadata> {
   const pending = pendingRestorations.get(queryShape.id);
@@ -105,13 +105,22 @@ export function restoreRemoteQueryView(
 
   const revision = backendRevision.get();
   const operation = (async () => {
-    const currentShape = editor.getShape<ComputeShape>(queryShape.id);
+    const currentShape = editor.getShape<QueryNodeShape>(queryShape.id);
     if (!currentShape) {
       throw new Error("The query for this result no longer exists.");
     }
-    if (currentShape.type === "python-text-area")
-      throw new MissingQueryResultError(`Run Python node "${currentShape.props.name}" to load this result.`);
-    if (!currentShape.props.lastRunStats || currentShape.props.isRunning || currentShape.props.error)
+    if (resultLanguage(currentShape) === "python")
+      throw new MissingQueryResultError(
+        isPythonShape(currentShape)
+          ? `Run Python node "${currentShape.props.name}" to load this result.`
+          : "The previous Python result is unavailable. Switch back to Python and run it, or run the SQL draft."
+      );
+    if (
+      !isSQLShape(currentShape) ||
+      !currentShape.props.lastRunStats ||
+      currentShape.props.isRunning ||
+      currentShape.props.error
+    )
       throw new MissingQueryResultError();
     const { hasBigQuery, execution } = savedQueryResult(editor, currentShape);
     if (hasBigQuery) throw new MissingQueryResultError(bigQueryRestoreMessage);

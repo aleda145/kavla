@@ -1,3 +1,4 @@
+import { isSQLShape } from "../QueryNode/types.ts";
 import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { atom, createShapeId, useEditor, useValue, type Editor } from "tldraw";
 import { backendRevision } from "../client/backendCompute";
@@ -90,7 +91,7 @@ export function useSQLBizStats(
         if (!sql) return { status: "waiting" };
         try {
           const current = editor.getShape<SQLTextAreaShape>(shape.id);
-          if (!current || current.props.text !== shape.props.text) return { status: "waiting" };
+          if (!isSQLShape(current) || current.props.text !== shape.props.text) return { status: "waiting" };
           const dag = walkSQLDag(editor, sql, current.id);
           if (!dag.ok) throw new Error(dag.error.message);
           if (dag.plan.orderedDependencies.some((input) => input.id === shape.id)) {
@@ -98,9 +99,7 @@ export function useSQLBizStats(
           }
           const queries = [
             current,
-            ...dag.plan.orderedDependencies.filter(
-              (input): input is SQLTextAreaShape => input.type === "sql-text-area"
-            ),
+            ...dag.plan.orderedDependencies.filter((input): input is SQLTextAreaShape => isSQLShape(input)),
           ];
           if (queries.some((query) => query.props.isRunning)) return { status: "waiting" };
           const execution = dag.plan.executionState;

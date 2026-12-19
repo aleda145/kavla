@@ -1,3 +1,4 @@
+import { isQueryNode } from "../../QueryNode/types.ts";
 import { atom, type Atom, type Editor, type TLUiOverrides } from "tldraw";
 import { fitQueryNodes } from "./fitQueryNodes";
 import { getLayoutSelection, isLayoutNode } from "./layoutSelection";
@@ -18,7 +19,7 @@ export function getLayoutActionAvailability(editor: Editor) {
   const selected = enabled ? getLayoutSelection(editor) : [];
   return {
     canLayout: selected.filter(isLayoutNode).length >= 2,
-    canFit: selected.some((shape) => shape.type === "sql-text-area"),
+    canFit: selected.some((shape) => isQueryNode(shape)),
   };
 }
 

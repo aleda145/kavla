@@ -13,8 +13,8 @@ export function measureDrawingQueries(samples: number, editQuery: boolean) {
   }));
   const queries = charts.map((chart, i) => ({
     id: `shape:query_${i}`,
-    type: "sql-text-area",
-    props: { text: `SELECT * FROM ${chart.props.name}_selected` },
+    type: "query-node",
+    props: { language: "sql", text: `SELECT * FROM ${chart.props.name}_selected` },
     meta: {
       selectedAreaChartId: chart.id,
       chartRows: { kind: "selection", name: `${chart.props.name}_selected` },

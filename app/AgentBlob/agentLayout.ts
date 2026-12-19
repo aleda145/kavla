@@ -1,6 +1,6 @@
-import type { Editor, TLArrowBinding, TLShapeId } from "tldraw";
+import { isQueryNode, type QueryNodeShape } from "../QueryNode/types.ts";
+import type { Editor, TLArrowBinding, TLShape, TLShapeId } from "tldraw";
 import { hasAutoPlacement } from "../client/canvas/autoPlacement";
-import type { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
 import type { SQLResultTableShape } from "../SQLResultArea/sql-result-table-types";
 
 export type AgentPlacement = "right" | "left" | "below" | "above" | "summary";
@@ -278,18 +278,23 @@ export function getAgentPlacement(
   );
 }
 
-function getQueryLayout(shape: SQLTextAreaShape): AgentLayout | null {
+// Layout metadata can also come from a saved pre-migration agent run.
+function isLayoutQuery(shape: TLShape | undefined) {
+  return isQueryNode(shape) || shape?.type === "sql-text-area";
+}
+
+function getQueryLayout(shape: QueryNodeShape): AgentLayout | null {
   const layout = shape.meta.agentQueryLayout;
   if (!layout || typeof layout !== "object" || Array.isArray(layout)) return null;
   return getAgentLayout({ layout }, (shape.props.upstreamShapeIds?.[0] as TLShapeId | undefined) ?? null, "right");
 }
 
 export function trackAgentQueryLayout(editor: Editor, shapeId: TLShapeId, layout: AgentLayout) {
-  const shape = editor.getShape<SQLTextAreaShape>(shapeId);
-  if (shape?.type !== "sql-text-area") return;
-  editor.updateShape<SQLTextAreaShape>({
+  const shape = editor.getShape<QueryNodeShape>(shapeId);
+  if (!shape || !isLayoutQuery(shape)) return;
+  editor.updateShape<QueryNodeShape>({
     id: shapeId,
-    type: "sql-text-area",
+    type: shape.type,
     meta: { ...shape.meta, agentQueryLayout: { ...layout } },
   });
   reflowAgentQuery(editor, shapeId);
@@ -317,8 +322,8 @@ function hasLayoutCollision(editor: Editor, shapeId: TLShapeId) {
 
 export function reflowAgentQuery(editor: Editor, shapeId: TLShapeId) {
   if (hasAutoPlacement(editor)) return;
-  const query = editor.getShape<SQLTextAreaShape>(shapeId);
-  if (query?.type !== "sql-text-area" || query.isLocked || query.props.isManuallyResized) return;
+  const query = editor.getShape<QueryNodeShape>(shapeId);
+  if (!query || !isLayoutQuery(query) || query.isLocked || query.props.isManuallyResized) return;
   const layout = getQueryLayout(query);
   if (!layout) return;
   const bounds = editor.getShapePageBounds(shapeId);
@@ -367,9 +372,9 @@ export function registerAgentQueryReflow(editor: Editor) {
       editor.run(() => reflowAgentQuery(editor, after.sourceShapeId as TLShapeId), { history: "ignore" });
       return;
     }
-    if (previous.type !== "sql-text-area" || next.type !== "sql-text-area") return;
-    const before = previous as SQLTextAreaShape;
-    const after = next as SQLTextAreaShape;
+    if (!isLayoutQuery(previous) || !isLayoutQuery(next)) return;
+    const before = previous as QueryNodeShape;
+    const after = next as QueryNodeShape;
     if (before.props.w === after.props.w && before.props.h === after.props.h) return;
     if (after.props.w <= before.props.w && after.props.h <= before.props.h) return;
     editor.run(() => reflowAgentQuery(editor, after.id), { history: "ignore" });

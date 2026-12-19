@@ -1,3 +1,4 @@
+import { isSQLShape } from "../QueryNode/types.ts";
 import { clearRestoredRemoteQueryMetadata, prepareQueryResult } from "./restoreRemoteQueryView";
 import { uniqueId, type Editor, type TLShapeId, type TLShapePartial } from "tldraw";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
@@ -6,7 +7,7 @@ import { pythonInputsChanged, walkSQLDag } from "./walkSQLDag";
 import { setShapeUpstreamConnections } from "../util/shapeConnections";
 import { dispatchSQLShapeRunStarted, dispatchSQLShapeRunFinished, type SQLShapeRunResult } from "./sqlShapeRun";
 import { ensureQueryKnobs } from "../Knob/createKnobs";
-import { ensureResultTable } from "./resultShapes";
+import { ensureResultTable } from "../QueryNode/resultShapes";
 import { chartQueryResult } from "../Chart/native/source";
 import type { VizSession } from "../Chart/native/viz-session";
 
@@ -25,11 +26,11 @@ export async function executeSQLShape(
 ): Promise<SQLShapeRunResult> {
   signal.throwIfAborted();
   const shape = editor.getShape<SQLTextAreaShape>(id);
-  if (!shape || shape.type !== "sql-text-area") throw new Error("The query shape is unavailable.");
+  if (!shape || !isSQLShape(shape)) throw new Error("The query shape is unavailable.");
   if (shape.props.isRunning) throw new Error("This query is already running.");
   const write = (fn: () => void) => editor.run(fn, { history: options.history });
   const update = (patch: Pick<TLShapePartial<SQLTextAreaShape>, "props" | "meta">) =>
-    write(() => editor.updateShape<SQLTextAreaShape>({ id, type: "sql-text-area", ...patch }));
+    write(() => editor.updateShape<SQLTextAreaShape>({ id, type: "query-node", ...patch }));
   if (options.createMissingKnobs !== false) write(() => ensureQueryKnobs(editor, shape, sql));
   clearRestoredRemoteQueryMetadata(id);
   const started = Date.now();
@@ -64,11 +65,11 @@ export async function executeSQLShape(
     });
     signal.throwIfAborted();
     const current = editor.getShape<SQLTextAreaShape>(id);
-    if (!current) throw new Error("The query shape was removed.");
+    if (!isSQLShape(current)) throw new Error("The SQL draft is no longer active.");
     if (current.props.text !== sql)
       throw new Error("The query was edited while it was running; run the edited query again.");
     update({
-      meta: { ...current.meta, nativeQueryRevision: uniqueId(), lastQueryResult },
+      meta: { ...current.meta, nativeQueryRevision: uniqueId(), pythonInputIds: [], lastQueryResult },
       props: {
         outputSchema: output.schema,
         columnStats: null,
@@ -81,10 +82,11 @@ export async function executeSQLShape(
   } catch (error) {
     const message = signal.aborted ? "Query cancelled" : error instanceof Error ? error.message : String(error);
     result = { success: false, error: message };
-    if (editor.getShape(id)) update({ props: { error: signal.aborted ? null : message, isDirty: true } });
+    if (isSQLShape(editor.getShape(id))) update({ props: { error: signal.aborted ? null : message, isDirty: true } });
   } finally {
     signal.removeEventListener("abort", cancelRemote);
-    if (editor.getShape(id)) update({ props: { isRunning: false, queryStartTime: null, runnerName: null } });
+    if (isSQLShape(editor.getShape(id)))
+      update({ props: { isRunning: false, queryStartTime: null, runnerName: null } });
   }
   dispatchSQLShapeRunFinished(id, result);
   signal.throwIfAborted();

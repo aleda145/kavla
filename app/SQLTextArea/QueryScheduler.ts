@@ -1,3 +1,4 @@
+import { isSQLShape } from "../QueryNode/types.ts";
 import { useEffect, useRef } from "react";
 import { useEditor, useValue, type TLShapeId } from "tldraw";
 import { useData } from "../client/useLocalServer";
@@ -47,9 +48,7 @@ export function QueryScheduler() {
     }
 
     function reconcile() {
-      const queries = sqlPageShapes(editor).filter(
-        (shape): shape is SQLTextAreaShape => shape.type === "sql-text-area"
-      );
+      const queries = sqlPageShapes(editor).filter((shape): shape is SQLTextAreaShape => isSQLShape(shape));
       const queryIds = new Set(queries.map((query) => query.id));
       for (const [id, controller] of running) {
         if (!queryIds.has(id)) controller.abort();
@@ -78,7 +77,7 @@ export function QueryScheduler() {
       for (const [id, input] of pending) {
         const query = editor.getShape<SQLTextAreaShape>(id);
         const plan = plans.get(id);
-        if (!plan || !query || query.type !== "sql-text-area") {
+        if (!plan || !query || !isSQLShape(query)) {
           pending.delete(id);
           continue;
         }
@@ -104,12 +103,12 @@ export function QueryScheduler() {
           history,
         })
           .catch((error: unknown) => {
-            if (disposed || controller.signal.aborted || !editor.getShape(id)) return;
+            if (disposed || controller.signal.aborted || !isSQLShape(editor.getShape(id))) return;
             editor.run(
               () =>
                 editor.updateShape<SQLTextAreaShape>({
                   id,
-                  type: "sql-text-area",
+                  type: "query-node",
                   props: { error: error instanceof Error ? error.message : String(error), isDirty: true },
                 }),
               { history }

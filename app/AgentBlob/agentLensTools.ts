@@ -1,3 +1,4 @@
+import { isSQLShape } from "../QueryNode/types.ts";
 import { isLensRuntimeUnavailable } from "../Lens/lens-errors";
 import { createShapeId, type Editor, type TLShapeId } from "tldraw";
 import type { LensShape } from "../Lens/lens-shape-types";
@@ -24,7 +25,7 @@ export async function runLensTool(
     (typeof args.visualPrompt === "string" ? args.visualPrompt.trim() : "") || (editing ? env.prompt.trim() : "");
   if (!visualPrompt) throw new Error("A visualPrompt is required.");
   const source = resolveAgentDataShape(editor, existing?.props.sourceShapeId || String(args.sourceShapeId || ""));
-  if (source.type !== "sql-text-area") throw new Error("Create a visible analytical query before creating a Lens.");
+  if (!isSQLShape(source)) throw new Error("Create a visible analytical query before creating a Lens.");
   if (source.props.isDirty || source.props.stale || source.props.error || !source.props.lastRunStats) {
     const result = await executeSQLShape(editor, env.data, source.id, source.props.text.trim(), env.signal);
     if (!result.success) throw new Error(result.error || "The Lens source query failed.");

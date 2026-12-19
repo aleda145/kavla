@@ -1,3 +1,4 @@
+import { isSQLShape } from "../QueryNode/types.ts";
 import { HTMLContainer, Rectangle2d, ShapeUtil, TLResizeInfo, getDefaultColorTheme, resizeBox } from "tldraw";
 import { DataSourceShape } from "./data-source-types";
 import { DataSourceProps } from "./data-source-props";
@@ -496,14 +497,14 @@ export class DataSourceUtil extends ShapeUtil<DataSourceShape> {
     }
     if ((prev.props.samplePercent ?? 100) !== (next.props.samplePercent ?? 100)) {
       for (const candidate of this.editor.getCurrentPageShapes()) {
-        if (candidate.type !== "sql-text-area") continue;
+        if (!isSQLShape(candidate)) continue;
         const query = candidate as SQLTextAreaShape;
         const { orderedDependencies } = getOrderedDependenciesForSQL(this.editor, query.props.text, query.id);
         if (!orderedDependencies.some((dependency) => dependency.id === next.id)) continue;
         clearRestoredRemoteQueryMetadata(query.id);
         this.editor.updateShape<SQLTextAreaShape>({
           id: query.id,
-          type: "sql-text-area",
+          type: "query-node",
           props: { stale: true, isDirty: true, columnStats: null },
         });
       }

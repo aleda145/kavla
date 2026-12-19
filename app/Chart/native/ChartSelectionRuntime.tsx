@@ -1,3 +1,4 @@
+import { isSQLShape } from "../../QueryNode/types.ts";
 import type { Editor, RecordsDiff, TLPageId, TLRecord, TLShapeId } from "tldraw";
 import { getSelectedAreaSource, selectedAreaChartId } from "../../SQLTextArea/selected-area";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
@@ -48,7 +49,7 @@ export function createChartSelectionRuntime(editor: Editor, pageId: TLPageId) {
           linksChanged ||= sourceChanged;
         }
       }
-      if (before.type === "sql-text-area" && after.type === "sql-text-area") {
+      if (isSQLShape(before) && isSQLShape(after)) {
         const a = before as SQLTextAreaShape;
         const b = after as SQLTextAreaShape;
         const oldChartId = selectedAreaChartId(a);

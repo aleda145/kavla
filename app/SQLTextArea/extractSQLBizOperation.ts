@@ -1,3 +1,4 @@
+import { isSQLShape } from "../QueryNode/types.ts";
 import {
   atom,
   createShapeId,
@@ -59,7 +60,7 @@ export function getSQLBizExtractionPlan(
 ): CanvasExtractionPlan {
   const disabled = (reason: string): CanvasExtractionPlan => ({ enabled: false, reason });
   const shape = editor.getShape<SQLTextAreaShape>(shapeId);
-  if (!shape || shape.type !== "sql-text-area") return disabled("The query is no longer available.");
+  if (!shape || !isSQLShape(shape)) return disabled("The query is no longer available.");
   if (editor.getInstanceState().isReadonly || editor.isShapeOrAncestorLocked(shape))
     return disabled("Unlock this query to extract an operation.");
   if (shape.props.isRunning) return disabled("Wait for this query to finish running.");
@@ -88,8 +89,7 @@ export function getSQLBizExtractionPlan(
   const names = extractTableNames(step.label === "CTE" ? step.detail : shape.props.text);
   if (names.length !== 1) return disabled("Extraction requires one unambiguous source table.");
   const sources = editor.getCurrentPageShapes().filter((candidate): candidate is SQLDependencyShape => {
-    if (candidate.type !== "sql-text-area" && candidate.type !== "python-text-area" && candidate.type !== "data-source")
-      return false;
+    if (candidate.type !== "query-node" && candidate.type !== "data-source") return false;
     return (candidate as SQLDependencyShape).props.name.toLowerCase() === names[0].toLowerCase();
   });
   if (sources.length !== 1) return disabled("The source must resolve to exactly one canvas table or query.");
@@ -116,7 +116,7 @@ export function getSQLBizExtractionPlan(
   const referencedNames = new Set(
     editor
       .getCurrentPageShapes()
-      .filter((candidate): candidate is SQLTextAreaShape => candidate.type === "sql-text-area")
+      .filter((candidate): candidate is SQLTextAreaShape => isSQLShape(candidate))
       .flatMap((candidate) => extractTableNames(candidate.props.text).map((name) => name.toLowerCase()))
   );
   let upstreamName = getUniqueName(editor, namePrefix);
@@ -151,7 +151,7 @@ function getDownstreamTarget(editor: Editor, original: SQLTextAreaShape, center:
   const neighbors = editor.getCurrentPageShapes().flatMap((shape) => {
     if (shape.id === original.id) return [];
     let priority: number;
-    if (shape.type === "sql-text-area") {
+    if (isSQLShape(shape)) {
       const props = (shape as SQLTextAreaShape).props;
       if (
         !linkedIds.has(shape.id) &&
@@ -300,7 +300,7 @@ function applySQLBizExtraction(
       // Charts, result tables, Lens widgets, and downstream SQL keep their references.
       editor.createShape<SQLTextAreaShape>({
         id: upstreamId,
-        type: "sql-text-area",
+        type: "query-node",
         parentId: downstream ? original.parentId : editor.getCurrentPageId(),
         x: downstream ? original.x : target.x,
         y: downstream ? original.y : target.y,
@@ -330,16 +330,16 @@ function applySQLBizExtraction(
         editor.updateShapes<SQLTextAreaShape>([
           {
             id: original.id,
-            type: "sql-text-area",
+            type: "query-node",
             x: center.x - (localCos * extractedSize.w - localSin * extractedSize.h) / 2,
             y: center.y - (localSin * extractedSize.w + localCos * extractedSize.h) / 2,
             index: upstream.index,
             props: { ...outputProps, ...extractedSize },
           },
-          { id: upstreamId, type: "sql-text-area", index: original.index },
+          { id: upstreamId, type: "query-node", index: original.index },
         ]);
       } else {
-        editor.updateShape<SQLTextAreaShape>({ id: original.id, type: "sql-text-area", props: outputProps });
+        editor.updateShape<SQLTextAreaShape>({ id: original.id, type: "query-node", props: outputProps });
       }
       for (const [id, sql] of [
         [upstreamId, plan.upstreamSQL],

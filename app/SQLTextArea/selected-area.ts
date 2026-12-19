@@ -1,3 +1,4 @@
+import { isSQLShape, type QueryNodeShape } from "../QueryNode/types.ts";
 import type { Editor, TLShapeId } from "tldraw";
 import { tokenizeSQL } from "../Knob/knobSQL.ts";
 import {
@@ -11,7 +12,6 @@ import { quoteSqlString, stripTrailingSemicolons } from "../src/duckdb/sql.ts";
 import type { ChartShape } from "../Chart/chart-shape-types";
 import { chartAreaValue, readChartSelections } from "../Chart/native/chart-selection.ts";
 import { extractTableNames } from "../util/parseSql.ts";
-import type { ComputeShape } from "../Python/types";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { sqlPageShapes } from "./sqlPageShapes.ts";
 
@@ -79,7 +79,7 @@ export function selectedAreaChartId(query?: SQLTextAreaShape): TLShapeId | undef
 
 export function queriesForSelectedArea(editor: Editor, chartId: TLShapeId) {
   return sqlPageShapes(editor).filter((shape): shape is SQLTextAreaShape => {
-    if (shape.type !== "sql-text-area") return false;
+    if (!isSQLShape(shape)) return false;
     const bound = selectedAreaChartId(shape as SQLTextAreaShape);
     return bound === chartId;
   });
@@ -120,10 +120,7 @@ export function getSelectedAreaSource(editor: Editor, sql: string, query?: SQLTe
   }
   if (!chartId) {
     for (const shape of shapes) {
-      if (
-        (shape.type === "sql-text-area" || shape.type === "python-text-area" || shape.type === "data-source") &&
-        "name" in shape.props
-      )
+      if ((shape.type === "query-node" || shape.type === "data-source") && "name" in shape.props)
         names.delete(String(shape.props.name).toLowerCase());
     }
   }
@@ -151,14 +148,14 @@ export function getSelectedAreaSource(editor: Editor, sql: string, query?: SQLTe
   const chart = chartId ? editor.getShape<ChartShape>(chartId) : undefined;
   const source =
     chart?.type === "chart-shape" && chart.props.sourceShapeId
-      ? editor.getShape<ComputeShape>(chart.props.sourceShapeId as TLShapeId)
+      ? editor.getShape<QueryNodeShape>(chart.props.sourceShapeId as TLShapeId)
       : undefined;
   return {
     relations: [...bindings.keys()],
     bindings: [...bindings.values()],
     chartId,
     chart: chart?.type === "chart-shape" ? chart : undefined,
-    source: source?.type === "sql-text-area" || source?.type === "python-text-area" ? source : undefined,
+    source: source?.type === "query-node" ? source : undefined,
   };
 }
 

@@ -14,12 +14,7 @@ export function sqlPageShapes(editor: Editor) {
         editor
           .getCurrentPageShapes()
           .filter(
-            ({ type }) =>
-              type === "sql-text-area" ||
-              type === "python-text-area" ||
-              type === "data-source" ||
-              type === "chart-shape" ||
-              type === "knob"
+            ({ type }) => type === "query-node" || type === "data-source" || type === "chart-shape" || type === "knob"
           ),
       {
         isEqual: (a: TLShape[], b: TLShape[]) => a.length === b.length && a.every((shape, i) => shape === b[i]),

@@ -1,6 +1,7 @@
 import type { Editor, TLShapeId } from "tldraw";
 import type { ChartShape } from "../chart-shape-types";
-import { isComputeShape, pythonResultTable, type ComputeShape } from "../../Python/types";
+import { pythonResultTable } from "../../Python/types";
+import { isPythonShape, isSQLShape, isQueryNode, resultLanguage, type QueryNodeShape } from "../../QueryNode/types";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { buildRemoteSQLFromDag, walkSQLDag, type SQLDagExecutionPlan } from "../../SQLTextArea/walkSQLDag";
 import { supportsChartSelections } from "../../SQLTextArea/restoreRemoteQueryView";
@@ -75,7 +76,7 @@ function plotSource(editor: Editor, dependencies: SQLDependencyShape[]) {
   let filtered = false;
   let useView = false;
   for (const shape of rest) {
-    if (shape.type !== "sql-text-area" || shape.props.isDirty || shape.props.isRunning || shape.props.error) return;
+    if (!isSQLShape(shape) || shape.props.isDirty || shape.props.isRunning || shape.props.error) return;
     const unordered = shape.props.text.replace(orderByColumn, "");
     if (unordered !== shape.props.text) useView = true;
     const match = selectStar.exec(unordered);
@@ -103,8 +104,8 @@ function plotSource(editor: Editor, dependencies: SQLDependencyShape[]) {
 
 // A chart still shows its last successful result while the SQL shapes have drafts.
 export function savedPlotSource(editor: Editor, queryId: TLShapeId) {
-  const query = editor.getShape<ComputeShape>(queryId);
-  if (query?.type !== "sql-text-area" || query.props.isDirty) return;
+  const query = editor.getShape<QueryNodeShape>(queryId);
+  if (!isSQLShape(query) || query.props.isDirty) return;
   try {
     const dag = walkSQLDag(editor, query.props.text, query.id, { skipBigQueryKnobValues: true });
     if (!dag.ok) return;
@@ -123,7 +124,7 @@ export function savedPlotSource(editor: Editor, queryId: TLShapeId) {
   }
 }
 
-export function chartSourceRevision(query: ComputeShape, limit: number | null) {
+export function chartSourceRevision(query: QueryNodeShape, limit: number | null) {
   return JSON.stringify([query.id, query.props.lastRunStats, query.meta.nativeQueryRevision, limit]);
 }
 
@@ -132,20 +133,20 @@ export function scatterSource(editor: Editor, chart: ChartShape) {
   if (!sourceShapeId) throw new Error("This chart has no source. Connect a SQL or Python node.");
   const source = editor.getShape(sourceShapeId as TLShapeId);
   if (!source) throw new Error(`The saved source query could not be found (${sourceShapeId}).`);
-  if (!isComputeShape(source))
+  if (!isQueryNode(source))
     throw new Error(`The saved source is a “${source.type}” shape. Connect a SQL or Python node.`);
   const query = source;
   const { error, isRunning, lastRunStats, name } = query.props;
   if (isRunning) return null;
-  if (error && (query.type === "sql-text-area" || !lastRunStats)) throw new UpstreamChartError(error, query.id);
-  if (query.type === "python-text-area" && !pythonResultTable(query))
+  if (error && !lastRunStats) throw new UpstreamChartError(error, query.id);
+  if ((resultLanguage(query) === "python" || (!lastRunStats && isPythonShape(query))) && !pythonResultTable(query))
     throw new UpstreamChartError(`Run Python node “${name}” to load this chart.`, query.id);
   if (!lastRunStats)
     throw new UpstreamChartError(`No successful run is recorded for “${name}”. Run the query.`, query.id);
   // Match the CLI's existing result-view naming contract. Querying this view
   // preserves the prepared native/federated execution route and document session.
   const resultId = query.id.replaceAll("'", "''");
-  const pythonTable = query.type === "python-text-area" ? pythonResultTable(query) : null;
+  const pythonTable = resultLanguage(query) === "python" ? pythonResultTable(query) : null;
   const resultSQL = pythonTable
     ? `SELECT * FROM ${identifier(pythonTable)}`
     : `SELECT * FROM query_table('_kavla_result_' || substr(sha256('${resultId}'), 1, 32))`;
@@ -166,7 +167,7 @@ export function chartSelectionInput(
   source: NonNullable<ReturnType<typeof scatterSource>>,
   limit: number | null
 ) {
-  const saved = editor.getShape<ComputeShape>(source.id)?.meta.lastQueryResult;
+  const saved = editor.getShape<QueryNodeShape>(source.id)?.meta.lastQueryResult;
   const fallback =
     saved && typeof saved === "object" && "selectable" in saved && saved.selectable
       ? { sql: source.sql, revision: null }
@@ -189,7 +190,7 @@ function legacySelectionInput(
   const result = walkSQLDag(editor, reference);
   if (!result.ok) return null;
   const { orderedDependencies } = result.plan;
-  if (orderedDependencies.some((d) => d.type === "sql-text-area" && d.props.isDirty)) return null;
+  if (orderedDependencies.some((d) => isSQLShape(d) && d.props.isDirty)) return null;
   const expanded = buildRemoteSQLFromDag(reference, orderedDependencies, editor);
   if (!supportsChartSelections(expanded, orderedDependencies)) return null;
   return {
@@ -200,24 +201,22 @@ function legacySelectionInput(
       orderedDependencies.map((d) => (d.type === "data-source" ? getRemoteSourceMetadata(d) : d.props.lastRunStats)),
       ...(limit === null ? [] : [limit]),
       ...orderedDependencies.flatMap((d) =>
-        d.type === "sql-text-area" && typeof d.meta.nativeQueryRevision === "string"
-          ? [[d.id, d.meta.nativeQueryRevision]]
-          : []
+        isSQLShape(d) && typeof d.meta.nativeQueryRevision === "string" ? [[d.id, d.meta.nativeQueryRevision]] : []
       ),
     ]),
   };
 }
 
 export function hasChartQueryDrafts(editor: Editor, queryId: TLShapeId) {
-  const query = editor.getShape<ComputeShape>(queryId);
+  const query = editor.getShape<QueryNodeShape>(queryId);
   if (!query || query.props.isDirty || query.props.stale) return true;
-  if (query.type === "python-text-area") return !pythonResultTable(query) || !!query.props.error;
+  if (isPythonShape(query)) return !pythonResultTable(query) || !!query.props.error;
   try {
     const result = walkSQLDag(editor, query.props.text, query.id);
     if (
       !result.ok ||
       result.plan.orderedDependencies.some(
-        (d) => d.type === "sql-text-area" && (d.props.isDirty || d.props.isRunning || d.props.error)
+        (d) => isSQLShape(d) && (d.props.isDirty || d.props.isRunning || d.props.error)
       )
     )
       return true;
@@ -257,7 +256,7 @@ function linkedPlotInput(editor: Editor, viz: VizSession, query: SQLTextAreaShap
     deps = dag.plan.orderedDependencies;
   }
   if (deps.at(-1)?.id !== source.id || plotSource(editor, deps)?.table !== data.reusableTable) return;
-  if (source.type !== "sql-text-area") return;
+  if (!isSQLShape(source)) return;
   const parentSQL = buildRemoteSQLFromDag(source.props.text, deps.slice(0, -1), editor, source.id);
   if (executedSQL(source) !== parentSQL) return;
   const regions = readChartSelections(chartAreaValue(editor, chart), chart.id);
@@ -276,7 +275,7 @@ export async function chartQueryResult(
   const { sourceName, sourceType } = plan.executionState;
   if (!sourceName || sourceType !== "duckdb" || !viz.snapshots.size) return;
   const query = editor.getShape<SQLTextAreaShape>(id);
-  if (!query || query.props.text !== sql) return;
+  if (!isSQLShape(query) || query.props.text !== sql) return;
   const input = linkedPlotInput(editor, viz, query, plan.orderedDependencies);
   if (!input) return;
   const { data } = input.snapshot;
@@ -287,7 +286,7 @@ export async function chartQueryResult(
   // A table needs actual rows even when the worker already knows the total.
   // Check again after the worker reply in case the user opened a table.
   const current = editor.getShape<SQLTextAreaShape>(id);
-  if (!current || current.props.text !== sql) return;
+  if (!isSQLShape(current) || current.props.text !== sql) return;
   const needsFirstPage = Boolean(
     current.props.showTable ||
     current.props.linkedTableId ||
@@ -332,8 +331,8 @@ export async function linkedPlotSource(
 ): Promise<LinkedPlot | undefined> {
   const { snapshots } = viz;
   if (!shape.props.sourceShapeId || shape.props.limit !== null || !snapshots.size) return;
-  const query = editor.getShape<ComputeShape>(shape.props.sourceShapeId as TLShapeId);
-  if (query?.type !== "sql-text-area" || query.props.isDirty || query.props.error) return;
+  const query = editor.getShape<QueryNodeShape>(shape.props.sourceShapeId as TLShapeId);
+  if (!isSQLShape(query) || query.props.isDirty || query.props.error) return;
   const input = linkedPlotInput(editor, viz, query);
   if (!input) return;
   const { snapshot, deps, link } = input;

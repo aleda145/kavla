@@ -11,7 +11,7 @@ import {
   type TLShapeId,
 } from "tldraw";
 import type { DataSourceShape } from "../../DataSource/data-source-types";
-import { isComputeShape, type ComputeShape } from "../../Python/types";
+import { isPythonShape, isQueryNode, type QueryNodeShape } from "../../QueryNode/types";
 import type { KnobShape } from "../../Knob/knob-types";
 import type { ChartShape } from "../../Chart/chart-shape-types";
 import type { SQLResultTableShape } from "../../SQLResultArea/sql-result-table-types";
@@ -34,7 +34,8 @@ function getLineageColor(shape: TLShape | undefined): string {
     case "chart-shape":
     case "lens-shape":
       return "#f9a8d4";
-    case "python-text-area":
+    case "query-node":
+      return isPythonShape(shape) ? "#86efac" : "#fde047";
     case "sql-result-table":
       return "#86efac";
     case "knob":
@@ -53,8 +54,8 @@ const lineageEdges = createComputedCache<Editor, LineageEdge[], TLShape>(
     if (shape.type === "arrow") {
       const { start, end } = getArrowBindings(editor, shape as TLArrowShape);
       if (start && end) return [{ from: start.toId, to: end.toId, arrowId: shape.id }];
-    } else if (shape.type === "data-source" || isComputeShape(shape) || shape.type === "knob") {
-      const { upstreamShapeIds, downstreamShapeIds } = (shape as DataSourceShape | ComputeShape | KnobShape).props;
+    } else if (shape.type === "data-source" || isQueryNode(shape) || shape.type === "knob") {
+      const { upstreamShapeIds, downstreamShapeIds } = (shape as DataSourceShape | QueryNodeShape | KnobShape).props;
       return [
         ...(upstreamShapeIds ?? []).map((from) => ({ from: from as TLShapeId, to: shape.id })),
         ...(downstreamShapeIds ?? []).map((to) => ({ from: shape.id, to: to as TLShapeId })),

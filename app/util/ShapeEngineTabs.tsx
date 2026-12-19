@@ -1,7 +1,16 @@
 import React from "react";
 import { createPortal } from "react-dom";
-import { Database, FileJson, FileSpreadsheet, FileText, Folder, type LucideIcon } from "lucide-react";
-import { siDuckdb, siGooglebigquery, siPostgresql } from "simple-icons";
+import {
+  Database,
+  FileJson,
+  FileSpreadsheet,
+  FileTerminal,
+  FileText,
+  Folder,
+  Laptop,
+  type LucideIcon,
+} from "lucide-react";
+import { siDuckdb, siGooglebigquery, siPostgresql, siPython } from "simple-icons";
 
 export type ShapeEngineTab = {
   key: string;
@@ -13,6 +22,8 @@ export type ShapeEngineTab = {
   topOffset?: number;
 };
 
+type LanguageTab = ShapeEngineTab & { onSelect: () => void; disabled: boolean };
+
 type EngineAppearance = {
   label: string;
   backgroundColor: string;
@@ -21,6 +32,18 @@ type EngineAppearance = {
 };
 
 export function getEngineAppearance(type: string | null | undefined): EngineAppearance {
+  if (type === "sql") {
+    return { label: "SQL", backgroundColor: "#fef9c3", iconSvg: null, IconComponent: FileTerminal };
+  }
+
+  if (type === "python") {
+    return { label: "Python", backgroundColor: "#dcfce7", iconSvg: siPython.path, IconComponent: FileTerminal };
+  }
+
+  if (type === "local-python") {
+    return { label: "Local Python", backgroundColor: "#dbeafe", iconSvg: null, IconComponent: Laptop };
+  }
+
   if (type === "duckdb") {
     return {
       label: "DuckDB",
@@ -115,10 +138,12 @@ function ShapeEngineTabIcon({ type }: { type: string | null | undefined }) {
 
 export function ShapeEngineTabs({
   tabs,
+  languageTabs,
   style,
   children,
 }: {
   tabs: ShapeEngineTab[];
+  languageTabs?: LanguageTab[];
   style?: React.CSSProperties;
   children?: React.ReactNode;
 }) {
@@ -129,20 +154,81 @@ export function ShapeEngineTabs({
     details?: string[];
   } | null>(null);
 
-  if (!tabs.length && !children) {
+  if (!tabs.length && !languageTabs?.length && !children) {
     return null;
   }
 
-  const openPopover = (
-    event: React.MouseEvent<HTMLDivElement> | React.FocusEvent<HTMLDivElement>,
-    tab: ShapeEngineTab
-  ) => {
+  const openPopover = (event: React.MouseEvent<HTMLElement> | React.FocusEvent<HTMLElement>, tab: ShapeEngineTab) => {
     setOpenTabPopover({
       key: tab.key,
       rect: event.currentTarget.getBoundingClientRect(),
       title: tab.title,
       details: tab.details,
     });
+  };
+
+  const renderTab = (tab: ShapeEngineTab | LanguageTab) => {
+    const appearance = getEngineAppearance(tab.type);
+    const control = "onSelect" in tab ? tab : null;
+    const backgroundColor = control && !tab.active ? "#f1f5f9" : appearance.backgroundColor;
+    const closePopover = () => setOpenTabPopover((current) => (current?.key === tab.key ? null : current));
+    const common = {
+      title: tab.title,
+      "aria-label": control ? appearance.label : tab.title,
+      onMouseEnter: (event: React.MouseEvent<HTMLElement>) => openPopover(event, tab),
+      onMouseLeave: closePopover,
+      onFocus: (event: React.FocusEvent<HTMLElement>) => openPopover(event, tab),
+      onBlur: closePopover,
+      style: {
+        width: 40,
+        height: 40,
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "center",
+        border: "2px solid #000",
+        borderBottomColor: tab.active ? backgroundColor : "#000",
+        borderTopLeftRadius: 10,
+        borderTopRightRadius: 10,
+        backgroundColor,
+        padding: tab.active ? "0 0 3px" : 0,
+        boxShadow: tab.active ? "none" : "2px 2px 0px 0px rgba(0,0,0,0.15)",
+        cursor: control ? (control.disabled || tab.active ? "default" : "pointer") : "help",
+      },
+    };
+    return (
+      <div
+        key={tab.key}
+        style={{
+          position: "relative",
+          top: tab.topOffset ?? (tab.active ? 0 : 4),
+          marginRight: "-2px",
+          zIndex: tab.layerZIndex ?? (tab.active ? 3 : 1),
+        }}
+      >
+        {control ? (
+          <button
+            {...common}
+            type="button"
+            aria-pressed={tab.active}
+            disabled={control.disabled}
+            className="text-black focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-black"
+            onPointerDown={(event) => event.stopPropagation()}
+            onKeyDown={(event) => event.stopPropagation()}
+            onClick={(event) => {
+              event.stopPropagation();
+              closePopover();
+              control.onSelect();
+            }}
+          >
+            <ShapeEngineTabIcon type={tab.type} />
+          </button>
+        ) : (
+          <div {...common} tabIndex={0}>
+            <ShapeEngineTabIcon type={tab.type} />
+          </div>
+        )}
+      </div>
+    );
   };
 
   return (
@@ -158,54 +244,16 @@ export function ShapeEngineTabs({
           ...style,
         }}
       >
-        {tabs.map((tab) => {
-          const appearance = getEngineAppearance(tab.type);
-
-          return (
-            <div
-              key={tab.key}
-              style={{
-                position: "relative",
-                top: tab.topOffset ?? (tab.active ? 0 : 4),
-                marginRight: "-2px",
-                zIndex: tab.layerZIndex ?? (tab.active ? 3 : 1),
-              }}
-            >
-              <div
-                title={tab.title}
-                aria-label={tab.title}
-                tabIndex={0}
-                onMouseEnter={(event) => openPopover(event, tab)}
-                onMouseLeave={() => {
-                  setOpenTabPopover((currentPopover) => (currentPopover?.key === tab.key ? null : currentPopover));
-                }}
-                onFocus={(event) => openPopover(event, tab)}
-                onBlur={() => {
-                  setOpenTabPopover((currentPopover) => (currentPopover?.key === tab.key ? null : currentPopover));
-                }}
-                style={{
-                  width: 40,
-                  height: 40,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  border: "2px solid #000",
-                  borderBottomColor: tab.active ? appearance.backgroundColor : "#000",
-                  borderTopLeftRadius: 10,
-                  borderTopRightRadius: 10,
-                  backgroundColor: appearance.backgroundColor,
-                  paddingBottom: tab.active ? 3 : 0,
-                  boxShadow: tab.active ? "none" : "2px 2px 0px 0px rgba(0,0,0,0.15)",
-                  zIndex: tab.layerZIndex ?? (tab.active ? 3 : 1),
-                  cursor: "help",
-                  outline: "none",
-                }}
-              >
-                <ShapeEngineTabIcon type={tab.type} />
-              </div>
-            </div>
-          );
-        })}
+        {languageTabs?.length ? (
+          <div
+            role="group"
+            aria-label="Query language"
+            style={{ display: "flex", flexShrink: 0, marginRight: 10, position: "relative", zIndex: 0 }}
+          >
+            {languageTabs.map(renderTab)}
+          </div>
+        ) : null}
+        {tabs.map(renderTab)}
         {children}
       </div>
       {openTabPopover &&

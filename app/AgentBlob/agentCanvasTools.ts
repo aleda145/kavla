@@ -1,3 +1,4 @@
+import { isSQLShape, isQueryNode, isPythonShape, type QueryNodeShape } from "../QueryNode/types.ts";
 import type { AgentRun, AgentToolEnvironment } from "../client/localServer/agentRuns";
 import { executeSQLShape } from "../SQLTextArea/executeSQLShape";
 import { getOrderedDependenciesForSQL } from "../SQLTextArea/sqlDependencies";
@@ -147,13 +148,14 @@ function describeShape(editor: Editor, shape: TLShape): Record<string, unknown> 
       error: source.props.error,
     };
   }
-  if (shape.type === "sql-text-area") {
-    const query = shape as SQLTextAreaShape;
+  if (isQueryNode(shape)) {
+    const query = shape;
     return {
       id: query.id,
       type: "query",
       name: query.props.name,
-      sql: query.props.text,
+      language: query.props.language,
+      ...(isSQLShape(query) ? { sql: query.props.text } : { python: query.props.text }),
       rowCount: query.props.lastRunStats?.rowCount ?? null,
       schema: query.props.outputSchema,
       columnStats: compactColumnStats(query.props.columnStats),
@@ -234,7 +236,7 @@ export function buildPromptCanvasContext(editor: Editor, explicitShapeIds?: stri
     if (!shape) continue;
     if ("sourceShapeId" in shape.props && typeof shape.props.sourceShapeId === "string")
       includedIds.add(shape.props.sourceShapeId as TLShapeId);
-    if (shape.type === "sql-text-area") {
+    if (isSQLShape(shape)) {
       for (const knob of getSQLKnobs(editor, (shape as SQLTextAreaShape).props.text)) includedIds.add(knob.id);
       for (const dep of getOrderedDependenciesForSQL(editor, (shape as SQLTextAreaShape).props.text, shape.id)
         .orderedDependencies)
@@ -278,7 +280,7 @@ async function createQuery(
   editor.createShape<SQLTextAreaShape>({
     meta: agentPlacementMeta(),
     id: shapeId,
-    type: "sql-text-area",
+    type: "query-node",
     ...getFallbackNodePosition(editor, source.id),
     props: {
       ...size,
@@ -327,7 +329,7 @@ async function createQuery(
 async function runExistingQuery(editor: Editor, args: ToolArguments, env: AgentToolEnvironment): Promise<ToolResult> {
   const shapeId = requiredString(args, "shapeId") as TLShapeId;
   const shape = getShapeOrThrow(editor, shapeId);
-  if (shape.type !== "sql-text-area") throw new Error(`Shape ${shapeId} is not a visible SQL query.`);
+  if (!isSQLShape(shape)) throw new Error(`Shape ${shapeId} is not a visible SQL query.`);
   const query = shape as SQLTextAreaShape;
   const sql = query.props.text.trim();
   let result: SQLShapeRunResult;
@@ -356,13 +358,13 @@ async function runExistingQuery(editor: Editor, args: ToolArguments, env: AgentT
 async function updateQuery(editor: Editor, args: ToolArguments, env: AgentToolEnvironment): Promise<ToolResult> {
   const shapeId = requiredString(args, "shapeId") as TLShapeId;
   const shape = getShapeOrThrow(editor, shapeId);
-  if (shape.type !== "sql-text-area") throw new Error(`Shape ${shapeId} is not a SQL query.`);
+  if (!isSQLShape(shape)) throw new Error(`Shape ${shapeId} is not a SQL query.`);
   const query = shape as SQLTextAreaShape;
   const sql = formatAgentSQL(requiredString(args, "sql"));
   const desiredName = optionalString(args, "name");
   editor.updateShape<SQLTextAreaShape>({
     id: query.id,
-    type: "sql-text-area",
+    type: "query-node",
     props: {
       text: sql,
       isDirty: true,
@@ -379,7 +381,7 @@ async function updateQuery(editor: Editor, args: ToolArguments, env: AgentToolEn
     if (editor.getShape(query.id))
       editor.updateShape<SQLTextAreaShape>({
         id: query.id,
-        type: "sql-text-area",
+        type: "query-node",
         props: { error: error instanceof Error ? error.message : String(error), isDirty: true },
       });
     return boundedResult({
@@ -428,10 +430,11 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
     "sourceShapeId" in selected.props && typeof selected.props.sourceShapeId === "string"
       ? selected.props.sourceShapeId
       : sourceShapeId;
-  const source = selected.type === "sql-text-area" ? selected : getShapeOrThrow(editor, resolvedId);
-  if (source.type !== "sql-text-area") throw new Error("Charts must use a SQL query shape as their source.");
-  const query = source as SQLTextAreaShape;
+  const source = isQueryNode(selected) ? selected : getShapeOrThrow(editor, resolvedId);
+  if (!isQueryNode(source)) throw new Error("Charts must use a query node as their source.");
+  const query = source;
   if (query.props.isDirty || query.props.stale || query.props.error || !query.props.lastRunStats) {
+    if (isPythonShape(query)) throw new Error("Run the Python node before using its result.");
     const result = await executeSQLShape(editor, env.data, query.id, query.props.text.trim(), env.signal);
     if (!result.success) throw new Error(result.error || "The source query failed.");
   }
@@ -538,12 +541,12 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   }
   if (!["default", "auto", "zero"].includes(next.yAxisScale)) throw new Error("Unsupported y-axis scale.");
   const source = next.sourceShapeId ? editor.getShape(next.sourceShapeId as TLShapeId) : null;
-  if (!source || source.type !== "sql-text-area")
-    throw new Error("The chart is not connected to an existing SQL query.");
+  if (!isQueryNode(source)) throw new Error("The chart is not connected to an existing query.");
   const countRows = next.chartType === "bar" && next.barAggregation === "count";
   if (!next.x || (!next.y && !countRows)) throw new Error("Choose both x and y columns for the chart.");
-  const query = source as SQLTextAreaShape;
+  const query = source;
   if (query.props.isDirty || query.props.stale || query.props.error || !query.props.lastRunStats) {
+    if (isPythonShape(query)) throw new Error("Run the Python node before using its result.");
     const result = await executeSQLShape(editor, env.data, query.id, query.props.text.trim(), env.signal);
     if (!result.success) throw new Error(result.error || "The source query failed.");
   }
@@ -592,7 +595,7 @@ async function dispatchAgentCanvasTool(
             .filter((shape) =>
               [
                 "data-source",
-                "sql-text-area",
+                "query-node",
                 "sql-result-table",
                 "chart-shape",
                 "note",
@@ -667,7 +670,7 @@ function moveShapes(editor: Editor, args: ToolArguments): ToolResult {
     if (
       ![
         "data-source",
-        "sql-text-area",
+        "query-node",
         "sql-result-table",
         "chart-shape",
         "lens-shape",
@@ -740,8 +743,8 @@ function moveShapes(editor: Editor, args: ToolArguments): ToolResult {
 
 function setQueryTable(editor: Editor, args: ToolArguments): ToolResult {
   const shape = getShapeOrThrow(editor, requiredString(args, "shapeId"));
-  if (shape.type !== "sql-text-area") throw new Error("Table display requires a query shape.");
-  const query = shape as SQLTextAreaShape;
+  if (!isQueryNode(shape)) throw new Error("Table display requires a query shape.");
+  const query = shape;
   assertUnlocked(editor, query);
   if (typeof args.show !== "boolean") throw new Error("show must be a boolean.");
   if (query.props.isRunning) throw new Error("Wait for the query to finish before changing its table.");
@@ -768,7 +771,7 @@ function setQueryTable(editor: Editor, args: ToolArguments): ToolResult {
       editor.deleteShape(table.id);
       tableId = null;
     }
-    editor.updateShape<SQLTextAreaShape>({
+    editor.updateShape<QueryNodeShape>({
       id: query.id,
       type: query.type,
       props: { showTable: args.show as boolean, linkedTableId: tableId },
@@ -790,7 +793,7 @@ export function ensureAgentFinalQueryTable(editor: Editor, run: AgentRun): boole
   const shapeId = call?.result?.shapeId;
   if (typeof shapeId !== "string") return false;
   const shape = editor.getShape(shapeId as TLShapeId);
-  if (shape?.type !== "sql-text-area") return false;
+  if (!isSQLShape(shape)) return false;
   const query = shape as SQLTextAreaShape;
   if (query.isLocked || editor.getShapeAncestors(query).some((ancestor) => ancestor.isLocked)) return false;
   if (

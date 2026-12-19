@@ -40,8 +40,8 @@ import { AgentChatLayout } from "../../AgentBlob/AgentChatLayout";
 import { CLITerminalUtil } from "../../CLITerminal/CLITerminalUtil";
 import { DataSourceUtil } from "../../DataSource/DataSourceUtil";
 import { SQLResultTableUtil } from "../../SQLResultArea/SQLResultAreaUtil";
-import { SQLTextAreaTool } from "../../SQLTextArea/SQLTextAreaTool";
-import { SQLTextAreaUtil } from "../../SQLTextArea/SQLTextAreaUtil";
+import { QueryNodeTool } from "../../QueryNode/tools";
+import { QueryNodeUtil } from "../../QueryNode/QueryNodeUtil";
 import { KnobUtil } from "../../Knob/KnobUtil";
 import { getUniqueKnobName } from "../../Knob/createKnobs";
 import { CanvasFrameStats } from "../../DuckDBStats/CanvasFrameStats";
@@ -76,16 +76,14 @@ import {
 import { localAssetStore } from "./localAssetStore";
 import { handleLocalShapeDeleted } from "./handleLocalShapeDeleted";
 import { getUniqueName } from "../../util/getUniqueName";
-import { PythonShapeTool, PythonShapeUtil } from "../../Python/PythonShapeUtil";
 import { registerPythonLifecycle } from "../../Python/execution";
-import { isComputeShape } from "../../Python/types";
+import { isPythonShape, isQueryNode } from "../../QueryNode/types";
 import { VisualizationProvider } from "../../Chart/native/VisualizationProvider";
 import { ChartDrawingUtil } from "../../Chart/native/ChartDrawingUtil";
 
 const customShapeUtils = [
   KnobUtil,
-  SQLTextAreaUtil,
-  PythonShapeUtil,
+  QueryNodeUtil,
   SQLResultTableUtil,
   DataSourceUtil,
   ChartUtil,
@@ -102,7 +100,7 @@ const localShapeUtils = [
   ...customShapeUtils,
   ...defaultShapeUtils.filter((util) => util.type !== "arrow" && util.type !== "draw"),
 ];
-const customTools = [SQLTextAreaTool, PythonShapeTool, SourceTextAreaTool];
+const customTools = [QueryNodeTool, SourceTextAreaTool];
 const bundledTldrawAssetUrls = getAssetUrlsByImport();
 const customAssetUrls: TLUiAssetUrlOverrides = {
   ...bundledTldrawAssetUrls,
@@ -696,13 +694,14 @@ function SessionLifecycle({ session }: { session: KavlaLocalSession | null }) {
             };
           }
 
-          if (!isComputeShape(nextShape)) return nextShape;
-          const python = nextShape.type === "python-text-area";
+          if (!isQueryNode(nextShape)) return nextShape;
+          const python = isPythonShape(nextShape);
           return {
             ...nextShape,
             ...(python ? { meta: { ...nextShape.meta, nativeQueryRevision: null, pythonInputIds: [] } } : {}),
             props: {
               ...nextShape.props,
+              inactiveUpstreamShapeIds: [],
               ...(python
                 ? {
                     isDirty: true,

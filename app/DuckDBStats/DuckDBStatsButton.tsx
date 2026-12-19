@@ -6,7 +6,7 @@ import { createShapeId, useEditor, useToasts } from "tldraw";
 import { useData } from "../client/useLocalServer";
 import { subscribeRuntimeEvents } from "../client/canvasConnection";
 import { executeSQLShape } from "../SQLTextArea/executeSQLShape";
-import { queryActionButtonClass } from "../SQLTextArea/SQLTextAreaActionBar";
+import { queryActionButtonClass } from "../QueryNode/QueryActionBar";
 import { DuckDBSettings } from "./DuckDBSettings";
 import type { DataSourceShape } from "../DataSource/data-source-types";
 import { DUCKDB_STATS_TABLE_REF } from "../DataSource/remote-source-metadata";
@@ -122,7 +122,7 @@ export function DuckDBStatsButton({ isComputing }: { isComputing: boolean }) {
       });
       editor.createShape({
         id: queryId,
-        type: "sql-text-area",
+        type: "query-node",
         ...getFallbackNodePosition(editor, sourceId),
         props: { w: 400, text: sql },
       });

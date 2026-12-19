@@ -70,7 +70,7 @@ export function getAgentContextShapeIds(editor: Editor): TLShapeId[] {
     .filter((shape) =>
       [
         "data-source",
-        "sql-text-area",
+        "query-node",
         "chart-shape",
         "note",
         "lens-shape",

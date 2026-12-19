@@ -1,27 +1,13 @@
-import type { TLBaseShape, TLShape } from "tldraw";
-import type { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
+import type { PythonShape, SQLTextAreaShape, QueryNodeShape } from "../QueryNode/types";
 
-export type PythonShape = TLBaseShape<
-  "python-text-area",
-  SQLTextAreaShape["props"] & {
-    // Older Python canvases stored these in the shape. New runs keep console output in memory.
-    output?: string;
-    errorLine?: number | null;
-  }
->;
+export type { PythonShape } from "../QueryNode/types";
 
-export type ComputeShape = SQLTextAreaShape | PythonShape;
-
-export function isComputeShape(shape: TLShape | undefined): shape is ComputeShape {
-  return shape?.type === "sql-text-area" || shape?.type === "python-text-area";
-}
-
-export function pythonResultTable(shape: PythonShape): string | null {
+export function pythonResultTable(shape: QueryNodeShape): string | null {
   const name = shape.meta.nativeQueryRevision;
   return typeof name === "string" && /^_kavla_result_[a-f0-9]{32}$/.test(name) ? name : null;
 }
 
-export function hasPythonInput(shape: SQLTextAreaShape, id?: TLShape["id"]) {
+export function hasPythonInput(shape: SQLTextAreaShape, id?: PythonShape["id"]) {
   const saved = shape.meta.lastQueryResult;
   if (!saved || typeof saved !== "object" || !("pythonInputIds" in saved)) return false;
   const inputs = saved.pythonInputIds;

@@ -1,7 +1,12 @@
 import { RecordProps, T } from "tldraw";
-import { SQLTextAreaShape } from "./sql-text-area-types";
+import type { QueryNodeShape } from "./types";
 
-export const SQLTextAreaProps: RecordProps<SQLTextAreaShape> = {
+export const queryNodeProps: RecordProps<QueryNodeShape> = {
+  language: T.literalEnum("sql", "python"),
+  inactiveText: T.string.optional(),
+  inactiveUpstreamShapeIds: T.arrayOf(T.string).optional(),
+  output: T.string.optional(),
+  errorLine: T.number.nullable().optional(),
   w: T.number,
   h: T.number,
   text: T.string,

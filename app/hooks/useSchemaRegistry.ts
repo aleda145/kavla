@@ -1,12 +1,13 @@
 import { computed, useEditor, useValue, WeakCache, type Editor, type TLShape } from "tldraw";
-import { isComputeShape, type ComputeShape } from "../Python/types";
+import { isQueryNode, type QueryNodeShape } from "../QueryNode/types";
 import type { DataSourceShape } from "../DataSource/data-source-types";
 
 export interface SchemaRegistry {
   [nodeId: string]: {
     tableName: string;
     columns: Array<{ name: string; type: string }>;
-    type: ComputeShape["type"] | "data-source";
+    type: QueryNodeShape["type"] | "data-source";
+    language?: QueryNodeShape["props"]["language"];
   };
 }
 
@@ -16,14 +17,23 @@ function createSchemaRegistry(editor: Editor) {
   const entries = editor.store.createComputedCache<SchemaRegistry[string], TLShape>(
     "Shape schema",
     (shape) => {
-      if (!isComputeShape(shape) && shape.type !== "data-source") return;
-      const node = shape as ComputeShape | DataSourceShape;
+      if (!isQueryNode(shape) && shape.type !== "data-source") return;
+      const node = shape as QueryNodeShape | DataSourceShape;
       const columns = node.type === "data-source" ? node.props.metadata : node.props.outputSchema;
-      return { tableName: node.props.name, columns: columns ?? noColumns, type: node.type };
+      return {
+        tableName: node.props.name,
+        columns: columns ?? noColumns,
+        type: node.type,
+        language: node.type === "query-node" ? node.props.language : undefined,
+      };
     },
     {
       areRecordsEqual: (a, b) => a.type === b.type && a.props === b.props,
-      areResultsEqual: (a, b) => a?.tableName === b?.tableName && a?.columns === b?.columns && a?.type === b?.type,
+      areResultsEqual: (a, b) =>
+        a?.tableName === b?.tableName &&
+        a?.columns === b?.columns &&
+        a?.type === b?.type &&
+        a?.language === b?.language,
     }
   );
 

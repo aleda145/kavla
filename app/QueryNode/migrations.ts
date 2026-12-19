@@ -2,7 +2,7 @@ import { createShapePropsMigrationIds, createShapePropsMigrationSequence } from 
 
 const versions = createShapePropsMigrationIds(
   // this must match the shape type in the shape definition
-  "sql-text-area",
+  "query-node",
   {
     AddError: 1,
     AddIsRunning: 2,
@@ -18,7 +18,7 @@ const versions = createShapePropsMigrationIds(
   }
 );
 
-export const SQLTextAreaMigrations = createShapePropsMigrationSequence({
+export const queryNodeMigrations = createShapePropsMigrationSequence({
   sequence: [
     {
       id: versions.AddError,
@@ -123,3 +123,14 @@ export const SQLTextAreaMigrations = createShapePropsMigrationSequence({
     },
   ],
 });
+
+// Upgrade a renamed shape before tldraw dispatches per-shape migrations.
+// The same conversion is needed for both sides of saved undo updates.
+export function migrateLegacyQuery(record: unknown) {
+  if (!record || typeof record !== "object" || !("typeName" in record) || record.typeName !== "shape") return;
+  if (!("type" in record) || (record.type !== "sql-text-area" && record.type !== "python-text-area")) return;
+  if (!("props" in record) || !record.props || typeof record.props !== "object") return;
+  const language = record.type === "python-text-area" ? "python" : "sql";
+  record.type = "query-node";
+  record.props = { ...record.props, language };
+}

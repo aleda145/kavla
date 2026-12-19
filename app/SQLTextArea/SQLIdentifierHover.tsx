@@ -1,3 +1,4 @@
+import { isPythonShape, isSQLShape } from "../QueryNode/types.ts";
 import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useEditor, useValue, type TLShapeId } from "tldraw";
@@ -244,7 +245,7 @@ function ColumnDetails({
           }
         : null;
     }
-    if (shape?.type === "python-text-area") {
+    if (isPythonShape(shape)) {
       const python = shape as PythonShape;
       const table = pythonResultTable(python);
       if (!table || python.props.stale || python.props.isDirty) return null;
@@ -257,7 +258,7 @@ function ColumnDetails({
         cancelRemoteQuery,
       };
     }
-    if (shape?.type !== "sql-text-area") return null;
+    if (!isSQLShape(shape)) return null;
     const query = shape as SQLTextAreaShape;
     const dag = walkSQLDag(editor, query.props.text, query.id);
     if (!dag.ok) return null;

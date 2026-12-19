@@ -6,7 +6,8 @@ import type { LensShape } from "../../Lens/lens-shape-types";
 import type { Editor, TLAsset, TLAssetPartial, TLCamera } from "tldraw";
 import { CameraRecordType } from "tldraw";
 import type { DataSourceShape } from "../../DataSource/data-source-types";
-import { hasPythonInput, isComputeShape } from "../../Python/types";
+import { hasPythonInput } from "../../Python/types";
+import { isPythonShape, isSQLShape, isQueryNode, resultLanguage } from "../../QueryNode/types";
 import { getAgentChat, updateAgentChat } from "../../AgentBlob/agent-chat-store";
 import { getUndoAssetIds, restoreCanvasUndo, serializeCanvasUndo } from "./canvasUndo";
 
@@ -244,7 +245,7 @@ export function loadCanvasJson(editor: Editor, canvasJson: string, onWarning?: (
     }
     // Python result files belong to the backend session. Opening a document
     // must never execute a script, even when a linked table or chart is visible.
-    if (isComputeShape(shape) && shape.type === "python-text-area") {
+    if (isQueryNode(shape) && (isPythonShape(shape) || resultLanguage(shape) === "python")) {
       return [
         {
           id: shape.id,
@@ -261,7 +262,7 @@ export function loadCanvasJson(editor: Editor, canvasJson: string, onWarning?: (
         },
       ];
     }
-    if (isComputeShape(shape) && shape.type === "sql-text-area" && hasPythonInput(shape)) {
+    if (isSQLShape(shape) && hasPythonInput(shape)) {
       return [
         {
           id: shape.id,
@@ -275,7 +276,7 @@ export function loadCanvasJson(editor: Editor, canvasJson: string, onWarning?: (
         },
       ];
     }
-    if (isComputeShape(shape) && shape.props.isRunning) {
+    if (isQueryNode(shape) && shape.props.isRunning) {
       return [
         {
           id: shape.id,

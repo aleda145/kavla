@@ -1,6 +1,10 @@
 # Python nodes
 
-Use a Python node to transform a query, combine several inputs in pandas, or create a DataFrame from scratch. Its name becomes a table name for downstream SQL.
+Each query node has **SQL** and **Python** tabs. Use Python to combine inputs in pandas or create a DataFrame from scratch. The node's name becomes a table name for downstream SQL.
+
+Switch tabs to try another implementation in the same node. Kavla saves both drafts and the active tab in the `.kavla` file. Switching keeps the previous result marked stale and leaves your tables, charts and downstream links in place. Only the active draft runs when you press **Run**.
+
+Use **Chain** to add a step that reads the current node's output. Kavla creates a separate node and fills in the reference to its input.
 
 ## Try SQL → Python → SQL
 
@@ -11,7 +15,7 @@ Use a Python node to transform a query, combine several inputs in pandas, or cre
    FROM (VALUES ('a', 10), ('a', 12), ('b', 5)) AS t(shop, amount)
    ```
 
-2. Click **Python** on the query and name the new node `adjusted`. Replace the starter script and click **Run** or press Ctrl+Enter (⌘+Enter on Mac).
+2. Choose **Chain → Python transformation** on `orders` and name the new node `adjusted`. Replace the starter script and click **Run** or press Ctrl+Enter (⌘+Enter on Mac).
 
    ```python
    result = orders.copy()
@@ -19,7 +23,7 @@ Use a Python node to transform a query, combine several inputs in pandas, or cre
    print(result.head())
    ```
 
-3. Click **Query** on `adjusted` and run the following SQL.
+3. Choose **Chain → SQL query** on `adjusted` and run the following SQL.
 
    ```sql
    SELECT shop, sum(net) AS revenue
@@ -32,7 +36,7 @@ The result is 20 for shop a and 4 for shop b. You can also join `adjusted` with 
 
 ## Inputs and outputs
 
-- Use the Python toolbar button for a standalone node. The Python button on a source, SQL node, or Python node creates a linked node.
+- For a standalone Python node, choose **Query** in the toolbar or press **C**, place the node, then select its **Python** tab. The **Python** button on a data source creates a linked node.
 - Refer to sources and queries by their exact canvas names. Use `shapes["list"]` for a Python keyword, built-in, or name that conflicts with your script. Use a literal string inside `shapes[...]`.
 - Running a script evaluates its referenced SQL inputs, including their upstream SQL and current knob values. This can query remote databases. Each input is loaded in full into memory, including any sampling you selected on the source. Filter or aggregate in SQL first for large inputs.
 - Each run starts with fresh variables. Import any libraries you need and assign a pandas DataFrame to `result`. Use unique column names. Named index levels such as group keys become columns when the name is available. To keep an unnamed index, use `reset_index()`.
@@ -51,7 +55,7 @@ Restarting either the Python kernel or the DuckDB worker keeps the results avail
 
 The first run starts a Python process for the document. Later runs reuse it, so pandas, PyArrow and other imported libraries stay loaded. Each node still runs its whole script in a new namespace and a temporary working directory. To pass data between nodes, assign it to `result` and reference the node by name.
 
-Library settings such as `pd.options` and changes to imported modules can carry over between nodes. Choose **Packages → Restart kernel** to clear that state. Existing result tables stay available to SQL. The next run starts a new kernel.
+Library settings such as `pd.options` and changes to imported modules can carry over between nodes. The laptop icon beside the language tabs shows where Python runs. Open the package icon in the Python header and choose **Restart kernel** to clear that state. Existing result tables stay available to SQL. The next run starts a new kernel.
 
 Kavla also releases the kernel after five minutes of Python inactivity, when the document session closes, when you install packages, or when you stop an executing Python script. If the kernel crashes, run the node again. Kavla never retries scripts automatically.
 

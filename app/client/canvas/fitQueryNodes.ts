@@ -1,6 +1,6 @@
+import { isQueryNode, isSQLShape, type QueryNodeShape } from "../../QueryNode/types.ts";
 import type { Editor, TLShapeId } from "tldraw";
 import { format } from "sql-formatter";
-import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { isBizMode } from "./bizMode";
 import { getLayoutSelection } from "./layoutSelection";
 import {
@@ -12,9 +12,7 @@ import {
 
 export function fitQueryNodes(editor: Editor, ids: TLShapeId[] = editor.getSelectedShapeIds()): void {
   if (editor.getIsReadonly()) return;
-  const queries = getLayoutSelection(editor, ids).filter(
-    (shape): shape is SQLTextAreaShape => shape.type === "sql-text-area"
-  );
+  const queries = getLayoutSelection(editor, ids).filter((shape): shape is QueryNodeShape => isQueryNode(shape));
   if (!queries.length) return;
   const context = document.createElement("canvas").getContext("2d");
   if (!context) throw new Error("Could not measure query text.");
@@ -26,12 +24,14 @@ export function fitQueryNodes(editor: Editor, ids: TLShapeId[] = editor.getSelec
   const fitted = queries.map((shape) => {
     let text: string;
     try {
-      text = format(shape.props.text, {
-        language: "duckdb",
-        paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*\\}" }] },
-        keywordCase: "upper",
-        tabWidth: 2,
-      });
+      text = !isSQLShape(shape)
+        ? shape.props.text
+        : format(shape.props.text, {
+            language: "duckdb",
+            paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*\\}" }] },
+            keywordCase: "upper",
+            tabWidth: 2,
+          });
     } catch (error) {
       throw new Error(
         `Could not format query "${shape.props.name}": ${error instanceof Error ? error.message : String(error)}`
@@ -78,11 +78,11 @@ export function fitQueryNodes(editor: Editor, ids: TLShapeId[] = editor.getSelec
         ) + 32;
       footerHeight = 38;
     }
-    // Five 36px action buttons, four 6px gaps and 16px padding need 220px.
+    // Allow room for the action buttons and the Python console.
     // Include the header (44px), outer border (8px), and any execution footer.
     let w = Math.ceil(Math.max(240, sqlWidth + gutterWidth + actionWidth + 16, headerWidth, footerWidth));
     let h = Math.ceil(44 + 8 + Math.max(220, lines.length * 14 * 1.43 + 8) + footerHeight);
-    if (isBizMode(editor, shape.id)) {
+    if (isSQLShape(shape) && isBizMode(editor, shape.id)) {
       const summary = getSQLBizSummary(props.text);
       const measurePipeline = (availableWidth: number) => {
         // Use the same card and nested CTE dimensions as SQLBizBody. Keep the
@@ -131,7 +131,7 @@ export function fitQueryNodes(editor: Editor, ids: TLShapeId[] = editor.getSelec
   editor.run(() => {
     // Treat this as an explicit resize: automatic query growth/reflow must not
     // move the query or its linked table as a side effect of fitting it.
-    editor.updateShapes<SQLTextAreaShape>(
+    editor.updateShapes<QueryNodeShape>(
       fitted.map((shape) => ({
         id: shape.id,
         type: shape.type,
