@@ -13,6 +13,7 @@ import { sqlPageShapes } from "../SQLTextArea/sqlPageShapes";
 import { buildRemoteSQLFromDag, walkSQLDag } from "../SQLTextArea/walkSQLDag";
 import { quoteIdentifier } from "../src/duckdb/sql";
 import { setShapeUpstreamConnections } from "../util/shapeConnections";
+import { pythonSnapshots, setPythonSnapshot, type VariablePreview } from "./previews";
 import { autoFormatPython } from "./formatPython";
 import { hasPythonInput, pythonExports, pythonWithoutTable, type PythonExport, type PythonShape } from "./types";
 import { isPythonShape, isSQLShape, isQueryNode, resultLanguage } from "../QueryNode/types";
@@ -33,6 +34,7 @@ interface Analysis {
 interface PythonResult {
   table?: string;
   exports?: PythonExport[];
+  previews?: VariablePreview[];
   version: string;
   schema: { name: string; type: string }[] | null;
   rowCount: number;
@@ -262,6 +264,9 @@ export async function runPython(editor: Editor, id: TLShapeId) {
         pythonExportVersion: result.exports?.length ? result.version : null,
       }
     );
+    if (result.previews?.length && !stale) {
+      setPythonSnapshot(editor, id, { revision: result.table ?? result.version, previews: result.previews });
+    } else setPythonSnapshot(editor, id);
     if (result.table) ensureResultTable(editor, id);
   } catch (error) {
     update({
@@ -341,6 +346,7 @@ export function registerPythonLifecycle(editor: Editor) {
   const abort = () => {
     runs.get(editor)?.forEach((controller) => controller.abort());
     runs.get(editor)?.clear();
+    pythonSnapshots(editor).set(new Map());
     consoles.get(editor)?.forEach((output) => output.set({ output: "", line: 0 }));
   };
   const reset = () => {
@@ -385,6 +391,7 @@ export function registerPythonLifecycle(editor: Editor) {
     if (isQueryNode(shape)) {
       stopPython(editor, shape.id);
       runs.get(editor)?.delete(shape.id);
+      setPythonSnapshot(editor, shape.id);
       consoles.get(editor)?.delete(shape.id);
     }
     if (isTable(shape) || shape.type === "knob" || shape.type === "chart-shape") invalidate(shape);

@@ -12,3 +12,19 @@
 .kavla-query-preview .cm-sql-column {
   color: black;
 }
+.cm-editor .cm-python-variable,
+.cm-editor .cm-python-variable *,
+.kavla-query-preview .cm-python-variable {
+  color: #0f172a;
+}
+.cm-python-shared {
+  border-bottom: 1px solid #16a34a;
+}
+[data-py-key] {
+  border-radius: 2px;
+  cursor: help;
+}
+[data-py-key].kavla-variable-match {
+  background-color: #fef9c3;
+  box-shadow: inset 0 -1px #ca8a04;
+}

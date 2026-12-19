@@ -16,6 +16,7 @@ import type { KnobShape } from "../../Knob/knob-types";
 import type { ChartShape } from "../../Chart/chart-shape-types";
 import type { SQLResultTableShape } from "../../SQLResultArea/sql-result-table-types";
 import type { LensShape } from "../../Lens/lens-shape-types";
+import { variableFocus } from "../../Python/previews";
 import { ConnectorLineageMenu } from "./ConnectorLineageMenu";
 
 export type LineageDirection = "upstream" | "downstream" | "all";
@@ -175,7 +176,25 @@ export function LineageHighlights() {
   const editor = useEditor();
   const lineageIds = useValue(
     "Selected shape lineage",
-    () => getLineageShapeIds(editor, editor.getSelectedShapeIds(), "all"),
+    () => {
+      const focus = variableFocus(editor).get();
+      if (!focus) return getLineageShapeIds(editor, editor.getSelectedShapeIds(), "all");
+      // A producer can publish several values. Only follow the consumers
+      // referencing this particular variable, not every outgoing edge.
+      const ids = new Set(focus.nodes);
+      if (ids.size > 1 || focus.table) {
+        for (const id of editor.getCurrentPageShapeIds()) {
+          for (const edge of lineageEdges.get(editor, id) ?? []) {
+            if (edge.from !== focus.owner) continue;
+            const target = editor.getShape(edge.to);
+            // SQL, chart and table nodes can only consume the DataFrame.
+            if (focus.table && target && !isPythonShape(target)) ids.add(edge.to);
+            if (edge.arrowId && ids.has(edge.to)) ids.add(edge.arrowId);
+          }
+        }
+      }
+      return ids;
+    },
     [editor]
   );
   const visibleIds = useValue(

@@ -16,11 +16,20 @@ export function findPopupPosition(
   height: number,
   obstacles: Rect[],
   viewport: { w: number; h: number },
-  preferred?: Rect
+  preferred?: Rect,
+  sideOf?: Rect
 ) {
   const gap = 8;
   const maxLeft = Math.max(gap, viewport.w - width - gap);
   const maxTop = Math.max(gap, viewport.h - height - gap);
+  if (sideOf) {
+    const top = Math.max(gap, Math.min(anchor.top, maxTop));
+    for (const left of [sideOf.right + gap, sideOf.left - width - gap]) {
+      if (left < gap || left + width > viewport.w - gap) continue;
+      const rect = { left, top, right: left + width, bottom: top + height };
+      if (!obstacles.some((obstacle) => overlap(rect, obstacle))) return { left, top };
+    }
+  }
   let best = { left: gap, top: gap };
   let bestOverlap = Infinity;
   let bestDistance = Infinity;
@@ -85,7 +94,8 @@ export function findPopupPosition(
 export function usePopupPlacement(
   anchor: HTMLElement | null,
   popup: RefObject<HTMLDivElement | null>,
-  ownerShapeId: TLShapeId
+  ownerShapeId: TLShapeId,
+  preferSide = false
 ) {
   const editor = useEditor();
   const [position, setPosition] = useState({ left: 0, top: 0 });
@@ -111,8 +121,13 @@ export function usePopupPlacement(
         if (pinned !== element) obstacles.push(pinned.getBoundingClientRect());
       }
       const parentPopup = anchor.closest<HTMLElement>("[data-sql-popup]");
-      if (parentPopup && parentPopup !== element && !parentPopup.hasAttribute("data-sql-popup-pinned")) {
-        obstacles.push(parentPopup.getBoundingClientRect());
+      let ancestor = parentPopup;
+      while (ancestor && ancestor !== element) {
+        if (!ancestor.hasAttribute("data-sql-popup-pinned")) {
+          obstacles.push(ancestor.getBoundingClientRect());
+        }
+        if (!preferSide) break;
+        ancestor = ancestor.parentElement?.closest<HTMLElement>("[data-sql-popup]") ?? null;
       }
       const rect = element.getBoundingClientRect();
       const next = findPopupPosition(
@@ -121,7 +136,8 @@ export function usePopupPlacement(
         rect.height,
         obstacles,
         viewport,
-        ownerBounds
+        preferSide ? undefined : ownerBounds,
+        preferSide ? parentPopup?.getBoundingClientRect() : undefined
       );
       setPosition((previous) => (previous.left === next.left && previous.top === next.top ? previous : next));
     };
@@ -142,7 +158,7 @@ export function usePopupPlacement(
       window.removeEventListener("resize", schedule);
       window.removeEventListener("scroll", schedule, true);
     };
-  }, [anchor, popup, editor, ownerShapeId]);
+  }, [anchor, popup, editor, ownerShapeId, preferSide]);
 
   return position;
 }

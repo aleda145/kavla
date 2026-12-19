@@ -1,5 +1,6 @@
 import { computed, useEditor, useValue, WeakCache, type Editor, type TLShape } from "tldraw";
-import { isQueryNode, type QueryNodeShape } from "../QueryNode/types";
+import { pythonSnapshots, type VariablePreview } from "../Python/previews";
+import { isPythonShape, isQueryNode, type QueryNodeShape } from "../QueryNode/types";
 import { pythonExports, pythonWithoutTable, type PythonExport } from "../Python/types";
 import type { DataSourceShape } from "../DataSource/data-source-types";
 
@@ -10,6 +11,8 @@ export interface SchemaRegistry {
     type: QueryNodeShape["type"] | "data-source";
     language?: QueryNodeShape["props"]["language"];
     pythonExports?: PythonExport[];
+    previews?: VariablePreview[];
+    previewRevision?: string;
     pythonWithoutTable?: boolean;
   };
 }
@@ -27,6 +30,15 @@ function createSchemaRegistry(editor: Editor) {
         tableName: node.props.name,
         columns: columns ?? noColumns,
         type: node.type,
+        previewRevision:
+          isPythonShape(shape) &&
+          typeof shape.meta.nativeQueryRevision === "string" &&
+          !shape.props.isDirty &&
+          !shape.props.error &&
+          !shape.props.stale &&
+          !shape.props.isRunning
+            ? shape.meta.nativeQueryRevision
+            : undefined,
         pythonExports: node.type === "query-node" ? pythonExports(node) : undefined,
         pythonWithoutTable: node.type === "query-node" && pythonWithoutTable(node),
         language: node.type === "query-node" ? node.props.language : undefined,
@@ -34,12 +46,16 @@ function createSchemaRegistry(editor: Editor) {
     },
     {
       areRecordsEqual: (a, b) =>
-        a.type === b.type && a.props === b.props && a.meta.pythonExports === b.meta.pythonExports,
+        a.type === b.type &&
+        a.props === b.props &&
+        a.meta.pythonExports === b.meta.pythonExports &&
+        a.meta.nativeQueryRevision === b.meta.nativeQueryRevision,
       areResultsEqual: (a, b) =>
         a?.tableName === b?.tableName &&
         a?.columns === b?.columns &&
         a?.type === b?.type &&
         a?.pythonExports === b?.pythonExports &&
+        a?.previewRevision === b?.previewRevision &&
         a?.pythonWithoutTable === b?.pythonWithoutTable &&
         a?.language === b?.language,
     }
@@ -47,9 +63,13 @@ function createSchemaRegistry(editor: Editor) {
 
   return computed("Current page schemas", () => {
     const registry: SchemaRegistry = {};
+    const snapshots = pythonSnapshots(editor).get();
     for (const id of editor.getCurrentPageShapeIds()) {
       const entry = entries.get(id);
-      if (entry) registry[id] = entry;
+      if (!entry) continue;
+      const snapshot = snapshots.get(id);
+      registry[id] =
+        snapshot && snapshot.revision === entry.previewRevision ? { ...entry, previews: snapshot.previews } : entry;
     }
     return registry;
   });

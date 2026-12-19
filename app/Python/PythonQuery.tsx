@@ -6,6 +6,7 @@ import { LazySQLEditor } from "../SQLTextArea/LazySQLEditor";
 import { QueryFrame } from "../QueryNode/QueryFrame";
 import { useData } from "../client/useLocalServer";
 import { formatPython } from "./formatPython";
+import { VariableHover } from "./VariableHover";
 import { pythonSyntaxIssue } from "./references";
 import { pythonConsole, runPython, stopPython } from "./execution";
 import type { PythonShape } from "./types";
@@ -51,16 +52,18 @@ export function PythonQuery({ shape }: { shape: PythonShape }) {
     >
       <div className="flex min-w-0 flex-1 flex-col">
         <div className="relative min-h-0 flex-1 overflow-hidden">
-          <LazySQLEditor
-            language="python"
-            shapeId={id}
-            text={props.text}
-            onChange={changeText}
-            onFormat={formatOnBlur}
-            onRun={run}
-            onScrollAreaChange={scroll.ref}
-            validator={validate}
-          />
+          <VariableHover id={id}>
+            <LazySQLEditor
+              language="python"
+              shapeId={id}
+              text={props.text}
+              onChange={changeText}
+              onFormat={formatOnBlur}
+              onRun={run}
+              onScrollAreaChange={scroll.ref}
+              validator={validate}
+            />
+          </VariableHover>
           <TldrawScrollAreaIndicator indicator={scroll.indicator} />
         </div>
         {output && (

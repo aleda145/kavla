@@ -13,8 +13,9 @@ import type { SchemaRegistry } from "../hooks/useSchemaRegistry";
 import { getErrorHoverSource, schemaTooltip } from "../SQLTextArea/editor-tooltips";
 import { gracePeriodHoverTooltip, type HoverSource } from "../SQLTextArea/grace-period-hover";
 import { languageService } from "./languageService";
-import { analyzePython, pythonInputs, referenceClass } from "./references";
+import { analyzePython, pythonInputs, pythonLocals, referenceAttributes, referenceClass } from "./references";
 import { isPythonAttribute, pythonReference } from "./types";
+import { pythonTypeLabel } from "./typeLabels";
 
 // These common DataFrame attributes would return a method or metadata instead of the column.
 const frameAttributes = new Set([
@@ -62,15 +63,21 @@ export function pythonExtensions(
   onTooltipActive?: (active: boolean) => void
 ) {
   const sources = pythonInputs(registry, id);
+  const locals = pythonLocals(registry, id);
   const inputs = Array.from(sources.values());
   const tables = inputs.filter((input) => !input.variable);
   const variables = inputs.flatMap((input) => (input.variable ? [input.variable] : []));
   const upstream = new Set(upstreamNames);
   function analyze(state: EditorState) {
     const tree = syntaxTree(state);
-    const { references, lookup } = analyzePython(state.doc.toString(), tree, sources);
+    const { references, lookup } = analyzePython(state.doc.toString(), tree, sources, locals);
     const decorations = Decoration.set(
-      references.map((ref) => Decoration.mark({ class: referenceClass(ref) }).range(ref.from, ref.to))
+      references.map((ref) =>
+        Decoration.mark({ class: referenceClass(ref), attributes: referenceAttributes(ref, id) }).range(
+          ref.from,
+          ref.to
+        )
+      )
     );
     const at = (pos: number) => references.find((ref) => ref.from <= pos && pos < ref.to);
     return { tree, decorations, at, lookup };
@@ -84,9 +91,8 @@ export function pythonExtensions(
 
   const hover: HoverSource = (view, pos) => {
     const ref = analysis(view.state).at(pos);
-    if (!ref) return null;
-    const field = ref.column ?? ref.input.variable;
-    const columns = field ? [field] : ref.input.columns;
+    if (!ref || ref.input.preview || ref.input.variable) return null;
+    const columns = ref.column ? [ref.column] : ref.input.columns;
     if (!columns.length) return null;
     return schemaTooltip(ref.from, ref.to, ref.input.tableName, columns, onTooltipActive);
   };
@@ -120,7 +126,7 @@ export function pythonExtensions(
     const owner = prefix.match(/(?:shapes\[["']([^"']+)["']\]|(\w+))\.\w*$/);
     if (owner) {
       const entry = ownerInput(owner);
-      if (!entry || entry.variable) return null;
+      if (!entry?.columns.length) return null;
       return {
         from: word.from,
         options: entry.columns.map(columnOption),
@@ -134,7 +140,7 @@ export function pythonExtensions(
         apply: variable?.name ?? pythonReference(tableName),
         type: "variable",
         boost: upstream.has(tableName) ? 95 : 65,
-        detail: variable ? variable.type + " · " + tableName : "DataFrame",
+        detail: variable ? pythonTypeLabel(variable.type) + " · " + tableName : "DataFrame",
         info: variable
           ? "Returned by " + tableName
           : columns.map(({ name, type }) => name + " · " + type).join("\n") || "Canvas input",
@@ -160,7 +166,7 @@ export function pythonExtensions(
         const pos = view.posAtCoords(event);
         if (pos == null) return false;
         const ref = analysis(view.state).at(pos);
-        if (!ref) return false;
+        if (!ref || ref.input.local) return false;
         event.preventDefault();
         navigate(ref.input.tableName);
         return true;

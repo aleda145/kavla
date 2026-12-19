@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Package, RotateCcw, X } from "lucide-react";
 import { useEditor } from "tldraw";
 import { useEscapeKey } from "../util/useEscapeKey";
+import { pythonSnapshots } from "./previews";
 import { isPythonShape } from "../QueryNode/types";
 import { invalidatePython, pythonRequest, type PythonConfig } from "./execution";
 
@@ -49,6 +50,7 @@ export function PythonPackages({ close }: { close: () => void }) {
       if (action === "restart") {
         await pythonRequest("/restart", "POST", controller.signal);
         if (controller.signal.aborted || editor.isDisposed) return;
+        pythonSnapshots(editor).set(new Map());
         editor.run(
           () => {
             for (const shape of editor.store.allRecords()) {
@@ -67,6 +69,7 @@ export function PythonPackages({ close }: { close: () => void }) {
         .filter(Boolean);
       await pythonRequest<PythonConfig>("", "PUT", controller.signal, { requirements });
       if (controller.signal.aborted || editor.isDisposed) return;
+      pythonSnapshots(editor).set(new Map());
       editor.run(() => invalidatePython(editor), { history: "ignore" });
       window.dispatchEvent(new Event("kavla:python-environment-changed"));
       close();

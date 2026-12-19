@@ -4,7 +4,7 @@ import { highlightCode } from "@lezer/highlight";
 import { useMemo, type ReactNode } from "react";
 import type { SchemaRegistry } from "../hooks/useSchemaRegistry";
 import { StaticQueryCode } from "../SQLTextArea/StaticQueryCode";
-import { analyzePython, pythonInputs, referenceClass } from "./references";
+import { analyzePython, pythonInputs, pythonLocals, referenceAttributes, referenceClass } from "./references";
 
 interface StaticPythonHighlighterProps {
   shapeId: string;
@@ -23,7 +23,7 @@ export function StaticPythonHighlighter({
 }: StaticPythonHighlighterProps) {
   const lines = useMemo(() => {
     const tree = pythonLanguage.parser.parse(code);
-    const { references } = analyzePython(code, tree, pythonInputs(registry, shapeId));
+    const { references } = analyzePython(code, tree, pythonInputs(registry, shapeId), pythonLocals(registry, shapeId));
     const output: ReactNode[][] = [[]];
     let pos = 0;
     let index = 0;
@@ -54,9 +54,16 @@ export function StaticPythonHighlighter({
             <span
               key={pos}
               className={classes + " " + referenceClass(ref)}
-              title={column ? column.name + " · " + column.type : input.tableName + " · Ctrl/Cmd+click to go to input"}
+              {...referenceAttributes(ref, shapeId)}
+              title={
+                input.preview || input.variable
+                  ? undefined
+                  : column
+                    ? column.name + " · " + column.type
+                    : input.tableName + " · Ctrl/Cmd+click to go to input"
+              }
               onMouseDown={(event) => {
-                if (!event.ctrlKey && !event.metaKey) return;
+                if (input.local || (!event.ctrlKey && !event.metaKey)) return;
                 event.preventDefault();
                 event.stopPropagation();
                 onNavigateTable(input.tableName);

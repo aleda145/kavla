@@ -62,14 +62,15 @@ type Export struct {
 }
 
 type Response struct {
-	Exports      []Export `json:"exports,omitempty"`
-	HasTable     bool     `json:"hasTable,omitempty"`
-	Version      string   `json:"version,omitempty"`
-	Dependencies []string `json:"dependencies"`
-	Output       string   `json:"output,omitempty"`
-	Traceback    string   `json:"traceback,omitempty"`
-	Error        string   `json:"error,omitempty"`
-	Line         int      `json:"line,omitempty"`
+	Previews     json.RawMessage `json:"previews,omitempty"`
+	Exports      []Export        `json:"exports,omitempty"`
+	HasTable     bool            `json:"hasTable,omitempty"`
+	Version      string          `json:"version,omitempty"`
+	Dependencies []string        `json:"dependencies"`
+	Output       string          `json:"output,omitempty"`
+	Traceback    string          `json:"traceback,omitempty"`
+	Error        string          `json:"error,omitempty"`
+	Line         int             `json:"line,omitempty"`
 }
 
 type limitedOutput struct {

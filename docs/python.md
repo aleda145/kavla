@@ -61,6 +61,17 @@ return df, total
 - Other Python values stay in the kernel. Treat mutable values as shared objects. Copy them before changing them, since in-place changes won't mark downstream nodes stale.
 - A script without a return can still print to the console. For compatibility, scripts without a return that assign a DataFrame to `result` still publish that table.
 
+## Inspect a variable
+
+After a successful run, hover over a highlighted name in the Python editor, even when the node is unfocused. A green underline marks a shared value. The matching occurrences and connections light up on the canvas. Click a shared name in the preview to jump to the node that produced it.
+
+- Hover over a scalar to read its value, or a function to see its parameters.
+- Hover over a Series, NumPy array or list to inspect its distribution. Move across a histogram for bin ranges and counts. Small sets of values and categories show frequencies.
+- Hover over a DataFrame and click a column name to see its distribution, or hover directly over a column such as `df["amount"]`. The table preview covers up to 32 columns.
+- A preview describes the value at the end of the last successful run. If a name was reassigned, every occurrence shows its final value. Private variables stay local to their node.
+
+Kavla summarizes up to 1,024 values per distribution within a shared budget per run. A **Sample** label means that counts, ranges and other statistics describe the sample. Empty and missing values are identified separately. Hovering never executes code or queries a database. Previews stay in memory and disappear when the run becomes stale. Rerun after reopening the canvas to restore them.
+
 ## Editing Python
 
 Type a table name or drag the name from a source, query or result header into the Python editor. Kavla inserts a reference to the input. Press Ctrl+Space to open suggestions. Connected inputs appear first.
