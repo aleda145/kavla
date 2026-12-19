@@ -698,7 +698,17 @@ function SessionLifecycle({ session }: { session: KavlaLocalSession | null }) {
           const python = isPythonShape(nextShape);
           return {
             ...nextShape,
-            ...(python ? { meta: { ...nextShape.meta, nativeQueryRevision: null, pythonInputIds: [] } } : {}),
+            ...(python
+              ? {
+                  meta: {
+                    ...nextShape.meta,
+                    nativeQueryRevision: null,
+                    pythonInputIds: [],
+                    pythonExports: [],
+                    pythonExportVersion: null,
+                  },
+                }
+              : {}),
             props: {
               ...nextShape.props,
               inactiveUpstreamShapeIds: [],

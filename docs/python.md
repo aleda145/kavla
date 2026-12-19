@@ -1,6 +1,6 @@
 # Python nodes
 
-Each query node has **SQL** and **Python** tabs. Use Python to combine inputs in pandas or create a DataFrame from scratch. The node's name becomes a table name for downstream SQL.
+Each query node has **SQL** and **Python** tabs. Use Python to combine inputs in pandas, create a DataFrame from scratch or share Python values with other nodes on the same page.
 
 Switch tabs to try another implementation in the same node. Kavla saves both drafts and the active tab in the `.kavla` file. Switching keeps the previous result marked stale and leaves your tables, charts and downstream links in place. Only the active draft runs when you press **Run**.
 
@@ -18,9 +18,10 @@ Use **Chain** to add a step that reads the current node's output. Kavla creates 
 2. Choose **Chain → Python transformation** on `orders` and name the new node `adjusted`. Replace the starter script and click **Run** or press Ctrl+Enter (⌘+Enter on Mac).
 
    ```python
-   result = orders.copy()
-   result["net"] = result["amount"] - 1
-   print(result.head())
+   df = orders.copy()
+   df["net"] = df["amount"] - 1
+   print(df.head())
+   return df
    ```
 
 3. Choose **Chain → SQL query** on `adjusted` and run the following SQL.
@@ -33,6 +34,32 @@ Use **Chain** to add a step that reads the current node's output. Kavla creates 
    ```
 
 The result is 20 for shop a and 4 for shop b. You can also join `adjusted` with another query or source, chart it directly, or use it as an input to another Python node.
+
+## Share Python values
+
+Run a node named `settings` with this code.
+
+```python
+base = 1
+cool_var = base + 1
+return cool_var
+```
+
+Other Python nodes on this page can now use `cool_var` directly. The variable `base` stays private. For example, run this code in a node named `scaled`.
+
+```python
+df = orders.copy()
+df["amount"] = df["amount"] * cool_var
+total = df["amount"].sum()
+return df, total
+```
+
+- The DataFrame becomes a table named `scaled`. Use `SELECT * FROM scaled` in SQL or `scaled` in Python. Its local name `df` stays private.
+- Python nodes can also use `total` by name. Open the Python panel at the top right to see the names and types each node last returned.
+- End your script with one top-level `return` followed by variable names. Assign expressions to variables first. You can return one DataFrame and multiple other values, including functions and models. Inside functions, `return` works as usual.
+- Give each shared Python value a unique name on the page. Avoid table names, Python built-ins, `shapes`, `result` and names starting with `__`. A successful rerun replaces the node's previous exports.
+- Other Python values stay in the kernel. Treat mutable values as shared objects. Copy them before changing them, since in-place changes won't mark downstream nodes stale.
+- A script without a return can still print to the console. For compatibility, scripts without a return that assign a DataFrame to `result` still publish that table.
 
 ## Editing Python
 
@@ -55,27 +82,27 @@ Before a managed environment exists, ty uses pandas stubs. After the first run o
 - For a standalone Python node, choose **Query** in the toolbar or press **C**, place the node, then select its **Python** tab. The **Python** button on a data source creates a linked node.
 - Refer to sources and queries by their exact canvas names. Use `shapes["list"]` for a Python keyword, built-in, or name that conflicts with your script. Use a literal string inside `shapes[...]`.
 - Running a script evaluates its referenced SQL inputs, including their upstream SQL and current knob values. This can query remote databases. Each input is loaded in full into memory, including any sampling you selected on the source. Filter or aggregate in SQL first for large inputs.
-- Each run starts with fresh variables. Import any libraries you need and assign a pandas DataFrame to `result`. Use unique column names. Named index levels such as group keys become columns when the name is available. To keep an unnamed index, use `reset_index()`.
+- Each run starts with fresh local variables. Import any libraries you need. Use unique column names. Named index levels such as group keys become columns when the name is available. To keep an unnamed index, use `reset_index()`.
 - Use **Stop** to interrupt a run. Errors show the Python line when available. A failed rerun keeps the previous successful table.
 - After changing an input, run stale Python nodes in order, then rerun the downstream SQL. Opening a document or refreshing a chart never runs Python automatically.
 
 ## How results reach the canvas
 
-The DuckDB worker streams each prepared SQL input to Python as Arrow IPC batches. Python loads the input as a pandas DataFrame with Arrow-backed columns and streams `result` back over the same local transport. The exchange uses temporary, authenticated loopback connections.
+The DuckDB worker streams each prepared SQL input to Python as Arrow IPC batches. Python loads the input as a pandas DataFrame with Arrow-backed columns and streams the returned DataFrame back over the same local transport. The exchange uses temporary, authenticated loopback connections.
 
-DuckDB stores each successful result as a table in a temporary database for this document session. Canvas tables fetch pages from DuckDB. Charts, exports and downstream SQL use the same result. A rerun publishes a new version, so paging an existing downstream query still reads the version it used. Kavla releases old versions once nothing references them.
+DuckDB stores each returned DataFrame as a table in a temporary database for this document session. Canvas tables fetch pages from DuckDB. Charts, exports and downstream SQL use the same result. A rerun publishes a new version, so paging an existing downstream query still reads the version it used. Kavla releases old versions once nothing references them.
 
-Restarting either the Python kernel or the DuckDB worker keeps the results available in the current session. Closing the document discards the temporary database.
+Restarting either the Python kernel or the DuckDB worker keeps these tables available in the current session. Closing the document discards the temporary database.
 
 ## Python kernel
 
 Hover over the Python icon in the top right to see activity, row counts and run times. Click the icon to keep the panel open. Select a query in the panel to jump to it on the canvas.
 
-The first run starts a Python process for the document. Later runs reuse it, so pandas, PyArrow and other imported libraries stay loaded. Each node still runs its whole script in a new namespace and a temporary working directory. To pass data between nodes, assign it to `result` and reference the node by name.
+The first run starts a Python process for the document. Later runs reuse it, so pandas, PyArrow and other imported libraries stay loaded. Each node still runs its whole script in a new namespace and a temporary working directory. Kavla supplies the tables and returned values referenced by the script.
 
 Library settings such as `pd.options` and changes to imported modules can carry over between nodes. To clear that state, click the Python icon next to DuckDB in the top right and choose **Packages & kernel → Restart kernel**. Existing result tables stay available to SQL. The next run starts a new kernel.
 
-Kavla also releases the kernel after five minutes of Python inactivity, when the document session closes, when you install packages, or when you stop an executing Python script. If the kernel crashes, run the node again. Kavla never retries scripts automatically.
+Kavla also releases the kernel after five minutes of Python inactivity, when the document session closes, when you install packages, or when you stop an executing Python script. After a restart, timeout or crash, rerun the nodes that supplied any Python values you need. Kavla never retries scripts automatically.
 
 ## Local setup
 
@@ -85,4 +112,4 @@ Make `uv` available to the Kavla CLI. On first run, Kavla uses it to set up Pyth
 
 To use an existing environment, set `KAVLA_PYTHON` to the absolute path of its Python executable before launching Kavla. That environment needs pandas 2.2 or newer, NumPy, and PyArrow. Manage its dependencies externally.
 
-The `.kavla` file stores scripts, links, and the managed package list and resolved versions. The environment stays on the computer. Python result data and console output are temporary, so run Python again after reopening the document.
+The `.kavla` file stores scripts, links, returned names and types, and the managed package list and resolved versions. The environment stays on the computer. DataFrames, Python objects and console output are temporary, so run Python again after reopening the document.

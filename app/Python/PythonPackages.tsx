@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { Package, RotateCcw, X } from "lucide-react";
 import { useEditor } from "tldraw";
 import { useEscapeKey } from "../util/useEscapeKey";
+import { isPythonShape } from "../QueryNode/types";
 import { invalidatePython, pythonRequest, type PythonConfig } from "./execution";
 
 interface Environment {
@@ -47,7 +48,17 @@ export function PythonPackages({ close }: { close: () => void }) {
     try {
       if (action === "restart") {
         await pythonRequest("/restart", "POST", controller.signal);
-        if (!controller.signal.aborted) setRestarted(true);
+        if (controller.signal.aborted || editor.isDisposed) return;
+        editor.run(
+          () => {
+            for (const shape of editor.store.allRecords()) {
+              if (shape.typeName === "shape" && isPythonShape(shape) && shape.meta.pythonExportVersion)
+                editor.updateShape({ id: shape.id, type: shape.type, meta: { pythonExportVersion: null } });
+            }
+          },
+          { history: "ignore" }
+        );
+        setRestarted(true);
         return;
       }
       const requirements = packages
@@ -143,8 +154,8 @@ export function PythonPackages({ close }: { close: () => void }) {
             <div className="flex items-center gap-3 border-t border-slate-300 pt-3">
               <p className="flex-1 text-xs" role="status">
                 {restarted
-                  ? "The next run will start a fresh kernel. Your result tables are still available."
-                  : "Nodes share a Python kernel. Restart to clear imported modules and library settings. Each run already gets fresh variables."}
+                  ? "Result tables are still available. Rerun nodes to restore returned Python values."
+                  : "Restart to clear returned Python values, imported modules and library settings. DuckDB keeps result tables."}
               </p>
               <button
                 type="button"

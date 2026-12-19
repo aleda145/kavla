@@ -250,7 +250,7 @@ export function loadCanvasJson(editor: Editor, canvasJson: string, onWarning?: (
         {
           id: shape.id,
           type: shape.type,
-          meta: { nativeQueryRevision: null },
+          meta: { nativeQueryRevision: null, pythonExportVersion: null },
           props: {
             stale: !!shape.props.lastRunStats,
             isRunning: false,

@@ -8,6 +8,7 @@ import { ElapsedTime } from "../util/ElapsedTime";
 import { pythonFormatError } from "./formatPython";
 import { pythonEditorError } from "./languageService";
 import { PythonIcon } from "./PythonIcon";
+import { pythonExports, pythonWithoutTable } from "./types";
 import { PythonPackages } from "./PythonPackages";
 
 function RunStatus({ shape }: { shape: PythonShape }) {
@@ -31,7 +32,8 @@ function RunStatus({ shape }: { shape: PythonShape }) {
   return (
     <>
       {stale || isDirty ? <span className="text-amber-800">{stale ? "Stale" : "Edited"} · </span> : null}
-      {lastRunStats.rowCount.toLocaleString()} rows · {(lastRunStats.executionTime / 1000).toFixed(2)} s
+      {!pythonWithoutTable(shape) && <>{lastRunStats.rowCount.toLocaleString()} rows · </>}
+      {(lastRunStats.executionTime / 1000).toFixed(2)} s
     </>
   );
 }
@@ -54,7 +56,15 @@ function PythonRuns({ close }: { close: () => void }) {
             editor.zoomToSelection({ animation: { duration: 250 } });
           }}
         >
-          <span className="truncate font-bold">{node.props.name}</span>
+          <span className="min-w-0 text-left">
+            <span className="block truncate font-bold">{node.props.name}</span>
+            {pythonExports(node)?.map(({ name, type }) => (
+              <span key={name} className="block break-all font-mono text-slate-700">
+                {name} · {type}
+                {!node.meta.pythonExportVersion && " · rerun to restore"}
+              </span>
+            ))}
+          </span>
           <span className="shrink-0 tabular-nums">
             <RunStatus shape={node} />
           </span>

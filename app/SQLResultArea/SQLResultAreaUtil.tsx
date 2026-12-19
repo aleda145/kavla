@@ -1,3 +1,4 @@
+import { pythonWithoutTable } from "../Python/types";
 import { queryFirstPages } from "../client/localServer/queryFirstPage";
 import { backendRevision, backendRequest } from "../client/backendCompute";
 import {
@@ -217,7 +218,8 @@ export class SQLResultTableUtil extends ShapeUtil<SQLResultTableShape> {
         setDataError(null);
         setIsLoadingData(true);
 
-        if (!sourceShape) {
+        if (!sourceShape || pythonWithoutTable(sourceShape)) {
+          if (sourceShape) setDataError("This Python node did not return a DataFrame.");
           setPageData([]);
           setColumns([]);
           setTotalRows(0);

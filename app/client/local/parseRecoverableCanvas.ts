@@ -6,6 +6,24 @@ export type CanvasRecovery = { snapshot: TLStoreSnapshot; warnings: string[] };
 const isObject = (value: unknown): value is Record<string, unknown> =>
   Boolean(value && typeof value === "object" && !Array.isArray(value));
 
+// tldraw accepts empty text leaves, but ProseMirror rejects them during rendering.
+// Keep the surrounding paragraph so a blank line survives loading and undo.
+function repairRichText(node: unknown) {
+  if (!isObject(node) || !Array.isArray(node.content)) return;
+  const children = node.content;
+  const kept = children.filter((child) => !(isObject(child) && child.type === "text" && child.text === ""));
+  if (kept.length !== children.length) {
+    if (kept.length) node.content = kept;
+    else delete node.content;
+  }
+  kept.forEach(repairRichText);
+}
+
+export function prepareCanvasRecord(record: unknown) {
+  migrateLegacyQuery(record);
+  if (isObject(record) && record.typeName === "shape" && isObject(record.props)) repairRichText(record.props.richText);
+}
+
 // Try the normal migration path first. Recovery is deliberately per record:
 // one unknown widget must not prevent opening the rest of a document.
 export function parseRecoverableCanvas(editor: Editor, json: string): CanvasRecovery {
@@ -13,7 +31,7 @@ export function parseRecoverableCanvas(editor: Editor, json: string): CanvasReco
   // validator does not accept as a top-level field.
   const { kavlaUndo: _undo, ...canvasFile } = JSON.parse(json) as Record<string, unknown>;
   const input = canvasFile as { tldrawFileFormatVersion: number; schema: SerializedSchema; records: unknown[] };
-  if (Array.isArray(input.records)) input.records.forEach(migrateLegacyQuery);
+  if (Array.isArray(input.records)) input.records.forEach(prepareCanvasRecord);
   if (input.schema?.schemaVersion === 2 && input.schema.sequences) {
     const sequences = input.schema.sequences;
     // The first eleven migrations belong to the original SQL props.

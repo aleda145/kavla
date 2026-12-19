@@ -1,6 +1,37 @@
-import type { PythonShape, SQLTextAreaShape, QueryNodeShape } from "../QueryNode/types";
+import {
+  isPythonShape,
+  resultLanguage,
+  type PythonShape,
+  type SQLTextAreaShape,
+  type QueryNodeShape,
+} from "../QueryNode/types.ts";
 
-export type { PythonShape } from "../QueryNode/types";
+export type { PythonShape } from "../QueryNode/types.ts";
+
+export type PythonExport = { name: string; type: string };
+
+export function pythonExports(shape: QueryNodeShape): PythonExport[] | undefined {
+  if (!isPythonShape(shape) || resultLanguage(shape) !== "python") return;
+  const values = shape.meta.pythonExports;
+  if (
+    Array.isArray(values) &&
+    values.every(
+      (value): value is PythonExport =>
+        !!value &&
+        typeof value === "object" &&
+        "name" in value &&
+        typeof value.name === "string" &&
+        /^[\p{ID_Start}_][\p{ID_Continue}]*$/u.test(value.name) &&
+        "type" in value &&
+        typeof value.type === "string"
+    )
+  )
+    return values;
+}
+
+export function pythonWithoutTable(shape: QueryNodeShape) {
+  return isPythonShape(shape) && resultLanguage(shape) === "python" && shape.props.outputSchema === null;
+}
 
 export function pythonResultTable(shape: QueryNodeShape): string | null {
   const name = shape.meta.nativeQueryRevision;

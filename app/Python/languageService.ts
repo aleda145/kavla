@@ -14,7 +14,7 @@ import {
 } from "@codemirror/view";
 import { atom } from "tldraw";
 import { backendRequest } from "../client/backendCompute";
-import { pythonReference } from "./types";
+import { pythonReference, type PythonExport } from "./types";
 
 type Position = { line: number; character: number };
 type Markup = { value: string } | string;
@@ -81,13 +81,22 @@ export function closePythonSignature(view: EditorView) {
   if (view.state.field(signatureField, false) !== undefined) view.dispatch({ effects: setSignature.of(null) });
 }
 
-export function languageService(names: string[], hasCanvasReference: (state: EditorState, pos: number) => boolean) {
+export function languageService(
+  names: string[],
+  hasCanvasReference: (state: EditorState, pos: number) => boolean,
+  variables: PythonExport[] = []
+) {
   // The prelude exists only in ty's virtual file. It is never saved, formatted or executed.
   const globals = names.filter((name) => pythonReference(name) === name);
+  const builtinTypes = new Set(["int", "float", "str", "bool", "bytes", "complex", "list", "dict", "tuple", "set"]);
   const prelude = [
+    "from typing import Any as __kavla_any, cast as __kavla_cast",
     "from pandas import DataFrame as __kavla_frame",
     "shapes = dict[str, __kavla_frame]()",
     ...globals.map((name) => name + " = __kavla_frame()"),
+    ...variables.map(
+      ({ name, type }) => name + " = __kavla_cast(" + (builtinTypes.has(type) ? type : "__kavla_any") + ", None)"
+    ),
   ];
   const prefix = prelude.join("\n") + "\n";
   const offset = prelude.length;
@@ -99,6 +108,9 @@ export function languageService(names: string[], hasCanvasReference: (state: Edi
       line && pos !== undefined ? { line: line.number - 1 + offset, character: pos - line.from } : undefined;
     try {
       let code = state.doc.toString();
+      // Keep ty positions aligned while making Kavla's final return valid module code.
+      const last = syntaxTree(state).topNode.getChildren("ReturnStatement").at(-1);
+      if (last) code = code.slice(0, last.from) + "_   = " + code.slice(last.from + 6);
       if (action === "signatureHelp" && pos !== undefined) {
         // ty needs a complete call even if the closing parenthesis has not been typed yet.
         const args = callArguments(state, pos);
@@ -133,7 +145,11 @@ export function languageService(names: string[], hasCanvasReference: (state: Edi
       from: word.from,
       validFor: /^\w*$/,
       options: data.items
-        .filter((item) => item.label !== "__kavla_frame" && (member || !globals.includes(item.label)))
+        .filter(
+          (item) =>
+            !item.label.startsWith("__kavla_") &&
+            (member || (!globals.includes(item.label) && !variables.some((v) => v.name === item.label)))
+        )
         .map((item) => ({
           label: item.label,
           type: item.kind === 2 || item.kind === 3 ? "function" : item.kind === 9 ? "namespace" : "variable",

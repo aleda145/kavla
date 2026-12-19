@@ -1,4 +1,4 @@
-import { migrateLegacyQuery } from "../../QueryNode/migrations";
+import { prepareCanvasRecord } from "./parseRecoverableCanvas";
 import type { Editor, RecordsDiff, TLHistoryEntry, TLRecord } from "tldraw";
 
 type HistoryEntry = TLHistoryEntry<TLRecord>;
@@ -125,7 +125,7 @@ function validDiff(editor: Editor, value: unknown): value is RecordsDiff<TLRecor
         const candidate = record as TLRecord;
         if (candidate.id !== id || !editor.store.scopedTypes.document.has(candidate.typeName)) return false;
         try {
-          migrateLegacyQuery(candidate);
+          prepareCanvasRecord(candidate);
           // Undo records are restored separately from tldraw's snapshot migrations.
           if (
             candidate.typeName === "shape" &&

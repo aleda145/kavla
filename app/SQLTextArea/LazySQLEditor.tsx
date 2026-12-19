@@ -144,7 +144,12 @@ export const LazySQLEditor = ({
         const id = event.dataTransfer.getData(tableDragType);
         if (id === shapeId || !Object.hasOwn(registry, id)) return;
         if (editor.getIsReadonly() || editor.isShapeOrAncestorLocked(shapeId)) return;
-        pointer.current = { x: event.clientX, y: event.clientY, insert: pythonReference(registry[id].tableName) };
+        const source = registry[id];
+        const insert = source.pythonWithoutTable
+          ? source.pythonExports?.map((value) => value.name).join(", ")
+          : pythonReference(source.tableName);
+        if (!insert) return;
+        pointer.current = { x: event.clientX, y: event.clientY, insert };
         const view = isActive && scrollArea.current && EditorView.findFromDOM(scrollArea.current);
         if (view) placeCursor(view);
         else event.currentTarget.focus({ preventScroll: true });

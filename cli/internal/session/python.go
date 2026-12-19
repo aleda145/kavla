@@ -22,12 +22,20 @@ type PythonInput struct {
 	ExecutionEngine string `json:"executionEngine"`
 }
 
+type PythonVariable struct {
+	ID      string `json:"id"`
+	Owner   string `json:"owner"`
+	Version string `json:"version"`
+}
+
 type PythonRequest struct {
-	ShapeID     string        `json:"shapeId"`
-	Name        string        `json:"name"`
-	Code        string        `json:"code"`
-	Environment string        `json:"environment"`
-	Inputs      []PythonInput `json:"inputs"`
+	ShapeID     string                    `json:"shapeId"`
+	Name        string                    `json:"name"`
+	Code        string                    `json:"code"`
+	Environment string                    `json:"environment"`
+	Inputs      []PythonInput             `json:"inputs"`
+	Variables   map[string]PythonVariable `json:"variables"`
+	Occupied    []string                  `json:"occupied"`
 }
 
 type PythonResult struct {
@@ -127,6 +135,8 @@ func (s *Session) RunPython(ctx context.Context, executable, root string, req Py
 	}()
 	response, err := s.pythonRunner.Invoke(ctx, s.ctx, executable, dir, map[string]any{
 		"mode": "run", "code": req.Code, "inputs": inputs,
+		"name": req.Name, "shapeId": req.ShapeID, "version": snapshotID,
+		"variables": req.Variables, "occupied": req.Occupied,
 		"port": listener.Addr().(*net.TCPAddr).Port, "auth": token,
 	})
 	server.Close()
@@ -138,6 +148,14 @@ func (s *Session) RunPython(ctx context.Context, executable, root string, req Py
 	}
 	if response.Error != "" {
 		return &PythonResult{Response: response}, nil
+	}
+	if !response.HasTable && !staging.Load() {
+		if s.HasQueryResult(req.ShapeID) {
+			if err := s.DropResults(ctx, []string{req.ShapeID}); err != nil {
+				return nil, fmt.Errorf("clear previous Python table: %w", err)
+			}
+		}
+		return &PythonResult{QueryResult: &QueryResult{}, Response: response}, nil
 	}
 	if !staged.Load() {
 		return nil, fmt.Errorf("Python exited without sending a result")

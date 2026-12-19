@@ -63,6 +63,8 @@ export function pythonExtensions(
 ) {
   const sources = pythonInputs(registry, id);
   const inputs = Array.from(sources.values());
+  const tables = inputs.filter((input) => !input.variable);
+  const variables = inputs.flatMap((input) => (input.variable ? [input.variable] : []));
   const upstream = new Set(upstreamNames);
   function analyze(state: EditorState) {
     const tree = syntaxTree(state);
@@ -83,7 +85,8 @@ export function pythonExtensions(
   const hover: HoverSource = (view, pos) => {
     const ref = analysis(view.state).at(pos);
     if (!ref) return null;
-    const columns = ref.column ? [ref.column] : ref.input.columns;
+    const field = ref.column ?? ref.input.variable;
+    const columns = field ? [field] : ref.input.columns;
     if (!columns.length) return null;
     return schemaTooltip(ref.from, ref.to, ref.input.tableName, columns, onTooltipActive);
   };
@@ -98,7 +101,7 @@ export function pythonExtensions(
     if (column) {
       const values =
         column[2] === "shapes"
-          ? inputs.map(({ tableName }) => ({ name: tableName, type: "DataFrame" }))
+          ? tables.map(({ tableName }) => ({ name: tableName, type: "DataFrame" }))
           : ownerInput(column)?.columns;
       if (!values?.length) return null;
       return {
@@ -117,7 +120,7 @@ export function pythonExtensions(
     const owner = prefix.match(/(?:shapes\[["']([^"']+)["']\]|(\w+))\.\w*$/);
     if (owner) {
       const entry = ownerInput(owner);
-      if (!entry) return null;
+      if (!entry || entry.variable) return null;
       return {
         from: word.from,
         options: entry.columns.map(columnOption),
@@ -126,13 +129,15 @@ export function pythonExtensions(
     if (!context.explicit && word.from === context.pos) return null;
     return {
       from: word.from,
-      options: inputs.map(({ tableName, columns }) => ({
-        label: tableName,
-        apply: pythonReference(tableName),
+      options: inputs.map(({ tableName, columns, variable }) => ({
+        label: variable?.name ?? tableName,
+        apply: variable?.name ?? pythonReference(tableName),
         type: "variable",
         boost: upstream.has(tableName) ? 95 : 65,
-        detail: "DataFrame",
-        info: columns.map(({ name, type }) => name + " · " + type).join("\n") || "Canvas input",
+        detail: variable ? variable.type + " · " + tableName : "DataFrame",
+        info: variable
+          ? "Returned by " + tableName
+          : columns.map(({ name, type }) => name + " · " + type).join("\n") || "Canvas input",
       })),
     };
   };
@@ -142,7 +147,11 @@ export function pythonExtensions(
     indentUnit.of("    "),
     pythonLanguage.data.of({ autocomplete: complete }),
     autocompletion(),
-    ...languageService([...sources.keys()], (state, pos) => !!analysis(state).at(pos)),
+    ...languageService(
+      tables.map((table) => table.tableName),
+      (state, pos) => !!analysis(state).at(pos),
+      variables
+    ),
     EditorView.decorations.of((view) => analysis(view.state).decorations),
     gracePeriodHoverTooltip([getErrorHoverSource(onTooltipActive), hover], { hoverTime: 0, hideDelay: 300 }),
     EditorView.domEventHandlers({

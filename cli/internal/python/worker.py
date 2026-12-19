@@ -23,8 +23,31 @@ def is_variable(name):
     )
 
 
-def dependencies(code, names):
+# Only the latest successful publication per node lives in this kernel.
+published = {}
+
+
+def parse_node(code):
     tree = ast.parse(code, filename="<canvas>")
+    names = []
+    for statement in tree.body:
+        if not isinstance(statement, ast.Return):
+            continue
+        value = statement.value
+        items = value.elts if isinstance(value, ast.Tuple) else [value]
+        if statement is not tree.body[-1] or not items or not all(isinstance(item, ast.Name) for item in items):
+            raise SyntaxError("End the node with return followed by variable names, e.g. return df, threshold.",
+                              ("<canvas>", statement.lineno, statement.col_offset + 1, code.splitlines()[statement.lineno - 1]))
+        names = [item.id for item in items]
+        if len(set(names)) != len(names):
+            raise ValueError("Return each variable only once.")
+        # Preserve reads and line numbers for dependency analysis and tracebacks.
+        tree.body[-1] = ast.copy_location(ast.Expr(value=value), statement)
+    return tree, names
+
+
+def dependencies(code, names):
+    tree, _ = parse_node(code)
     available = set(names)
     found = {}
 
@@ -126,9 +149,14 @@ def send_result(request, table):
 
 def run(request, namespace):
     import pandas as pd
-    import pyarrow as pa
 
     code = request["code"]
+    tree, names = parse_node(code)
+    for name, source in (request.get("variables") or {}).items():
+        version, values = published.get(source["id"], (None, {}))
+        if version != source["version"] or name not in values:
+            raise ValueError(f'Run Python node "{source["owner"]}" again to restore "{name}" in this kernel.')
+        namespace[name] = values[name]
     frames = namespace["shapes"]
     for name, path in request["inputs"].items():
         # Arrow-backed columns keep nullable 64-bit integers and decimals exact.
@@ -137,10 +165,46 @@ def run(request, namespace):
             namespace[name] = frames[name]
 
     linecache.cache["<canvas>"] = (len(code), None, code.splitlines(True), "<canvas>")
-    exec(compile(code, "<canvas>", "exec"), namespace)
-    result = namespace.get("result")
-    if not isinstance(result, pd.DataFrame):
-        raise TypeError("Assign a pandas DataFrame to result, e.g. result = orders.copy()")
+    exec(compile(tree, "<canvas>", "exec"), namespace)
+    result = None
+    exports = {}
+    occupied = set(request.get("occupied") or [])
+    if not names and "result" in namespace:
+        result = namespace["result"]
+        if not isinstance(result, pd.DataFrame):
+            raise TypeError("For non-DataFrame values, use a named variable and return it, e.g. return threshold.")
+    for name in names:
+        value = namespace[name]
+        if isinstance(value, pd.DataFrame):
+            if result is not None:
+                raise ValueError("Return at most one DataFrame per node.")
+            result = value
+        else:
+            if not is_variable(name):
+                raise ValueError(f'"{name}" is reserved. Rename it before returning it.')
+            if name in occupied:
+                raise ValueError(f'"{name}" already belongs to another node on this page. Choose another name.')
+            exports[name] = value
+
+    if result is not None:
+        if request["name"] in exports or request["name"] in occupied:
+            raise ValueError(f'The table name "{request["name"]}" is already in use. Choose another name.')
+        publish_table(request, result)
+
+    if exports:
+        published[request["shapeId"]] = (request["version"], exports)
+    else:
+        published.pop(request["shapeId"], None)
+    return {
+        "exports": [{"name": name, "type": type(value).__name__} for name, value in exports.items()],
+        "hasTable": result is not None,
+        "version": request["version"],
+    }
+
+
+def publish_table(request, result):
+    import pyarrow as pa
+
     # Keep group keys from groupby(...).agg(...) as ordinary SQL columns.
     # An unnamed row index has no meaning outside this DataFrame.
     keys = [i for i, name in enumerate(result.index.names) if name is not None and name not in result.columns]
@@ -154,15 +218,18 @@ def run(request, namespace):
     result.columns = names
     table = pa.Table.from_pandas(result, preserve_index=False).replace_schema_metadata(None)
     send_result(request, table)
-    return {}
 
 
 def execute(request):
     namespace = {"__name__": "__main__", "shapes": {}}
+    keep_globals = False
     try:
         if request["mode"] == "analyze":
             return {"dependencies": dependencies(request["code"], request["names"])}
-        return run(request, namespace)
+        response = run(request, namespace)
+        # A returned function or class may still need private globals.
+        keep_globals = bool(response["exports"])
+        return response
     except BaseException as exc:
         frames = traceback.extract_tb(exc.__traceback__)
         line = getattr(exc, "lineno", None)
@@ -179,7 +246,8 @@ def execute(request):
     finally:
         # Functions defined in a node can otherwise keep its DataFrames alive
         # through their reference to the globals dictionary.
-        namespace.clear()
+        if not keep_globals:
+            namespace.clear()
         linecache.cache.pop("<canvas>", None)
 
 

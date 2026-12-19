@@ -14,7 +14,7 @@ import { buildRemoteSQLFromDag, walkSQLDag } from "../SQLTextArea/walkSQLDag";
 import { quoteIdentifier } from "../src/duckdb/sql";
 import { setShapeUpstreamConnections } from "../util/shapeConnections";
 import { autoFormatPython } from "./formatPython";
-import { hasPythonInput, type PythonShape } from "./types";
+import { hasPythonInput, pythonExports, pythonWithoutTable, type PythonExport, type PythonShape } from "./types";
 import { isPythonShape, isSQLShape, isQueryNode, resultLanguage } from "../QueryNode/types";
 
 export interface PythonConfig {
@@ -31,8 +31,10 @@ interface Analysis {
 }
 
 interface PythonResult {
-  table: string;
-  schema: { name: string; type: string }[];
+  table?: string;
+  exports?: PythonExport[];
+  version: string;
+  schema: { name: string; type: string }[] | null;
   rowCount: number;
   output?: string;
   traceback?: string;
@@ -80,50 +82,82 @@ function isTable(shape: TLShape): shape is SQLDependencyShape {
   return isQueryNode(shape) || shape.type === "data-source";
 }
 
-// Each input is a normal Kavla query. SQL-only stretches stay as CTEs, and
-// an earlier Python result is a leaf like any other materialized table.
+function pageInputs(editor: Editor, id: TLShapeId) {
+  const sources = new Map<string, { shape: SQLDependencyShape; variable: boolean } | null>();
+  function add(name: string, shape: SQLDependencyShape, variable: boolean) {
+    // A conflicting name can appear after a paste or a tab switch.
+    sources.set(name, sources.has(name) ? null : { shape, variable });
+  }
+  for (const shape of sqlPageShapes(editor).filter(isTable)) {
+    if (shape.id === id) continue;
+    if (!isPythonShape(shape) || !pythonWithoutTable(shape)) add(shape.props.name, shape, false);
+    if (isPythonShape(shape)) {
+      for (const value of pythonExports(shape) ?? []) add(value.name, shape, true);
+    }
+  }
+  return sources;
+}
+
 function prepareInputs(editor: Editor, id: TLShapeId, names: string[]) {
-  const sources = sqlPageShapes(editor).filter(isTable);
+  const sources = pageInputs(editor, id);
   const inputIds = new Set<TLShapeId>();
-  const direct: TLShapeId[] = [];
+  const direct = new Set<TLShapeId>();
   const revisions = new Map<TLShapeId, string>();
-  const inputs = names.map((name) => {
-    const source = sources.find((shape) => shape.props.name === name);
+  const variables: Record<string, { id: TLShapeId; owner: string; version: string }> = Object.create(null);
+  const inputs = [];
+
+  function track(dependency: SQLDependencyShape, name: string) {
+    if (
+      dependency.id === id ||
+      (isPythonShape(dependency) &&
+        Array.isArray(dependency.meta.pythonInputIds) &&
+        dependency.meta.pythonInputIds.includes(id))
+    )
+      throw new Error(`Dependency cycle through "${name}". A Python node cannot read its own output.`);
+    inputIds.add(dependency.id);
+    if (typeof dependency.meta.nativeQueryRevision === "string")
+      revisions.set(dependency.id, dependency.meta.nativeQueryRevision);
+    if (isPythonShape(dependency) && Array.isArray(dependency.meta.pythonInputIds)) {
+      for (const ancestor of dependency.meta.pythonInputIds)
+        if (typeof ancestor === "string") inputIds.add(ancestor as TLShapeId);
+    }
+    if (isSQLShape(dependency)) {
+      for (const knob of getSQLKnobs(editor, dependency.props.text)) inputIds.add(knob.id);
+    }
+  }
+
+  for (const name of names) {
+    const source = sources.get(name);
+    if (source === null) throw new Error(`Multiple nodes publish "${name}". Rename one of them first.`);
     if (!source) throw new Error(`Input "${name}" was renamed or removed. Check the Python code.`);
-    direct.push(source.id);
+    direct.add(source.shape.id);
+    if (source.variable && isPythonShape(source.shape)) {
+      const owner = source.shape;
+      track(owner, name);
+      const version = owner.meta.pythonExportVersion;
+      const { isRunning, isDirty, stale, error } = owner.props;
+      if (isRunning) throw new Error(`Python node "${owner.props.name}" is running. Wait for it to finish.`);
+      if (isDirty || stale || error || !owner.meta.nativeQueryRevision || typeof version !== "string")
+        throw new Error(`Run Python node "${owner.props.name}" to refresh "${name}" first.`);
+      variables[name] = { id: owner.id, owner: owner.props.name, version };
+      continue;
+    }
+    // SQL stretches stay as CTEs. A returned DataFrame is a materialized leaf.
     const text = `SELECT * FROM ${quoteIdentifier(name)}`;
     const { orderedDependencies, areaInputs } = getOrderedDependenciesForSQL(editor, text);
-    for (const dependency of orderedDependencies) {
-      if (
-        dependency.id === id ||
-        (isPythonShape(dependency) &&
-          Array.isArray(dependency.meta.pythonInputIds) &&
-          dependency.meta.pythonInputIds.includes(id))
-      )
-        throw new Error(`Dependency cycle through "${name}". A Python node cannot read its own output.`);
-      inputIds.add(dependency.id);
-      if (typeof dependency.meta.nativeQueryRevision === "string")
-        revisions.set(dependency.id, dependency.meta.nativeQueryRevision);
-      if (isPythonShape(dependency) && Array.isArray(dependency.meta.pythonInputIds)) {
-        for (const ancestor of dependency.meta.pythonInputIds)
-          if (typeof ancestor === "string") inputIds.add(ancestor as TLShapeId);
-      }
-      if (isSQLShape(dependency)) {
-        for (const knob of getSQLKnobs(editor, dependency.props.text)) inputIds.add(knob.id);
-      }
-    }
+    for (const dependency of orderedDependencies) track(dependency, name);
     for (const area of areaInputs) if (area.chart) inputIds.add(area.chart.id);
     const dag = walkSQLDag(editor, text);
     if (!dag.ok) throw new Error(`Input "${name}": ${dag.error.message}`);
     const { sourceName, sourceType, sourceNativePreview } = dag.plan.executionState;
     const sql = buildRemoteSQLFromDag(text, dag.plan.orderedDependencies, editor);
-    return {
+    inputs.push({
       name,
       sourceName,
       ...prepareRemoteQuery({ sql, sourceName, sourceType, sourceNative: sourceNativePreview }),
-    };
-  });
-  return { inputs, direct, inputIds: [...inputIds], revisions: [...revisions] };
+    });
+  }
+  return { inputs, variables, direct: [...direct], inputIds: [...inputIds], revisions: [...revisions] };
 }
 
 export async function runPython(editor: Editor, id: TLShapeId) {
@@ -157,7 +191,7 @@ export async function runPython(editor: Editor, id: TLShapeId) {
   update({ isRunning: true, queryStartTime: started, runnerName: "Preparing Python", error: null });
   output.set({ output: "", line: 0 });
   try {
-    if (!text.trim()) throw new Error("Write a Python script that assigns a DataFrame to result.");
+    if (!text.trim()) throw new Error("Write some Python first. Use return to share a DataFrame or variable.");
     const code = await autoFormatPython(editor, id, text, signal);
     signal.throwIfAborted();
     const draft = current();
@@ -167,9 +201,7 @@ export async function runPython(editor: Editor, id: TLShapeId) {
       editor.markHistoryStoppingPoint("Format Python");
       editor.updateShape<PythonShape>({ id, type: "query-node", props: { text: code } });
     }
-    const names = sqlPageShapes(editor)
-      .filter(isTable)
-      .map((source) => source.props.name);
+    const names = [...pageInputs(editor, id).keys()];
     const analysis = await pythonRequest<Analysis>("/analyze", "POST", signal, { shapeId: id, code, names });
     signal.throwIfAborted();
     if (analysis.error) {
@@ -187,6 +219,8 @@ export async function runPython(editor: Editor, id: TLShapeId) {
       name,
       code,
       inputs: plan.inputs,
+      variables: plan.variables,
+      occupied: [...pageInputs(editor, id).keys()],
       environment: analysis.environment,
     });
     signal.throwIfAborted();
@@ -194,6 +228,12 @@ export async function runPython(editor: Editor, id: TLShapeId) {
     if (!latest) return;
     output.set({ output: [result.output, result.traceback].filter(Boolean).join("\n"), line: result.line ?? 0 });
     if (result.error) throw new Error(result.error);
+    // Two queued runs may have sent the same list of available names.
+    // Recheck synchronously before publishing either kind of output to the page.
+    const occupied = pageInputs(editor, id);
+    const conflict = result.exports?.find((value) => occupied.has(value.name))?.name;
+    if (conflict || (result.table && occupied.has(latest.props.name)))
+      throw new Error(`Another node just published "${conflict ?? latest.props.name}". Choose another name and rerun.`);
     const changed = latest.props.text !== code || latest.props.name !== name;
     let stale = changed;
     try {
@@ -209,13 +249,20 @@ export async function runPython(editor: Editor, id: TLShapeId) {
       {
         stale,
         isDirty: changed,
-        outputSchema: result.schema,
+        outputSchema: result.table ? result.schema : null,
         columnStats: null,
         lastRunStats: { executionTime: Date.now() - started, rowCount: result.rowCount, runnerName: "Python" },
       },
-      { ...latest.meta, nativeQueryRevision: result.table, lastQueryResult: null, pythonInputIds: plan.inputIds }
+      {
+        ...latest.meta,
+        nativeQueryRevision: result.table ?? result.version,
+        lastQueryResult: null,
+        pythonInputIds: plan.inputIds,
+        pythonExports: result.exports ?? [],
+        pythonExportVersion: result.exports?.length ? result.version : null,
+      }
     );
-    ensureResultTable(editor, id);
+    if (result.table) ensureResultTable(editor, id);
   } catch (error) {
     update({
       stale: !!shape.props.lastRunStats,
@@ -306,7 +353,7 @@ export function registerPythonLifecycle(editor: Editor) {
             editor.updateShape({
               id: shape.id,
               type: shape.type,
-              meta: { nativeQueryRevision: null },
+              meta: { nativeQueryRevision: null, pythonExportVersion: null },
               props: { stale: !!shape.props.lastRunStats, isRunning: false, queryStartTime: null, runnerName: null },
             });
           } else if (hasPythonInput(shape)) {

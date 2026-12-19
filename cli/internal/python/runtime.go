@@ -56,7 +56,15 @@ func (config Config) Key() string {
 	return fmt.Sprintf("%x", sha256.Sum256([]byte(config.Version+"\n"+strings.Join(config.Requirements, "\n")+"\n\n"+config.Lock)))
 }
 
+type Export struct {
+	Name string `json:"name"`
+	Type string `json:"type"`
+}
+
 type Response struct {
+	Exports      []Export `json:"exports,omitempty"`
+	HasTable     bool     `json:"hasTable,omitempty"`
+	Version      string   `json:"version,omitempty"`
 	Dependencies []string `json:"dependencies"`
 	Output       string   `json:"output,omitempty"`
 	Traceback    string   `json:"traceback,omitempty"`

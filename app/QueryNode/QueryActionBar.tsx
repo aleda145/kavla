@@ -10,6 +10,7 @@ import {
 import { createLinkedQuery } from "./createLinkedQuery";
 import { quoteIdentifier } from "../src/duckdb/sql";
 import { createLinkedPython } from "../Python/createLinkedPython";
+import { pythonExports, pythonWithoutTable } from "../Python/types";
 import { PythonIcon } from "../Python/PythonIcon";
 import { useDelayedRunning } from "../util/ElapsedTime";
 
@@ -46,12 +47,20 @@ export function QueryActionBar({
 }: QueryActionBarProps) {
   const editor = useEditor();
   const python = isPythonShape(shape);
+  const noTable = pythonWithoutTable(shape);
+  const values = pythonExports(shape) ?? [];
   const chainSQL = () =>
     createLinkedQuery(editor, shape.id, {
       text: "SELECT * FROM " + quoteIdentifier(shape.props.name),
       isDirty: true,
     });
-  const chainPython = () => createLinkedPython(editor, shape.id, shape.props.name);
+  const chainPython = () => {
+    if (!noTable) return createLinkedPython(editor, shape.id, shape.props.name);
+    return createLinkedQuery(editor, shape.id, {
+      language: "python",
+      text: "print(" + values.map((value) => value.name).join(", ") + ")",
+    });
+  };
   const started =
     !python && shape.meta.selectedAreaChartId && shape.props.isRunning ? shape.props.queryStartTime : null;
   const showProgress = useDelayedRunning(started);
@@ -92,6 +101,7 @@ export function QueryActionBar({
           width: "100%",
           justifyContent: "center",
           touchAction: "none",
+          display: noTable ? "none" : "flex",
           backgroundColor: "#fce7f3", // Pink match (ChartUtil)
         }}
         aria-label="Create Chart"
@@ -111,6 +121,7 @@ export function QueryActionBar({
           width: "100%",
           justifyContent: "center",
           touchAction: "none",
+          display: noTable && !shape.props.linkedTableId ? "none" : "flex",
           backgroundColor: shape.props.showTable ? "#dcfce7" : "#fff",
         }}
         aria-label={shape.props.showTable ? "Hide Table" : "Show Table"}
@@ -127,7 +138,7 @@ export function QueryActionBar({
         )}
       </button>
 
-      <div className="w-full" onPointerDown={(event) => event.stopPropagation()}>
+      <div hidden={noTable && !values.length} className="w-full" onPointerDown={(event) => event.stopPropagation()}>
         <TldrawUiDropdownMenuRoot id={"chain-" + shape.id}>
           <TldrawUiDropdownMenuTrigger>
             <button
@@ -140,15 +151,17 @@ export function QueryActionBar({
             </button>
           </TldrawUiDropdownMenuTrigger>
           <TldrawUiDropdownMenuContent alignOffset={0} sideOffset={4}>
-            <TldrawUiDropdownMenuItem>
-              <button
-                type="button"
-                className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-sm font-bold hover:bg-yellow-100"
-                onClick={chainSQL}
-              >
-                SQL query
-              </button>
-            </TldrawUiDropdownMenuItem>
+            {!noTable && (
+              <TldrawUiDropdownMenuItem>
+                <button
+                  type="button"
+                  className="flex w-full cursor-pointer items-center gap-2 px-3 py-2 text-sm font-bold hover:bg-yellow-100"
+                  onClick={chainSQL}
+                >
+                  SQL query
+                </button>
+              </TldrawUiDropdownMenuItem>
+            )}
             <TldrawUiDropdownMenuItem>
               <button
                 type="button"

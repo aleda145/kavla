@@ -1,6 +1,6 @@
 import type { Editor, TLShapeId } from "tldraw";
 import type { ChartShape } from "../chart-shape-types";
-import { pythonResultTable } from "../../Python/types";
+import { pythonResultTable, pythonWithoutTable } from "../../Python/types";
 import { isPythonShape, isSQLShape, isQueryNode, resultLanguage, type QueryNodeShape } from "../../QueryNode/types";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { buildRemoteSQLFromDag, walkSQLDag, type SQLDagExecutionPlan } from "../../SQLTextArea/walkSQLDag";
@@ -139,6 +139,8 @@ export function scatterSource(editor: Editor, chart: ChartShape) {
   const { error, isRunning, lastRunStats, name } = query.props;
   if (isRunning) return null;
   if (error && !lastRunStats) throw new UpstreamChartError(error, query.id);
+  if (pythonWithoutTable(query))
+    throw new UpstreamChartError(`Python node “${name}” needs to return a DataFrame for this chart.`, query.id);
   if ((resultLanguage(query) === "python" || (!lastRunStats && isPythonShape(query))) && !pythonResultTable(query))
     throw new UpstreamChartError(`Run Python node “${name}” to load this chart.`, query.id);
   if (!lastRunStats)

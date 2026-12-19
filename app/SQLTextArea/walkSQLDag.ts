@@ -1,6 +1,6 @@
 import { isPythonShape, isSQLShape } from "../QueryNode/types.ts";
 import type { Editor, TLShapeId } from "tldraw";
-import { pythonResultTable, type PythonShape } from "../Python/types";
+import { pythonResultTable, pythonWithoutTable, type PythonShape } from "../Python/types";
 import type { DataSourceShape } from "../DataSource/data-source-types";
 import { getRemoteSourceMetadata } from "../DataSource/remote-source-metadata";
 import { buildBigQuerySampleSQL } from "../DataSource/source-samples";
@@ -51,6 +51,8 @@ export function getMissingSourceMessage(orderedDependencies: SQLDependencyShape[
   for (const shape of orderedDependencies) {
     if (!isPythonShape(shape)) continue;
     if (shape.props.isRunning) return `Python node "${shape.props.name}" is running. Wait for it to finish.`;
+    if (pythonWithoutTable(shape) && !shape.props.isDirty && !shape.props.stale && !shape.props.error)
+      return `Python node "${shape.props.name}" did not return a DataFrame. SQL needs a table.`;
     if (shape.props.isDirty || shape.props.stale || shape.props.error || !pythonResultTable(shape))
       return `Run Python node "${shape.props.name}" to refresh its result first.`;
   }

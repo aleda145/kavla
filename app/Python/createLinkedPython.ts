@@ -6,6 +6,6 @@ export function createLinkedPython(editor: Editor, sourceId: TLShapeId, name: st
   const selection = columns?.size ? "[" + JSON.stringify([...columns]) + "]" : "";
   return createLinkedQuery(editor, sourceId, {
     language: "python",
-    text: "import pandas as pd\n\nresult = " + pythonReference(name) + selection + ".copy()",
+    text: "import pandas as pd\n\ndf = " + pythonReference(name) + selection + ".copy()\nreturn df",
   });
 }

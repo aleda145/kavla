@@ -1,11 +1,11 @@
 import { pythonLanguage } from "@codemirror/lang-python";
 import type { SchemaRegistry } from "../hooks/useSchemaRegistry";
 import { getColumnTypeMutedColor } from "../util/column-colors";
-import { pythonReference } from "./types";
+import { pythonReference, type PythonExport } from "./types";
 
 type Tree = ReturnType<typeof pythonLanguage.parser.parse>;
 type SyntaxNode = Tree["topNode"];
-type Input = SchemaRegistry[string];
+type Input = SchemaRegistry[string] & { variable?: PythonExport };
 type Column = Input["columns"][number];
 
 export interface PythonReference {
@@ -18,7 +18,11 @@ export interface PythonReference {
 export function pythonInputs(registry: SchemaRegistry, id: string) {
   const inputs = new Map<string, Input>();
   for (const [key, entry] of Object.entries(registry)) {
-    if (key !== id) inputs.set(entry.tableName, entry);
+    if (key === id) continue;
+    if (!entry.pythonWithoutTable) inputs.set(entry.tableName, entry);
+    for (const variable of entry.pythonExports ?? []) {
+      inputs.set(variable.name, { ...entry, columns: [], variable });
+    }
   }
   return inputs;
 }
@@ -46,7 +50,8 @@ export function analyzePython(code: string, tree: Tree, inputs: Map<string, Inpu
         if (assignments[i].at <= pos) return assignments[i].input;
       }
     }
-    return pythonReference(name) === name ? inputs.get(name) : undefined;
+    const input = inputs.get(name);
+    return input?.variable || pythonReference(name) === name ? input : undefined;
   }
 
   function frame(node: SyntaxNode | null): Input | undefined {
@@ -54,7 +59,8 @@ export function analyzePython(code: string, tree: Tree, inputs: Map<string, Inpu
     if (node.name === "VariableName") return lookup(text(node), node.from);
     if (node.name === "MemberExpression" && node.firstChild && text(node.firstChild) === "shapes") {
       const key = node.getChild("String");
-      if (key) return inputs.get(literal(key));
+      const input = key && inputs.get(literal(key));
+      return input && !input.variable ? input : undefined;
     }
     if (node.name === "CallExpression" && node.firstChild?.name === "MemberExpression") {
       const method = node.firstChild.getChild("PropertyName");
@@ -85,7 +91,7 @@ export function analyzePython(code: string, tree: Tree, inputs: Map<string, Inpu
       if (member?.name !== "MemberExpression" || !member.firstChild || member.firstChild.from === from) return;
       if (node.name === "String" && parent === member && text(member.firstChild) === "shapes") {
         const input = inputs.get(literal(node));
-        if (input) references.push({ from, to, input });
+        if (input && !input.variable) references.push({ from, to, input });
         return;
       }
       if (node.name === "PropertyName" && member.parent?.name === "CallExpression") return;

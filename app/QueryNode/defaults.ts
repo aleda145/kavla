@@ -3,7 +3,7 @@ import { getUniqueName } from "../util/getUniqueName";
 
 export const initialSQL = "SELECT 1";
 export const initialPython =
-  'import pandas as pd\n\n# Use any query by name as a DataFrame.\n# result = query.copy()\nresult = pd.DataFrame({"x": [1, 2, 3]})\nresult["y"] = result["x"] ** 2';
+  'import pandas as pd\n\n# Use any query by name as a DataFrame.\n# result = query.copy()\ndf = pd.DataFrame({"x": [1, 2, 3]})\ndf["y"] = df["x"] ** 2\nreturn df';
 
 export function pythonDefaults(editor: Editor) {
   return {

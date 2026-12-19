@@ -24,10 +24,11 @@ export function buildSqlSchemaIndex(registry: SchemaRegistry): SqlSchemaIndex {
   const tableNameToId = new Map<string, TLShapeId>();
 
   for (const [shapeId, entry] of Object.entries(registry)) {
+    tableNameToId.set(entry.tableName, shapeId as TLShapeId);
+    if (entry.pythonWithoutTable) continue;
     tableNames.add(entry.tableName);
     schemaConfig[entry.tableName] = entry.columns.map((column) => column.name);
     fullSchemaConfig[entry.tableName] = entry.columns;
-    tableNameToId.set(entry.tableName, shapeId as TLShapeId);
 
     if (entry.type === "data-source") {
       sources.add(entry.tableName);
