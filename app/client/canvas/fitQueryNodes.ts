@@ -1,5 +1,5 @@
 import type { Editor, TLShapeId } from "tldraw";
-import { format } from "sql-formatter";
+import { formatQuerySQL } from "../../SQLTextArea/format-query-sql";
 import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { isBizMode } from "./bizMode";
 import { getLayoutSelection } from "./layoutSelection";
@@ -26,12 +26,7 @@ export function fitQueryNodes(editor: Editor, ids: TLShapeId[] = editor.getSelec
   const fitted = queries.map((shape) => {
     let text: string;
     try {
-      text = format(shape.props.text, {
-        language: "duckdb",
-        paramTypes: { custom: [{ regex: "\\{[A-Za-z_][A-Za-z0-9_]*\\}" }] },
-        keywordCase: "upper",
-        tabWidth: 2,
-      });
+      text = formatQuerySQL(shape.props.text);
     } catch (error) {
       throw new Error(
         `Could not format query "${shape.props.name}": ${error instanceof Error ? error.message : String(error)}`
