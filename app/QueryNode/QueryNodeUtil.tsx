@@ -48,11 +48,8 @@ export class QueryNodeUtil extends ShapeUtil<QueryNodeShape> {
     });
   }
 
-  override onBeforeCreate(next: QueryNodeShape): QueryNodeShape | void {
-    if (isPythonShape(next) || next.props.isManuallyResized) return;
-    const size = getAutoExpandedSQLShapeSize(next.props.text, next.props);
-    if (size.w === next.props.w && size.h === next.props.h) return;
-    return { ...next, props: { ...next.props, ...size } };
+  override onBeforeCreate(next: QueryNodeShape) {
+    return autoExpand(next);
   }
 
   override onBeforeUpdate(prev: QueryNodeShape, next: QueryNodeShape): QueryNodeShape | void {
@@ -67,16 +64,7 @@ export class QueryNodeUtil extends ShapeUtil<QueryNodeShape> {
       }
     }
 
-    if (
-      prev.props.language !== next.props.language ||
-      isPythonShape(next) ||
-      prev.props.text === next.props.text ||
-      next.props.isManuallyResized
-    )
-      return;
-    const size = getAutoExpandedSQLShapeSize(next.props.text, next.props);
-    if (size.w === next.props.w && size.h === next.props.h) return;
-    return { ...next, props: { ...next.props, ...size } };
+    if (prev.props.language !== next.props.language || prev.props.text !== next.props.text) return autoExpand(next);
   }
 
   component(shape: QueryNodeShape) {
@@ -98,4 +86,11 @@ export class QueryNodeUtil extends ShapeUtil<QueryNodeShape> {
       },
     };
   }
+}
+
+function autoExpand<T extends QueryNodeShape>(next: T): T | void {
+  if (next.props.isManuallyResized) return;
+  const size = getAutoExpandedSQLShapeSize(next.props.text, next.props);
+  if (size.w === next.props.w && size.h === next.props.h) return;
+  return { ...next, props: { ...next.props, ...size } };
 }

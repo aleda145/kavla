@@ -1,4 +1,5 @@
-import { isSQLShape } from "../QueryNode/types.ts";
+import { pythonWithoutTable } from "../Python/types";
+import { isQueryNode } from "../QueryNode/types.ts";
 import { HTMLContainer, Rectangle2d, ShapeUtil, resizeBox, useValue, type TLResizeInfo, type TLShapeId } from "tldraw";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { format } from "sql-formatter";
@@ -8,7 +9,6 @@ import { LensShapeMigrations } from "./lens-shape-migrations";
 import { LensHeader } from "./LensHeader";
 import { LensBody } from "./LensBody";
 import type { LensViewMode } from "./lens-view-mode";
-import type { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
 import { useQueryResultRows } from "../client/useQueryResultRows";
 import { useData } from "../client/useLocalServer";
 import { restoreRemoteQueryView } from "../SQLTextArea/restoreRemoteQueryView";
@@ -56,7 +56,7 @@ export class LensUtil extends ShapeUtil<LensShape> {
       "Lens source",
       () => {
         const value = shape.props.sourceShapeId ? editor.getShape(shape.props.sourceShapeId as TLShapeId) : undefined;
-        return isSQLShape(value) ? (value as SQLTextAreaShape) : undefined;
+        return isQueryNode(value) ? value : undefined;
       },
       [editor, shape.props.sourceShapeId]
     );
@@ -64,11 +64,20 @@ export class LensUtil extends ShapeUtil<LensShape> {
       if (!source) throw new Error("The Lens source is unavailable.");
       await restoreRemoteQueryView(editor, source, runRemoteQuery);
     }, [editor, source, runRemoteQuery]);
+    function sourceStatus() {
+      if (!source) return "Connect this Lens to a visible query.";
+      if (source.props.isRunning) return "Running source query…";
+      if (source.props.isDirty || source.props.stale || source.props.error || !source.props.lastRunStats)
+        return "Run the source query to refresh this Lens.";
+      if (pythonWithoutTable(source)) return "Return a DataFrame from the Python node to use it in this Lens.";
+      return null;
+    }
+    const sourceMessage = sourceStatus();
     const rows = useQueryResultRows({
-      sourceShapeId: source?.id || null,
+      sourceShapeId: source && !sourceMessage ? source.id : null,
       sourceTableName: source?.props.name || null,
       schema: source?.props.outputSchema,
-      revision: source?.props.lastRunStats,
+      revision: source?.meta.nativeQueryRevision ?? source?.props.lastRunStats,
       normalizeRow: normalizeChartRow,
       serverResultShapeId: source?.id ?? null,
       restoreServerResult,
@@ -97,21 +106,17 @@ export class LensUtil extends ShapeUtil<LensShape> {
       return () => window.removeEventListener("kavla:lens-view-mode", onView);
     }, [shape.id]);
     const generating = ["generating", "repairing"].includes(shape.props.generationStatus);
-    const status = !source
-      ? "Connect this Lens to a visible query."
-      : source.props.isDirty || source.props.stale
-        ? "Run the source query to refresh this Lens."
-        : rows.isLoading
-          ? "Loading query results…"
-          : rows.error ||
-            (shape.props.generationStatus === "error"
-              ? shape.props.error || "Lens failed. Edit the code or ask the Agent to repair it."
-              : null) ||
-            (!shape.props.code
-              ? generating
-                ? "Generating Lens…"
-                : shape.props.error || "Ask the Agent to create a Lens."
-              : null);
+    const status =
+      sourceMessage ||
+      (rows.isLoading ? "Loading query results…" : rows.error) ||
+      (shape.props.generationStatus === "error"
+        ? shape.props.error || "Lens failed. Edit the code or ask the Agent to repair it."
+        : null) ||
+      (!shape.props.code
+        ? generating
+          ? "Generating Lens…"
+          : shape.props.error || "Ask the Agent to create a Lens."
+        : null);
     return (
       <HTMLContainer
         id={shape.id}

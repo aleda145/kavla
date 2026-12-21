@@ -347,7 +347,7 @@ export function registerAutoPlacement(editor: Editor, canPlace: () => boolean): 
     let anchorId = inputs.find((id) => editor.getShape(id)?.type !== "knob") ?? inputs[0];
     const visited = new Set<TLShapeId>();
     while (anchorId && views.has(editor.getShape(anchorId)!.type) && !visited.has(anchorId)) {
-      if (isSQLShape(shape) && editor.getShape(anchorId)!.type === "chart-shape") break;
+      if (isQueryNode(shape) && editor.getShape(anchorId)!.type === "chart-shape") break;
       visited.add(anchorId);
       const source = parents(editor.getShape(anchorId)!)[0];
       if (!source) break;

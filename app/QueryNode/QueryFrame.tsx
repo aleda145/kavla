@@ -98,7 +98,7 @@ export function QueryFrame({
         tabs={engines}
         style={{ position: "absolute", top: -46, left: 0, right: 0 }}
       >
-        {isSQLShape(shape) && <InheritedSourceSample editor={editor} shapeId={id} />}
+        <InheritedSourceSample editor={editor} shapeId={id} />
       </ShapeEngineTabs>
       <div
         style={{

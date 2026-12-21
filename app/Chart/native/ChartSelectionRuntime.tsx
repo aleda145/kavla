@@ -44,7 +44,7 @@ export function createChartSelectionRuntime(editor: Editor, pageId: TLPageId) {
         const sourceChanged = a.props.sourceShapeId !== b.props.sourceShapeId || a.props.limit !== b.props.limit;
         const drawingChanged = a.meta.nativeSelection !== b.meta.nativeSelection;
         if (sourceChanged || drawingChanged) {
-          selectionChanged ||= drawingChanged;
+          selectionChanged = true;
           changedCharts.add(b.id);
           linksChanged ||= sourceChanged;
         }
@@ -128,7 +128,7 @@ export function createChartSelectionRuntime(editor: Editor, pageId: TLPageId) {
 
   function waitingForPlot(id: TLShapeId, inputs: AreaInput[], scheduled: ReadonlySet<TLShapeId>) {
     // A drawing is relative to its plot. NativeChart will publish the new selection
-    // after plotting the new source, which queues this query and its SQL consumers again.
+    // after plotting the new source, which queues this query and its consumers again.
     return inputs.some(({ chart, source }) => {
       if (!chart || !source || source.id === id || editor.isShapeOrAncestorLocked(chart.id)) return false;
       const drawings = readChartSelections(chartAreaValue(editor, chart), chart.id);

@@ -17,6 +17,11 @@
 .kavla-query-preview .cm-python-variable {
   color: #0f172a;
 }
+.cm-python-area {
+  background-color: #fce7f3;
+  color: #831843;
+  border-bottom: 2px solid #db2777;
+}
 .cm-python-knob {
   background-color: #ccfbf1;
   color: #115e59;

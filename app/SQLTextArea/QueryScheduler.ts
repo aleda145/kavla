@@ -81,7 +81,6 @@ export function QueryScheduler() {
         }
       }
       selectionEdited = false;
-      if (!changed.size) return plans;
       // SQL plans already include nested SQL. Follow each materialized Python
       // output across the remaining boundaries, including shared variables.
       const consumers = new Map<TLShapeId, TLShapeId[]>();
@@ -110,15 +109,27 @@ export function QueryScheduler() {
           }
         }
       }
-      return plans;
+      return { plans, consumers };
     }
 
     function flush() {
       timer = undefined;
       if (disposed || editor.isDisposed) return;
-      const plans = reconcile();
+      const { plans, consumers } = reconcile();
       // Take the whole batch before dispatch so canvas order doesn't affect which charts are waiting.
       const scheduled = new Set(pending.keys());
+      // When a chart is about to replot, its next selection update queues
+      // the entire branch. Defer consumers too, so they cannot read the old
+      // Python table while the new drawing coordinates are still pending.
+      const awaitingPlot = new Set<TLShapeId>();
+      for (const id of scheduled) {
+        const plan = plans.get(id);
+        if (plan && charts.waitingForPlot(id, plan.areaInputs, scheduled)) awaitingPlot.add(id);
+      }
+      for (const id of awaitingPlot) {
+        pending.delete(id);
+        for (const child of consumers.get(id) ?? []) awaitingPlot.add(child);
+      }
       for (const [id, input] of pending) {
         const query = editor.getShape<QueryNodeShape>(id);
         const plan = plans.get(id);
@@ -129,7 +140,7 @@ export function QueryScheduler() {
         // Finish the current run, then execute with the latest input.
         if (query.props.isRunning || running.has(id)) continue;
         const { orderedDependencies: dependencies, areaInputs } = plan;
-        if ((input === "area" && !areaInputs.length) || charts.waitingForPlot(id, areaInputs, scheduled)) {
+        if (input === "area" && !areaInputs.length) {
           pending.delete(id);
           continue;
         }

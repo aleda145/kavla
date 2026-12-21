@@ -1,4 +1,4 @@
-import { isSQLShape, type QueryNodeShape } from "../QueryNode/types.ts";
+import { isPythonShape, isSQLShape, type PythonShape, type QueryNodeShape } from "../QueryNode/types.ts";
 import type { Editor, TLShapeId } from "tldraw";
 import { tokenizeSQL } from "../Knob/knobSQL.ts";
 import {
@@ -41,14 +41,16 @@ export function chartRowsRelations(chartName: string, regions: ChartSelection[])
   return { selected, allSelected, clustered, areas, clusters };
 }
 
-function savedRelation(query: SQLTextAreaShape): ChartRowsRelation | undefined {
-  const rows = query.meta.chartRows;
-  if (!rows || typeof rows !== "object" || !("name" in rows) || typeof rows.name !== "string") return;
+function readChartRelation(rows: unknown): ChartRowsRelation | undefined {
+  if (!rows || typeof rows !== "object" || !("name" in rows) || typeof rows.name !== "string" || !("kind" in rows))
+    return;
   if (rows.kind === "clustered") return { name: rows.name, kind: rows.kind };
-  if (rows.kind === "cluster" && typeof rows.label === "string")
+  if (rows.kind === "cluster" && "label" in rows && typeof rows.label === "string")
     return { name: rows.name, kind: rows.kind, label: rows.label };
-  if (rows.kind === "selection" && (rows.drawingId === undefined || typeof rows.drawingId === "string"))
-    return { name: rows.name, kind: rows.kind, drawingId: rows.drawingId };
+  if (rows.kind === "selection") {
+    if (!("drawingId" in rows) || rows.drawingId === undefined) return { name: rows.name, kind: rows.kind };
+    if (typeof rows.drawingId === "string") return { name: rows.name, kind: rows.kind, drawingId: rows.drawingId };
+  }
 }
 
 function tokenName(token: ReturnType<typeof tokenizeSQL>[number]) {
@@ -77,24 +79,43 @@ export function selectedAreaChartId(query?: SQLTextAreaShape): TLShapeId | undef
   }
 }
 
+export function savedPythonChartRows(node: PythonShape) {
+  const saved: { chartId: string; row: ChartRowsRelation }[] = [];
+  if (Array.isArray(node.meta.pythonChartInputs)) {
+    for (const binding of node.meta.pythonChartInputs) {
+      if (!binding || typeof binding !== "object" || !("chartId" in binding) || typeof binding.chartId !== "string")
+        continue;
+      const row = readChartRelation(binding);
+      if (row) saved.push({ chartId: binding.chartId, row });
+    }
+  } else {
+    // The first Python draft of a chart query inherits the generated SQL binding.
+    const row = readChartRelation(node.meta.chartRows);
+    if (row && typeof node.meta.selectedAreaChartId === "string")
+      saved.push({ chartId: node.meta.selectedAreaChartId, row });
+  }
+  return saved;
+}
+
 export function queriesForSelectedArea(editor: Editor, chartId: TLShapeId) {
-  return sqlPageShapes(editor).filter((shape): shape is SQLTextAreaShape => {
-    if (!isSQLShape(shape)) return false;
-    const bound = selectedAreaChartId(shape as SQLTextAreaShape);
-    return bound === chartId;
+  return sqlPageShapes(editor).filter((shape): shape is QueryNodeShape => {
+    if (isPythonShape(shape)) return !!shape.props.upstreamShapeIds?.includes(chartId);
+    return isSQLShape(shape) && selectedAreaChartId(shape) === chartId;
   });
 }
 
 export function drawingQueryId(editor: Editor, chartId: TLShapeId, kind: "selection" | "clustered") {
-  return queriesForSelectedArea(editor, chartId).find((query) =>
-    getSelectedAreaSource(editor, query.props.text, query)?.bindings.some((row) => row.kind === kind)
-  )?.id;
+  return queriesForSelectedArea(editor, chartId).find((query) => {
+    if (isPythonShape(query))
+      return savedPythonChartRows(query).some((binding) => binding.chartId === chartId && binding.row.kind === kind);
+    return getSelectedAreaSource(editor, query.props.text, query)?.bindings.some((row) => row.kind === kind);
+  })?.id;
 }
 
 export function getSelectedAreaSource(editor: Editor, sql: string, query?: SQLTextAreaShape) {
   if (!query || !sql.includes("_")) return null;
   let chartId = selectedAreaChartId(query);
-  const saved = savedRelation(query);
+  const saved = readChartRelation(query.meta.chartRows);
   const shapes = sqlPageShapes(editor);
   const charts = shapes.filter((shape): shape is ChartShape => shape.type === "chart-shape");
   const candidates = chartId
@@ -167,22 +188,22 @@ export function resolveSelectedAreaSQL(editor: Editor, sql: string, shapeId?: TL
   if (!area.chartId) throw new Error(`Choose a source chart for ${relation} in this query.`);
   if (!area.chart) throw new Error(`The chart for ${relation} no longer exists.`);
   if (!area.source) throw new Error(`Connect the chart for ${relation} to a source query.`);
-  const sourceId = area.source.id;
-  const regions = readChartSelections(chartAreaValue(editor, area.chart), area.chart.id).filter(
-    (r) => r.sourceId === sourceId
-  );
-  const limit = area.chart.props.limit;
-  const input = `SELECT * FROM ${identifier(area.source.props.name)}${limit == null ? "" : ` LIMIT ${Math.max(1, Math.floor(limit))}`}`;
-  const tables = area.bindings.map((row) => {
-    let rows: string;
+  const selectRows = chartRowsSQL(editor, area.chart, area.source);
+  const tables = area.bindings.map((row) => `${identifier(row.name)} AS (${selectRows(row)})`);
+  return `WITH ${tables.join(",\n")}\nSELECT * FROM (${stripTrailingSemicolons(sql)}) AS kavla_area_query`;
+}
+
+// Both languages filter the chart's limited input with the same drawing geometry.
+export function chartRowsSQL(editor: Editor, chart: ChartShape, source: QueryNodeShape) {
+  const regions = readChartSelections(chartAreaValue(editor, chart), chart.id).filter((r) => r.sourceId === source.id);
+  const limit = chart.props.limit;
+  const input = `SELECT * FROM ${identifier(source.props.name)}${limit == null ? "" : ` LIMIT ${Math.max(1, Math.floor(limit))}`}`;
+  return (row: ChartRowsRelation) => {
     if (row.kind === "selection") {
       const selected = row.drawingId ? regions.filter((region) => region.drawingId === row.drawingId) : regions;
-      rows = selectionSQL(input, selected);
-    } else {
-      rows = clusteredRowsSQL(input, regions);
-      if (row.kind === "cluster") rows = `SELECT * FROM (${rows}) WHERE cluster = ${quoteSqlString(row.label)}`;
+      return selectionSQL(input, selected);
     }
-    return `${identifier(row.name)} AS (${rows})`;
-  });
-  return `WITH ${tables.join(",\n")}\nSELECT * FROM (${stripTrailingSemicolons(sql)}) AS kavla_area_query`;
+    const rows = clusteredRowsSQL(input, regions);
+    return row.kind === "cluster" ? `SELECT * FROM (${rows}) WHERE cluster = ${quoteSqlString(row.label)}` : rows;
+  };
 }

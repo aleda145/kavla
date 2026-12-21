@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } fr
 import { atom, useEditor, useValue, type TLShapeId } from "tldraw";
 import { isQueryNode } from "../QueryNode/types";
 import { tableDragType } from "../QueryNode/tableDrag";
+import { pythonChartInputs } from "../Python/references";
 import { pythonReference } from "../Python/types";
 import { EditorView } from "@codemirror/view";
 import { useSchemaRegistry } from "../hooks/useSchemaRegistry";
@@ -91,10 +92,15 @@ export const LazySQLEditor = ({
     placeCursor(view);
   };
 
-  const { tableNames, sources, queries, columnMapping, tableNameToId } = useMemo(
-    () => buildSqlSchemaIndex(registry),
-    [registry]
-  );
+  const { tableNames, sources, queries, columnMapping, tableNameToId } = useMemo(() => {
+    const index = buildSqlSchemaIndex(registry);
+    if (language === "python") {
+      for (const [name, { chartId }] of pythonChartInputs(registry, shapeId)) {
+        if (!index.tableNameToId.has(name)) index.tableNameToId.set(name, chartId as TLShapeId);
+      }
+    }
+    return index;
+  }, [registry, language, shapeId]);
   const handleNavigateTable = useCallback(
     (tableName: string) => {
       const id = tableNameToId.get(tableName);

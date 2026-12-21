@@ -1,4 +1,5 @@
 import { pythonLanguage } from "@codemirror/lang-python";
+import type { ChartRowsRelation } from "../SQLTextArea/selected-area";
 import type { SchemaRegistry } from "../hooks/useSchemaRegistry";
 import { pythonTypeColor, pythonTypeLabel } from "./typeLabels";
 import type { VariablePreview } from "./previews";
@@ -11,6 +12,7 @@ type Input = SchemaRegistry[string] & {
   preview?: VariablePreview;
   owner: string;
   local?: boolean;
+  chartRow?: ChartRowsRelation;
 };
 type Column = Input["columns"][number];
 
@@ -27,10 +29,25 @@ function frameColumns(preview?: VariablePreview) {
   );
 }
 
+// Keep a named area attached to the original drawing when other areas are
+// deleted or reordered. A script can consume several rows from several charts.
+export function pythonChartInputs(registry: SchemaRegistry, id: string) {
+  const inputs = new Map<string, { chartId: string; row: ChartRowsRelation }>();
+  for (const [chartId, entry] of Object.entries(registry)) {
+    if (!entry.chartRows || !entry.chartSourceId || entry.chartSourceId === id) continue;
+    if (registry[entry.chartSourceId]?.type !== "query-node") continue;
+    for (const row of entry.chartRows) inputs.set(row.name, { chartId, row });
+  }
+  for (const binding of registry[id]?.savedRows ?? []) {
+    if (registry[binding.chartId]?.type === "chart-shape") inputs.set(binding.row.name, binding);
+  }
+  return inputs;
+}
+
 export function pythonInputs(registry: SchemaRegistry, id: string) {
   const inputs = new Map<string, Input>();
   for (const [key, entry] of Object.entries(registry)) {
-    if (key === id) continue;
+    if (key === id || entry.type === "chart-shape") continue;
     if (!entry.pythonWithoutTable) {
       const preview =
         registry[id]?.previews?.find((p) => p.role === "input" && p.name === entry.tableName) ??
@@ -48,6 +65,17 @@ export function pythonInputs(registry: SchemaRegistry, id: string) {
       const preview = entry.previews?.find((p) => p.role === "export" && p.name === variable.name);
       inputs.set(variable.name, { ...entry, owner: key, columns: [], variable, preview });
     }
+  }
+  for (const [name, { chartId, row }] of pythonChartInputs(registry, id)) {
+    if (inputs.has(name)) continue;
+    const chart = registry[chartId];
+    const preview = registry[id]?.previews?.find((p) => p.role === "input" && p.name === name);
+    const schema = chart.chartSourceId ? (registry[chart.chartSourceId]?.columns ?? []) : [];
+    const columns = preview?.columns
+      ? frameColumns(preview)
+      : schema.map(({ name, type }) => ({ name, type: pythonTypeLabel(type) }));
+    if (!preview?.columns && row.kind !== "selection") columns.unshift({ name: "cluster", type: "str" });
+    inputs.set(name, { ...chart, tableName: name, chartRow: row, owner: chartId, columns, preview });
   }
   return inputs;
 }
@@ -75,6 +103,7 @@ export function pythonLocals(registry: SchemaRegistry, id: string) {
 export function referenceClass({ input, column }: PythonReference) {
   if (input.type === "knob") return "cm-python-knob";
   if (column) return "cm-sql-column text-black " + pythonTypeColor(column.type);
+  if (input.chartRow) return "cm-python-area";
   if (input.variable) {
     const type = input.preview?.stats?.dtype ?? input.variable.type;
     const color = pythonTypeColor(pythonTypeLabel(type));
@@ -90,7 +119,7 @@ export function referenceClass({ input, column }: PythonReference) {
 export function referenceAttributes({ input, column }: PythonReference, node: string): Record<string, string> {
   if (!input.preview && !input.variable) return {};
   const name = input.variable?.name ?? input.tableName;
-  const key = input.preview?.role === "table" || !input.variable ? "@table" : name;
+  const key = input.chartRow ? name : input.preview?.role === "table" || !input.variable ? "@table" : name;
   return {
     "data-py-key": JSON.stringify([input.owner, key]),
     "data-py-node": node,

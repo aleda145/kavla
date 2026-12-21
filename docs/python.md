@@ -35,6 +35,21 @@ Use **Chain** to add a step that reads the current node's output. Kavla creates 
 
 The result is 20 for shop a and 4 for shop b. You can also join `adjusted` with another query or source, chart it directly, or use it as an input to another Python node.
 
+## Use a chart selection in Python
+
+Draw on a chart, choose **Query**, then switch the new query to **Python**. The first Python draft reads the same rows as the generated SQL. You can also type a chart input directly. For a chart named `orders_plot`, this script totals the selected orders by shop.
+
+```python
+totals = orders_plot_selected.groupby("shop", as_index=False)["amount"].sum()
+return totals
+```
+
+- `orders_plot_selected` and `orders_plot_all_selected` include rows inside any selected area. The chart’s row limit applies first.
+- `orders_plot_area_1` reads one drawing. Once run, it follows that drawing if other areas are renumbered. Removing the drawing gives an empty DataFrame.
+- `orders_plot_clustered` includes all plotted input rows and a `cluster` column. Use `orders_plot_priority` for just the group named `priority`. For names with spaces, use `shapes["orders_plot_high priority"]`.
+
+Moving or removing a drawing reruns the linked Python query and its downstream queries, including SQL. Ctrl+click (⌘+click on Mac) the chart reference to jump back to its chart.
+
 ## Use a knob in Python
 
 Add a numeric knob named `minimum_amount` and use its name directly in a Python query. With the `orders` example above, a threshold of 10 keeps both orders from shop a.
@@ -111,6 +126,12 @@ Before a managed environment exists, ty uses pandas stubs. After the first run o
 - Each run starts with fresh local variables. Import any libraries you need. Use unique column names. Named index levels such as group keys become columns when the name is available. To keep an unnamed index, use `reset_index()`.
 - Use **Stop** to interrupt a run. Errors show the Python line when available. A failed rerun keeps the previous successful table.
 - Running a downstream SQL or Python node refreshes stale Python inputs first. Opening a table or creating a chart from an edited Python node can also run it. Simply opening the document does not run scripts.
+
+## Working on the canvas
+
+- Query nodes grow with the code until you resize them manually. Both tabs use the same sizing rules.
+- When a source is sampled, the percentage tab follows it through SQL and Python queries. Hover to see the sources and click to jump to the sampling controls. **Mixed** means the inputs use different percentages.
+- A Lens can use a Python query that returns a DataFrame. Its presentation SQL reads the returned table by the query name. A script that returns only variables has no table for a Lens.
 
 ## How results reach the canvas
 

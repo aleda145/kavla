@@ -91,8 +91,8 @@ export function connectShapes(editor: Editor, upstreamShapeId: TLShapeId, downst
   if (!downstreamShape) {
     throw new Error(`Downstream shape ${downstreamShapeId} does not exist.`);
   }
-  if (upstreamShape.type === "chart-shape" && !isSQLShape(downstreamShape))
-    throw new Error("Chart selections connect to SQL queries.");
+  if (upstreamShape.type === "chart-shape" && !isQueryNode(downstreamShape))
+    throw new Error("Chart selections connect to query nodes.");
   if (downstreamShape.type === "knob" || (upstreamShape.type === "knob" && !isQueryNode(downstreamShape))) {
     throw new Error("Knobs can only connect to queries, as inputs.");
   }
@@ -103,7 +103,7 @@ export function connectShapes(editor: Editor, upstreamShapeId: TLShapeId, downst
       if (downstreamShapeIds !== upstreamShape.props.downstreamShapeIds) {
         updateConnectionProps(editor, upstreamShape, { downstreamShapeIds });
       }
-    } else if (downstreamShape.meta.selectedAreaChartId !== upstreamShapeId) {
+    } else if (isSQLShape(downstreamShape) && downstreamShape.meta.selectedAreaChartId !== upstreamShapeId) {
       editor.updateShape({
         id: downstreamShape.id,
         type: downstreamShape.type,

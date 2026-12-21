@@ -139,14 +139,16 @@ export function pythonExtensions(
     if (!context.explicit && word.from === context.pos) return null;
     return {
       from: word.from,
-      options: inputs.map(({ tableName, columns, variable, type }) => ({
+      options: inputs.map(({ tableName, columns, variable, type, owner }) => ({
         label: variable?.name ?? tableName,
         apply: type === "knob" ? pythonReference(tableName) : (variable?.name ?? pythonReference(tableName)),
         type: "variable",
-        boost: upstream.has(tableName) ? 95 : 65,
+        boost: upstream.has(registry[owner].tableName) ? 95 : 65,
         detail: variable
           ? pythonTypeLabel(variable.type) + " · " + (type === "knob" ? "Knob" : tableName)
-          : "DataFrame",
+          : type === "chart-shape"
+            ? "Chart rows"
+            : "DataFrame",
         info:
           type === "knob"
             ? "Canvas knob"

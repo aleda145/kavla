@@ -5,9 +5,12 @@ import { prepareRemoteQuery } from "../client/queryEstimate";
 import { pythonKnob } from "./knobs";
 import { getSQLKnobs } from "../Knob/knobSQL";
 import type { KnobShape } from "../Knob/knob-types";
+import { pythonRegistry } from "../hooks/useSchemaRegistry";
+import { pythonChartInputs } from "./references";
+import { chartRowsSQL, type ChartRowsRelation } from "../SQLTextArea/selected-area";
 import type { ChartShape } from "../Chart/chart-shape-types";
 import type { DataSourceShape } from "../DataSource/data-source-types";
-import { clearRestoredRemoteQueryMetadata } from "../SQLTextArea/restoreRemoteQueryView";
+import { clearRestoredRemoteQueryMetadata, supportsChartSelections } from "../SQLTextArea/restoreRemoteQueryView";
 import { ensureResultTable } from "../QueryNode/resultShapes";
 import { getOrderedDependenciesForSQL, type SQLDependencyShape } from "../SQLTextArea/sqlDependencies";
 import { sqlPageShapes } from "../SQLTextArea/sqlPageShapes";
@@ -86,8 +89,13 @@ function isTable(shape: TLShape): shape is SQLDependencyShape {
   return isQueryNode(shape) || shape.type === "data-source";
 }
 
-function pageInputs(editor: Editor, id: TLShapeId) {
-  const sources = new Map<string, { shape: SQLDependencyShape | KnobShape; variable: boolean } | null>();
+function pageInputs(editor: Editor, id: TLShapeId, includeChartRows = true) {
+  type PageInput = {
+    shape: SQLDependencyShape | KnobShape | ChartShape;
+    variable: boolean;
+    row?: ChartRowsRelation;
+  };
+  const sources = new Map<string, PageInput | null>();
   function add(name: string, shape: SQLDependencyShape | KnobShape, variable: boolean) {
     // A conflicting name can appear after a paste or a tab switch.
     sources.set(name, sources.has(name) ? null : { shape, variable });
@@ -105,6 +113,13 @@ function pageInputs(editor: Editor, id: TLShapeId) {
       for (const value of pythonExports(shape) ?? []) add(value.name, shape, true);
     }
   }
+  // Chart aliases are inputs, but they do not reserve names for published outputs.
+  if (!includeChartRows) return sources;
+  // As in SQL, real tables take priority over generated chart names.
+  for (const [name, { chartId, row }] of pythonChartInputs(pythonRegistry(editor).get(), id)) {
+    const chart = editor.getShape<ChartShape>(chartId as TLShapeId);
+    if (chart?.type === "chart-shape" && !sources.has(name)) sources.set(name, { shape: chart, row, variable: false });
+  }
   return sources;
 }
 
@@ -115,6 +130,7 @@ function prepareInputs(editor: Editor, id: TLShapeId, names: string[]) {
   const revisions = new Map<TLShapeId, string>();
   const variables: Record<string, { id: TLShapeId; owner: string; version: string }> = Object.create(null);
   const knobs: Record<string, ReturnType<typeof pythonKnob>> = Object.create(null);
+  const chartInputs: (ChartRowsRelation & { chartId: TLShapeId })[] = [];
   const inputs = [];
 
   function track(dependency: SQLDependencyShape, name: string) {
@@ -160,21 +176,43 @@ function prepareInputs(editor: Editor, id: TLShapeId, names: string[]) {
       continue;
     }
     // SQL stretches stay as CTEs. A returned DataFrame is a materialized leaf.
-    const text = `SELECT * FROM ${quoteIdentifier(name)}`;
+    let tableName = name;
+    let selectedRows: string | undefined;
+    if (source.shape.type === "chart-shape" && source.row) {
+      const chart = source.shape;
+      const upstream = chart.props.sourceShapeId && editor.getShape(chart.props.sourceShapeId as TLShapeId);
+      if (!upstream || !isQueryNode(upstream)) throw new Error(`Connect the chart for "${name}" to a query.`);
+      if (upstream.id === id) throw new Error("A Python node cannot read its own chart selection.");
+      inputIds.add(chart.id);
+      chartInputs.push({ ...source.row, chartId: chart.id });
+      tableName = upstream.props.name;
+      selectedRows = chartRowsSQL(editor, chart, upstream)(source.row);
+    }
+    const text = `SELECT * FROM ${quoteIdentifier(tableName)}`;
     const { orderedDependencies, areaInputs } = getOrderedDependenciesForSQL(editor, text);
     for (const dependency of orderedDependencies) track(dependency, name);
     for (const area of areaInputs) if (area.chart) inputIds.add(area.chart.id);
     const dag = walkSQLDag(editor, text);
     if (!dag.ok) throw new Error(`Input "${name}": ${dag.error.message}`);
     const { sourceName, sourceType, sourceNativePreview } = dag.plan.executionState;
-    const sql = buildRemoteSQLFromDag(text, dag.plan.orderedDependencies, editor);
+    const sql = buildRemoteSQLFromDag(selectedRows ?? text, dag.plan.orderedDependencies, editor);
+    if (selectedRows && !supportsChartSelections(sql, dag.plan.orderedDependencies))
+      throw new Error(`The chart for "${name}" does not support selections on this source.`);
     inputs.push({
       name,
       sourceName,
       ...prepareRemoteQuery({ sql, sourceName, sourceType, sourceNative: sourceNativePreview }),
     });
   }
-  return { inputs, variables, knobs, direct: [...direct], inputIds: [...inputIds], revisions: [...revisions] };
+  return {
+    inputs,
+    variables,
+    knobs,
+    chartInputs,
+    direct: [...direct],
+    inputIds: [...inputIds],
+    revisions: [...revisions],
+  };
 }
 
 // SQL is expanded inline, while Python must publish a current snapshot first.
@@ -268,7 +306,11 @@ export async function runPython(editor: Editor, id: TLShapeId, parentSignal?: Ab
     const restore = new Set<TLShapeId>();
     const dependencies = analysis.dependencies.flatMap((name): SQLDependencyShape[] => {
       const source = sources.get(name);
-      const input = source?.shape;
+      const shape = source?.shape;
+      const input =
+        shape?.type === "chart-shape" && shape.props.sourceShapeId
+          ? editor.getShape(shape.props.sourceShapeId as TLShapeId)
+          : shape;
       if (isPythonShape(input)) {
         const version = input.meta.pythonExportVersion;
         if (
@@ -300,7 +342,7 @@ export async function runPython(editor: Editor, id: TLShapeId, parentSignal?: Ab
       inputs: plan.inputs,
       variables: plan.variables,
       knobs: plan.knobs,
-      occupied: [...pageInputs(editor, id).keys()],
+      occupied: [...pageInputs(editor, id, false).keys()],
       environment: analysis.environment,
     });
     signal.throwIfAborted();
@@ -310,7 +352,7 @@ export async function runPython(editor: Editor, id: TLShapeId, parentSignal?: Ab
     if (result.error) throw new Error(result.error);
     // Two queued runs may have sent the same list of available names.
     // Recheck synchronously before publishing either kind of output to the page.
-    const occupied = pageInputs(editor, id);
+    const occupied = pageInputs(editor, id, false);
     const conflict = result.exports?.find((value) => occupied.has(value.name))?.name;
     if (conflict || (result.table && occupied.has(latest.props.name)))
       throw new Error(`Another node just published "${conflict ?? latest.props.name}". Choose another name and rerun.`);
@@ -338,6 +380,7 @@ export async function runPython(editor: Editor, id: TLShapeId, parentSignal?: Ab
         nativeQueryRevision: result.table ?? result.version,
         lastQueryResult: null,
         pythonInputIds: plan.inputIds,
+        pythonChartInputs: plan.chartInputs,
         pythonExports: result.exports ?? [],
         pythonExportVersion: result.exports?.length ? result.version : null,
       }

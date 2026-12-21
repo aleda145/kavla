@@ -284,7 +284,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }, [areaValue, shape.id]);
   const { regions } = saved;
   const firstRegion = regions[0];
-  // An offscreen intermediate chart still needs to rebind its drawings before linked SQL can run.
+  // An offscreen intermediate chart still needs to rebind its drawings before linked queries can run.
   const needsLinkedPlot = useValue(
     "chart selection awaiting plot",
     () =>

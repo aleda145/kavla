@@ -2,7 +2,7 @@ import ELK, { type ElkExtendedEdge, type ElkNode } from "elkjs/lib/elk-api";
 import elkWorkerUrl from "elkjs/lib/elk-worker.min.js?url";
 import { getArrowBindings, type Editor, type TLArrowShape, type TLShape, type TLShapeId } from "tldraw";
 import type { DataSourceShape } from "../../DataSource/data-source-types";
-import { isSQLShape, isQueryNode, type QueryNodeShape } from "../../QueryNode/types";
+import { isQueryNode, type QueryNodeShape } from "../../QueryNode/types";
 import type { KnobShape } from "../../Knob/knob-types";
 import type { ChartShape } from "../../Chart/chart-shape-types";
 import type { SQLResultTableShape } from "../../SQLResultArea/sql-result-table-types";
@@ -56,7 +56,7 @@ export async function layoutKavlaNodes(editor: Editor, selection = editor.getSel
   function recordEdge(from: string, to: string) {
     shapeEdges.push({ from, to });
     const parent = shapesById.get(from as TLShapeId);
-    if (parent?.type === "chart-shape" && isSQLShape(shapesById.get(to as TLShapeId))) upstreamCharts.add(parent.id);
+    if (parent?.type === "chart-shape" && isQueryNode(shapesById.get(to as TLShapeId))) upstreamCharts.add(parent.id);
   }
   for (const shape of shapes) {
     if (shape.type === "arrow") {

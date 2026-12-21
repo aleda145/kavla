@@ -24,6 +24,7 @@ export function buildSqlSchemaIndex(registry: SchemaRegistry): SqlSchemaIndex {
   const tableNameToId = new Map<string, TLShapeId>();
 
   for (const [shapeId, entry] of Object.entries(registry)) {
+    if (entry.type === "chart-shape") continue;
     tableNameToId.set(entry.tableName, shapeId as TLShapeId);
     if (entry.pythonWithoutTable) continue;
     tableNames.add(entry.tableName);

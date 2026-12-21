@@ -1,15 +1,21 @@
-import { isSQLShape } from "../QueryNode/types.ts";
+import { pythonDependencyPlan } from "../Python/dependencies";
+import { isQueryNode, isPythonShape } from "../QueryNode/types.ts";
 import { useId, useState } from "react";
 import { createPortal } from "react-dom";
 import { Pipette } from "lucide-react";
 import { useValue, type Editor, type TLShapeId } from "tldraw";
 import type { DataSourceShape } from "./data-source-types";
-import type { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
 import type { SummaryShape } from "../Summary/summary-shape-types";
+import { sqlPageShapes } from "../SQLTextArea/sqlPageShapes";
 import { getOrderedDependenciesForSQL } from "../SQLTextArea/sqlDependencies";
 import "./data-source-sample.css";
 
 function getSourceSamples(editor: Editor, shapeId: TLShapeId) {
+  // Avoid parsing every query on a page when no source is sampled.
+  const hasSample = sqlPageShapes(editor).some(
+    (shape) => shape.type === "data-source" && ((shape as DataSourceShape).props.samplePercent ?? 100) < 100
+  );
+  if (!hasSample) return [];
   const sources = new Map<TLShapeId, DataSourceShape>();
   const visited = new Set<TLShapeId>();
   const visit = (id: TLShapeId) => {
@@ -19,11 +25,14 @@ function getSourceSamples(editor: Editor, shapeId: TLShapeId) {
     if (!shape) return;
     if (shape.type === "data-source") {
       sources.set(id, shape as DataSourceShape);
-    } else if (isSQLShape(shape)) {
-      const query = shape as SQLTextAreaShape;
-      // Follow the same SQL dependencies as execution, rather than saved arrows.
-      for (const dependency of getOrderedDependenciesForSQL(editor, query.props.text, query.id).orderedDependencies) {
-        if (dependency.type === "data-source") sources.set(dependency.id, dependency);
+    } else if (isQueryNode(shape)) {
+      // SQL plans stop at a materialized Python table. Follow those nodes
+      // separately to retain the original sources across language boundaries.
+      const plan = isPythonShape(shape)
+        ? pythonDependencyPlan(editor, shape)
+        : getOrderedDependenciesForSQL(editor, shape.props.text, shape.id);
+      for (const dependency of plan.orderedDependencies) {
+        if (dependency.type === "data-source" || isPythonShape(dependency)) visit(dependency.id);
       }
     } else if (shape.type === "summary-shape") {
       for (const artifact of (shape as SummaryShape).props.artifacts) visit(artifact.shapeId as TLShapeId);

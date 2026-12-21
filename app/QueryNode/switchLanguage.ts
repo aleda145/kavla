@@ -1,13 +1,18 @@
 import type { Editor, TLShapeId } from "tldraw";
 import { setShapeUpstreamConnections } from "../util/shapeConnections";
 import { initialPython, initialSQL } from "./defaults";
-import { isQueryNode, type QueryLanguage } from "./types";
+import { pythonReference } from "../Python/types";
+import { getSelectedAreaSource } from "../SQLTextArea/selected-area";
+import { isSQLShape, isQueryNode, type QueryLanguage } from "./types";
 
 export function switchLanguage(editor: Editor, id: TLShapeId, language: QueryLanguage) {
   const node = editor.getShape(id);
   if (!isQueryNode(node) || node.props.isRunning || node.props.language === language) return;
   if (editor.getIsReadonly() || editor.isShapeOrAncestorLocked(id)) return;
   const { text, inactiveText, lastRunStats } = node.props;
+  const area = isSQLShape(node) && inactiveText === undefined ? getSelectedAreaSource(editor, text, node) : null;
+  const row = area?.bindings[0];
+  const pythonDraft = row ? `df = ${pythonReference(row.name)}.copy()\nreturn df` : initialPython;
   editor.markHistoryStoppingPoint("switch-query-language");
   editor.run(() => {
     // Inputs belong to the draft. The result table, charts and consumers belong to the node.
@@ -16,7 +21,7 @@ export function switchLanguage(editor: Editor, id: TLShapeId, language: QueryLan
       type: node.type,
       props: {
         language,
-        text: inactiveText ?? (language === "python" ? initialPython : initialSQL),
+        text: inactiveText ?? (language === "python" ? pythonDraft : initialSQL),
         inactiveText: text,
         inactiveUpstreamShapeIds: node.props.upstreamShapeIds ?? [],
         isDirty: true,
@@ -28,14 +33,12 @@ export function switchLanguage(editor: Editor, id: TLShapeId, language: QueryLan
       },
     });
     const page = editor.getCurrentPageShapeIds();
-    const inputs = (node.props.inactiveUpstreamShapeIds ?? []).filter((input): input is TLShapeId => {
+    const savedInputs = node.props.inactiveUpstreamShapeIds ?? (area?.chart ? [area.chart.id] : []);
+    const inputs = savedInputs.filter((input): input is TLShapeId => {
       if (!page.has(input as TLShapeId)) return false;
       const shape = editor.getShape(input as TLShapeId);
       return (
-        isQueryNode(shape) ||
-        shape?.type === "data-source" ||
-        shape?.type === "knob" ||
-        (language === "sql" && shape?.type === "chart-shape")
+        isQueryNode(shape) || shape?.type === "data-source" || shape?.type === "knob" || shape?.type === "chart-shape"
       );
     });
     setShapeUpstreamConnections(editor, id, inputs);
