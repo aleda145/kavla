@@ -16,6 +16,43 @@ export function readChartSelections(value: unknown, chartId: TLShapeId) {
   return readSelections(value).filter((region) => region.chartId === chartId);
 }
 
+// Only query consumers see a drag in progress. The chart keeps its original
+// drawing as the gesture origin and writes one history entry on release.
+const previews = new WeakMap<
+  Editor,
+  {
+    drawings: Map<TLShapeId, { original: unknown; regions: ChartSelection[] }>;
+    changed: (id: TLShapeId) => void;
+  }
+>();
+
+export function watchChartPreviews(editor: Editor, changed: (id: TLShapeId) => void) {
+  previews.set(editor, { drawings: new Map(), changed });
+  return () => previews.delete(editor);
+}
+
+export function setChartPreview(
+  editor: Editor,
+  chart: ChartShape,
+  original: unknown,
+  regions: ChartSelection[] | null
+) {
+  const preview = previews.get(editor);
+  if (!preview) return;
+  if (regions) preview.drawings.set(chart.id, { original, regions });
+  else if (!preview.drawings.delete(chart.id)) return;
+  // A commit (or undo) already schedules the new saved value. On cancellation
+  // the document is unchanged, so explicitly rerun against the original.
+  if (chartAreaValue(editor, chart) === original) preview.changed(chart.id);
+}
+
+export function chartQuerySelections(editor: Editor, chart: ChartShape) {
+  const saved = chartAreaValue(editor, chart);
+  const preview = previews.get(editor)?.drawings.get(chart.id);
+  // The document can change before React runs the gesture cleanup.
+  return preview && preview.original === saved ? preview.regions : readChartSelections(saved, chart.id);
+}
+
 export function areaOnPlot(
   area: ChartSelection,
   chart: ChartShape,

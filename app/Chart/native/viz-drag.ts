@@ -15,13 +15,13 @@ export type DragStart = {
   debug: boolean;
 };
 type Outline = Pick<ChartSelection, "polygon" | "holes" | "inverted" | "drawingId">;
-export type DragMove = { outline: Outline } | { release: ChartSelection };
-export type DragFrame = { mask: Uint8Array; rows: number; boxes?: ScatterBounds[] };
+export type DragMove = { outline: Outline } | { preview: ChartSelection } | { release: ChartSelection };
+export type DragFrame = { mask: Uint8Array; rows: number; boxes?: ScatterBounds[]; preview?: ChartSelection };
 export type DragCommit = { committed: ChartSelection; selected?: Uint8Array; frame?: DragFrame };
 export type DragRequest = {
   kind: "drag";
   chartId: string;
-  // The first request returns its ID. Later moves only send the outline.
+  // The first request returns its ID. Paint-only moves send just the outline.
   start: DragStart | number;
   move: DragMove;
 };
@@ -55,7 +55,7 @@ export function createPlotDrag(start: DragStart, full: ChartData, refined?: Char
   }
 
   return (move: DragMove): DragFrame | DragCommit => {
-    const area = "release" in move ? move.release : move.outline;
+    const area = "outline" in move ? move.outline : "preview" in move ? move.preview : move.release;
     const { polygon, holes, inverted, drawingId } = area;
     // The moving scatter's mask must match its saved boxes. Numeric
     // inversions save the interior as exclusions, even outside the viewport.
@@ -73,23 +73,20 @@ export function createPlotDrag(start: DragStart, full: ChartData, refined?: Char
         rows += mark.count;
       }
     }
-    const frame = { mask, rows };
-    if ("outline" in move) {
-      const boxes =
-        debug && plot.kind === "scatter"
-          ? scatterMembership(marks, area, exclude ? undefined : selected).boxes
-          : undefined;
-      return { ...frame, boxes };
-    }
+    const frame: DragFrame = { mask, rows };
+    if (debug && plot.kind === "scatter" && !("release" in move))
+      frame.boxes = scatterMembership(marks, area, exclude ? undefined : selected).boxes;
+    if ("outline" in move) return frame;
 
     // Prime the enclosure used by selectionRegion and the next linked plot.
     if (plot.kind === "scatter") scatterMembership(marks, inside, selected);
     const bound = {
-      ...move.release,
+      ...("preview" in move ? move.preview : move.release),
       ...selectionRegion(plot, geometry, polygon, color, inverted, holes, { drawingId, zoomed: view.k > 1, barHits }),
     };
     const pending = view.k > 1 && full.reduced && detail?.view !== view;
     const committed = commitDrawing(bound, view, full, plot, detail, pending);
+    if ("preview" in move) return { ...frame, preview: committed };
     // Zoomed commits can combine grids. Only seed an identical overview.
     if (view.k !== 1) return { committed };
     return { committed, frame, selected: plot.kind === "scatter" ? selected.slice() : undefined };

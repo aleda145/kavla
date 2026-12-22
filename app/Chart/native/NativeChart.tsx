@@ -136,7 +136,7 @@ import {
   scatterSource,
   type LinkedPlot,
 } from "./source";
-import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea } from "./chart-selection";
+import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea, setChartPreview } from "./chart-selection";
 import { ScatterAxes } from "./ScatterAxes";
 import { matchesScatterBins, rememberScatterMembership, scatterCountPlan, scatterEnclosure } from "./scatter-enclosure";
 import type { DragCommit, DragFrame } from "./viz-drag";
@@ -146,6 +146,9 @@ import { useVisualizationSession } from "./VisualizationProvider";
 const headerHeight = 42;
 const axisBarHeight = 64;
 const iconBarWidth = 56;
+const liveSelectionThreshold = 100_000;
+const liveSelectionHint =
+  "Update linked queries as you drag a selection. Turn off to update only on release. On by default below 100,000 rows.";
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
 type Loaded = {
   data: VizPlot;
@@ -481,8 +484,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const fullPlot = loaded?.viz === viz && loaded.revision === requestKey ? loaded.data : null;
   const plotReady = Boolean(fullPlot && loaded?.queryWidth === queryWidth && loaded.queryHeight === queryHeight);
 
-  // Share only the current overview. A zoom, draft drag or pending SQL
-  // preview must never become the input to another chart.
+  // Linked queries always use the confirmed overview, even during a drag.
   useLayoutEffect(() => {
     if (!source || !plotReady || !fullPlot || fullPlot.kind === "bar" || fullPlot.approximate) return;
     const snapshot = {
@@ -935,6 +937,33 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (lastEdit && lastEdit.plot !== fullPlot) setLastEdit(null);
   }, [lastEdit, fullPlot]);
 
+  function withDrawing(drawing: ChartSelection) {
+    const updated = regions.slice();
+    const index = updated.findIndex((r) => r.drawingId === drawing.drawingId);
+    if (index < 0) updated.push(drawing);
+    else updated[index] = drawing;
+    return updated;
+  }
+  // Use the full input count before aggregation or binning, even when zoomed in.
+  const liveSelection =
+    typeof shape.meta.nativeLiveSelection === "boolean"
+      ? shape.meta.nativeLiveSelection
+      : (overview?.total ?? source?.rowCount ?? Infinity) < liveSelectionThreshold;
+  function startPreview() {
+    if (!liveSelection || !source || !fullPlot) return;
+    if (!queriesForSelectedArea(editor, shape.id).length) return;
+    return (next: ChartSelection | null) => {
+      const updated =
+        next &&
+        withDrawing({
+          ...next,
+          sourceId: source.id,
+          sourceRevision: source.revision,
+          sourceSQL: source.sql,
+        });
+      setChartPreview(editor, shape, areaValue, updated);
+    };
+  }
   function updateDrawing(next: ChartSelection | DragCommit, profile?: DrawingDragProfile) {
     if (
       !fullPlot ||
@@ -962,12 +991,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         selected: result.selected,
       });
     }
-    const updated = regions.slice();
-    const index = updated.findIndex((r) => r.drawingId === committed.drawingId);
-    if (index < 0) {
-      updated.push(committed);
-      setFocusedId(committed.drawingId);
-    } else updated[index] = committed;
+    const updated = withDrawing(committed);
+    if (updated.length > regions.length) setFocusedId(committed.drawingId);
     setChartArea(editor, shape.id, updated);
     const value = chartAreaValue(editor, shape);
     if (result?.frame && typeof value === "string") setLastEdit({ plot: fullPlot, value, frame: result.frame });
@@ -1023,6 +1048,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     setFocusedId,
     updateDrawing,
     (error) => setSelectionError(message(error)),
+    startPreview,
     editable && visible && fullPlot && !saved.error && (!firstRegion || selectionCurrent)
       ? () => newSelection(createShapeId(), [], { color: "#000", width: 2, opacity: 1, dash: "solid" })
       : undefined
@@ -2243,6 +2269,20 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 ))}
               </div>
             )}
+            <label className="flex items-center gap-2 font-bold cursor-pointer select-none" title={liveSelectionHint}>
+              <input
+                type="checkbox"
+                className="h-4 w-4 cursor-pointer accent-black"
+                aria-description={liveSelectionHint}
+                checked={liveSelection}
+                disabled={!canEditChart}
+                onChange={(event) => {
+                  editor.markHistoryStoppingPoint("toggle live chart selection");
+                  setMeta({ nativeLiveSelection: event.currentTarget.checked });
+                }}
+              />
+              Live
+            </label>
             {!shape.props.x && !shape.props.y && numericColumns.length > 0 && (
               <button
                 className="kavla-scatter__button"
