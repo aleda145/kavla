@@ -4,12 +4,16 @@ import type { SQLTextAreaShape } from "../../SQLTextArea/sql-text-area-types";
 import { getOrderedDependenciesForSQL, queryUpstreamIds, type AreaInput } from "../../SQLTextArea/sqlDependencies";
 import { setShapeUpstreamConnections } from "../../util/shapeConnections";
 import type { ChartShape } from "../chart-shape-types";
-import { chartAreaValue, readChartSelections } from "./chart-selection";
+import { chartAreaValue, chartQuerySelections, watchChartPreviews } from "./chart-selection";
 import { chartSourceRevision } from "./source";
 
-export function createChartSelectionRuntime(editor: Editor, pageId: TLPageId) {
+export function createChartSelectionRuntime(editor: Editor, pageId: TLPageId, schedule: (delay: number) => void) {
   const changedCharts = new Set<TLShapeId>();
   const relinked = new Set<TLShapeId>();
+  const dispose = watchChartPreviews(editor, (id) => {
+    changedCharts.add(id);
+    schedule(0);
+  });
 
   function onChange(changes: RecordsDiff<TLRecord>) {
     let linksChanged = false;
@@ -130,7 +134,7 @@ export function createChartSelectionRuntime(editor: Editor, pageId: TLPageId) {
     // after plotting the new source, which queues this query and its SQL consumers again.
     return inputs.some(({ chart, source }) => {
       if (!chart || !source || source.id === id || editor.isShapeOrAncestorLocked(chart.id)) return false;
-      const drawings = readChartSelections(chartAreaValue(editor, chart), chart.id);
+      const drawings = chartQuerySelections(editor, chart);
       if (!drawings.length) return false;
       if (scheduled.has(source.id) || source.props.isRunning) return true;
       // SQL may have finished while another branch is still waiting for its plot.
@@ -139,5 +143,5 @@ export function createChartSelectionRuntime(editor: Editor, pageId: TLPageId) {
     });
   }
 
-  return { onChange, reconcile, waitingForPlot };
+  return { onChange, reconcile, waitingForPlot, dispose };
 }

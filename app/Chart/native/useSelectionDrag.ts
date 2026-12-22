@@ -1,5 +1,6 @@
 import { useLayoutEffect, useState, type PointerEvent, type SVGAttributes } from "react";
 import { getCursor, type Editor, type TLCursorType } from "tldraw";
+import throttle from "lodash.throttle";
 import { strokeBandRegion } from "./stroke-band";
 import type { ChartZoom } from "./chart-zoom";
 import { createPlotDrag, type DragCommit, type DragFrame, type DragMove, type DragStart } from "./viz-drag";
@@ -20,6 +21,7 @@ import { selectsPoint, type ChartSelection, type Point } from "./selection";
 type Geometry = ReturnType<typeof chartGeometry>;
 type DrawingEvent = PointerEvent<SVGGraphicsElement>;
 type DragHandle = SelectionHandle | "width";
+type PreviewDrawing = (selection: ChartSelection | null) => void;
 
 export type DrawingDragProfile = {
   action: "create" | "move" | "resize" | "rotate" | "width";
@@ -71,6 +73,7 @@ function dragQueue(
   fixed: ChartSelection[],
   profile: DrawingDragProfile | undefined,
   display: (frame: DragFrame) => void,
+  preview: PreviewDrawing | undefined,
   finish: (result: DragCommit) => void,
   fail: (error: unknown) => void
 ) {
@@ -92,12 +95,30 @@ function dragQueue(
   let pending: DragMove | undefined;
   let running = false;
   let released = false;
+  let generation = 0;
+
+  // Bind the first move immediately, then sample the latest position. The
+  // trailing call also updates SQL when the pointer stops between samples.
+  const requestPreview =
+    preview &&
+    throttle((area: ChartSelection) => {
+      pending = { preview: area };
+      if (!running) void drain();
+    }, 80);
+
+  function reset() {
+    generation++;
+    pending = undefined;
+    requestPreview?.cancel();
+    preview?.(null);
+  }
 
   async function drain() {
     running = true;
     try {
       while (pending && !signal.aborted) {
         const move = pending;
+        const current = generation;
         pending = undefined;
         const before = profile ? performance.now() : 0;
         const reply = local ? undefined : await viz.drag({ kind: "drag", chartId, start: id ?? start, move }, signal);
@@ -114,15 +135,20 @@ function dragQueue(
         }
         if ("committed" in result) {
           finish(result);
+          reset();
           return;
         }
-        if (!released) {
+        if (!released && current === generation) {
           profile?.samples.push(performance.now() - before);
           display(result);
+          if (result.preview) preview?.(result.preview);
         }
       }
     } catch (error) {
-      if (!signal.aborted) fail(error);
+      if (!signal.aborted) {
+        reset();
+        fail(error);
+      }
     } finally {
       running = false;
     }
@@ -135,14 +161,26 @@ function dragQueue(
     get released() {
       return released;
     },
-    cancel: () => controller.abort(),
+    reset,
+    cancel() {
+      controller.abort();
+      reset();
+    },
     push(area: ChartSelection, release = false) {
       if (released || signal.aborted) return;
       released = release;
       if (release && profile) profile.releasedAt = performance.now();
-      const { polygon, holes, inverted, drawingId } = area;
-      pending = release ? { release: area } : { outline: { polygon, holes, inverted, drawingId } };
-      if (!running) void drain();
+      if (release) {
+        requestPreview?.cancel();
+        pending = { release: area };
+      } else {
+        const { polygon, holes, inverted, drawingId } = area;
+        // Keep a queued sample due even if another move arrives while the worker is busy.
+        pending =
+          pending && "preview" in pending ? { preview: area } : { outline: { polygon, holes, inverted, drawingId } };
+        requestPreview?.(area);
+      }
+      if (pending && !running) void drain();
     },
   };
 }
@@ -157,6 +195,7 @@ export function useSelectionDrag(
   onFocus: (drawingId: string | null) => void,
   onCommit: (next: ChartSelection | DragCommit, profile?: DrawingDragProfile) => void,
   onError: (error: unknown) => void,
+  startPreview: () => PreviewDrawing | undefined,
   newRectangle?: () => ChartSelection
 ) {
   const [gesture, setGesture] = useState<{
@@ -430,6 +469,7 @@ export function useSelectionDrag(
           selections.filter((area) => area.drawingId !== grabbed.drawingId),
           profile,
           setFrame,
+          startPreview(),
           (result) => {
             clear();
             onCommit(result, profile);
@@ -461,6 +501,7 @@ export function useSelectionDrag(
         if (next && active.profile) active.profile.pointerUpdates++;
         setDraft(next);
         if (next) active.queue.push(next.selection);
+        else active.queue.reset();
       },
       onPointerUp(event) {
         if (event.pointerId !== active?.pointerId || active.queue.released) return;

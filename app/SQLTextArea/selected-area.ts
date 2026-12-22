@@ -9,7 +9,7 @@ import {
 } from "../Chart/native/selection.ts";
 import { quoteSqlString, stripTrailingSemicolons } from "../src/duckdb/sql.ts";
 import type { ChartShape } from "../Chart/chart-shape-types";
-import { chartAreaValue, readChartSelections } from "../Chart/native/chart-selection.ts";
+import { chartQuerySelections } from "../Chart/native/chart-selection.ts";
 import { extractTableNames } from "../util/parseSql.ts";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
 import { sqlPageShapes } from "./sqlPageShapes.ts";
@@ -130,7 +130,7 @@ export function getSelectedAreaSource(editor: Editor, sql: string, query?: SQLTe
   const matches = candidates.flatMap((chart) => {
     const prefix = chart.props.name.toLowerCase() + "_";
     if (![...names].some((name) => name.startsWith(prefix))) return [];
-    const regions = readChartSelections(chartAreaValue(editor, chart), chart.id);
+    const regions = chartQuerySelections(editor, chart);
     const rows = chartRowsRelations(chart.props.name, regions);
     const matching = [rows.selected, rows.allSelected, rows.clustered, ...rows.areas, ...rows.clusters.values()].filter(
       (row) => names.has(row.name.toLowerCase())
@@ -167,9 +167,7 @@ export function resolveSelectedAreaSQL(editor: Editor, sql: string, shapeId?: TL
   if (!area.chart) throw new Error(`The chart for ${relation} no longer exists.`);
   if (!area.source) throw new Error(`Connect the chart for ${relation} to a source query.`);
   const sourceId = area.source.id;
-  const regions = readChartSelections(chartAreaValue(editor, area.chart), area.chart.id).filter(
-    (r) => r.sourceId === sourceId
-  );
+  const regions = chartQuerySelections(editor, area.chart).filter((r) => r.sourceId === sourceId);
   const limit = area.chart.props.limit;
   const input = `SELECT * FROM ${identifier(area.source.props.name)}${limit == null ? "" : ` LIMIT ${Math.max(1, Math.floor(limit))}`}`;
   const tables = area.bindings.map((row) => {

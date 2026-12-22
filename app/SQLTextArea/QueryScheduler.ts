@@ -30,7 +30,7 @@ export function QueryScheduler() {
     const pending = new Map<TLShapeId, "knob" | "area">();
     const running = new Map<TLShapeId, AbortController>();
     const knobs = createKnobRuntime(editor, () => dataRef.current, scheduleRefresh);
-    const charts = createChartSelectionRuntime(editor, pageId);
+    const charts = createChartSelectionRuntime(editor, pageId, schedule);
 
     function scheduleRefresh(delay?: number) {
       refreshInputs = true;
@@ -139,6 +139,7 @@ export function QueryScheduler() {
       disposed = true;
       clearTimeout(timer);
       unlisten();
+      charts.dispose();
       knobs.dispose();
       for (const controller of running.values()) controller.abort();
     };
