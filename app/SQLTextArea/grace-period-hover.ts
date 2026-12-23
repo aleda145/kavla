@@ -3,7 +3,7 @@ import { Facet, StateField, StateEffect, Extension } from "@codemirror/state";
 import { ViewPlugin, ViewUpdate } from "@codemirror/view";
 
 type HoverTooltip = Tooltip & { isHovered?: () => boolean };
-export type HoverSource = (view: EditorView, pos: number, side: number) => HoverTooltip | null;
+export type HoverSource = (view: EditorView, pos: number, side: number, dismiss: () => void) => HoverTooltip | null;
 export const INTERACTIVE_HOVER_TOOLTIP_CLASS = "kavla-interactive-hover-tooltip";
 
 /**
@@ -72,9 +72,11 @@ export function createGracePeriodHoverTooltip(
         this.hideTimeout = null;
       }
 
-      clearTooltip() {
+      dismiss = () => this.clearTooltip(true);
+
+      clearTooltip(force = false) {
         this.clearTimeouts();
-        if (this.activeTooltipObj?.isHovered?.()) return;
+        if (!force && this.activeTooltipObj?.isHovered?.()) return;
         if (this.activeTooltipObj) {
           this.activeTooltipObj = null;
           requestAnimationFrame(() => {
@@ -172,7 +174,7 @@ export function createGracePeriodHoverTooltip(
 
         let newTooltipObj: HoverTooltip | null = null;
         for (const source of this.view.state.facet(hoverSources)) {
-          newTooltipObj = source(this.view, pos, 1);
+          newTooltipObj = source(this.view, pos, 1, this.dismiss);
           if (newTooltipObj) break;
         }
 

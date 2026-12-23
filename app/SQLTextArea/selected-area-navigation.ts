@@ -9,13 +9,20 @@ const chartHover = atom<{
   chartId: TLShapeId;
   relation: ChartRowsRelation;
   container: HTMLElement;
+  onGoTo: () => void;
 } | null>("SQL chart hover", null);
 
 export function chartReferenceSize() {
   return { width: Math.min(328, window.innerWidth - 16), height: 250 };
 }
 
-export function showChartReference(editor: Editor, queryId: TLShapeId, name: string, container: HTMLElement) {
+export function showChartReference(
+  editor: Editor,
+  queryId: TLShapeId,
+  name: string,
+  container: HTMLElement,
+  dismiss: () => void
+) {
   const query = editor.getShape<SQLTextAreaShape>(queryId);
   const area = query && getSelectedAreaSource(editor, query.props.text, query);
   const relation = area?.bindings.find((row) => row.name.toLowerCase() === name);
@@ -29,7 +36,17 @@ export function showChartReference(editor: Editor, queryId: TLShapeId, name: str
   const { width, height } = chartReferenceSize();
   container.style.width = `${width}px`;
   container.style.minHeight = `${height}px`;
-  const hover = { editor, chartId: area.chart.id, relation, container };
+  const chartId = area.chart.id;
+  const hover = {
+    editor,
+    chartId,
+    relation,
+    container,
+    onGoTo() {
+      dismiss();
+      navigateToChart(editor, chartId);
+    },
+  };
   chartHover.set(hover);
   return () => {
     if (chartHover.get() === hover) chartHover.set(null);
@@ -66,10 +83,13 @@ export function navigateToSelectedArea(editor: Editor, queryId: TLShapeId) {
   const query = editor.getShape<SQLTextAreaShape>(queryId);
   if (query?.type !== "sql-text-area") return;
   const chart = getSelectedAreaSource(editor, query.props.text, query)?.chart;
-  if (!chart) return;
-  const bounds = editor.getShapePageBounds(chart.id);
+  if (chart) navigateToChart(editor, chart.id);
+}
+
+function navigateToChart(editor: Editor, chartId: TLShapeId) {
+  const bounds = editor.getShapePageBounds(chartId);
   if (!bounds) return;
   editor.setEditingShape(null);
-  editor.select(chart.id);
+  editor.select(chartId);
   editor.zoomToBounds(bounds, { targetZoom: editor.getZoomLevel(), animation: { duration: 200 } });
 }

@@ -1,4 +1,4 @@
-import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useEditor, useValue, type TLShapeId } from "tldraw";
 import { useData } from "../client/useLocalServer";
@@ -34,14 +34,11 @@ export function SQLIdentifierHover({
   const position = usePopupPlacement(anchor, popup, ownerShapeId);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const cancelClose = () => clearTimeout(timer.current);
-  const claimPopup = useExclusivePopup(
-    Boolean(anchor),
-    () => {
-      clearTimeout(timer.current);
-      setAnchor(null);
-    },
-    "identifier"
-  );
+  const close = useCallback(() => {
+    clearTimeout(timer.current);
+    setAnchor(null);
+  }, []);
+  const claimPopup = useExclusivePopup(Boolean(anchor), close, "identifier");
   const open = (element: HTMLElement) => {
     cancelClose();
     if (claimPopup(element)) setAnchor(element);
@@ -175,7 +172,7 @@ export function SQLIdentifierHover({
             }}
           >
             {target.kind === "chart" ? (
-              <ChartDetails queryId={ownerShapeId} name={target.tableName} />
+              <ChartDetails queryId={ownerShapeId} name={target.tableName} dismiss={close} />
             ) : target.kind === "knob" ? (
               <KnobDetails name={target.name} />
             ) : target.kind === "column" ? (
@@ -210,10 +207,13 @@ export function SQLIdentifierHover({
   );
 }
 
-function ChartDetails({ queryId, name }: { queryId: TLShapeId; name: string }) {
+function ChartDetails({ queryId, name, dismiss }: { queryId: TLShapeId; name: string; dismiss: () => void }) {
   const editor = useEditor();
   const container = useRef<HTMLDivElement>(null);
-  useLayoutEffect(() => showChartReference(editor, queryId, name, container.current!), [editor, queryId, name]);
+  useLayoutEffect(
+    () => showChartReference(editor, queryId, name, container.current!, dismiss),
+    [editor, queryId, name, dismiss]
+  );
   return <div ref={container} />;
 }
 
