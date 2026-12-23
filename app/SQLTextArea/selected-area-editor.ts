@@ -1,7 +1,48 @@
 import { Decoration, EditorView, ViewPlugin, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import type { Editor, TLShapeId } from "tldraw";
 import { getSelectedAreaReferences } from "./selected-area";
-import { navigateToSelectedArea } from "./selected-area-navigation";
+import { navigateToSelectedArea, showChartReference } from "./selected-area-navigation";
+import { INTERACTIVE_HOVER_TOOLTIP_CLASS, type HoverSource } from "./grace-period-hover";
+
+export function getSelectedAreaHoverSource(
+  editor: Editor,
+  shapeId: TLShapeId,
+  areaNames: string[],
+  onTooltipActive?: (active: boolean) => void
+): HoverSource {
+  return (view, pos, side) => {
+    if (!areaNames.length) return null;
+    const reference = getSelectedAreaReferences(view.state.doc.toString(), areaNames).find(
+      ({ from, to }) => (pos > from || (pos === from && side > 0)) && (pos < to || (pos === to && side < 0))
+    );
+    if (!reference) return null;
+    return {
+      pos: reference.from,
+      end: reference.to,
+      above: true,
+      // Check the rendered token before a delayed close, even at canvas zoom
+      // levels where the pointer maps to a neighboring character.
+      isHovered: () => !!view.contentDOM.querySelector(`[data-chart-reference="${reference.from}"]:hover`),
+      create() {
+        const dom = document.createElement("div");
+        dom.className = INTERACTIVE_HOVER_TOOLTIP_CLASS;
+        dom.setAttribute("role", "tooltip");
+        dom.style.zIndex = "1000000";
+        dom.style.border = "none";
+        onTooltipActive?.(true);
+        const hide = showChartReference(editor, shapeId, reference.name, dom);
+        return {
+          dom,
+          offset: { x: 0, y: 8 },
+          destroy() {
+            hide?.();
+            onTooltipActive?.(false);
+          },
+        };
+      },
+    };
+  };
+}
 
 export function createSelectedAreaEditorExtensions(editor: Editor, shapeId: TLShapeId, areaNames: string[]) {
   return [
@@ -19,7 +60,7 @@ export function createSelectedAreaEditorExtensions(editor: Editor, shapeId: TLSh
             getSelectedAreaReferences(view.state.doc.toString(), areaNames).map(({ from, to }) =>
               Decoration.mark({
                 class: "cm-selected-area",
-                attributes: { title: "Ctrl/Cmd+click to go to the source chart" },
+                attributes: { "data-chart-reference": String(from) },
               }).range(from, to)
             )
           );

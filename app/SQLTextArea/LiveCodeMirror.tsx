@@ -19,7 +19,7 @@ import { createSqlAutocomplete } from "./sql-autocomplete";
 import { getColumnHoverSource } from "./on-column-hover";
 import { DuckDBDialect } from "./duckdb-dialect";
 import { getColumnTypeMutedColor } from "../util/column-colors";
-import { gracePeriodHoverTooltip } from "./grace-period-hover";
+import { createGracePeriodHoverTooltip } from "./grace-period-hover";
 import { EditorValidationIssue } from "./editor-validation";
 import {
   getSchemaHoverSource,
@@ -43,7 +43,11 @@ import { buildRemoteSQLFromDag, walkSQLDag } from "./walkSQLDag";
 import { createKnobEditorExtensions, getKnobHoverSource } from "./knob-editor";
 import { getKnobReferences } from "../Knob/knobReferences";
 import { useSelectedAreaNames } from "./selected-area-navigation";
-import { createSelectedAreaEditorExtensions } from "./selected-area-editor";
+import { createSelectedAreaEditorExtensions, getSelectedAreaHoverSource } from "./selected-area-editor";
+
+// Keep the tooltip state field and plugin stable when CodeMirror reconfigures
+// the SQL callbacks or schemas. Each editor supplies its own current sources.
+const sqlHoverTooltips = createGracePeriodHoverTooltip({ hoverTime: 0, hideDelay: 300 });
 
 const spatialMark = Decoration.mark({
   class: "cm-spatial-link",
@@ -637,22 +641,20 @@ export const LiveCodeMirror = ({
       ...(areaNames.length ? createSelectedAreaEditorExtensions(editor, shapeId, areaNames) : []),
       createKnobEditorExtensions(editor),
       createColumnHighlightPlugin(columnMapping, upstreamTableNames, tableNames), // Add column highlighting
-      gracePeriodHoverTooltip(
-        [
-          getErrorHoverSource(onTooltipActive), // Error takes precedence
-          getKnobHoverSource(editor, onTooltipActive),
-          getColumnHoverSource(
-            columnMapping,
-            tableNames,
-            upstreamTableNames,
-            onTooltipActive,
-            remoteSourceMap,
-            localTableLoaders
-          ),
-          getSchemaHoverSource(fullSchemaConfig, onTooltipActive, remoteSourceMap),
-        ],
-        { hoverTime: 0, hideDelay: 300 }
-      ),
+      sqlHoverTooltips([
+        getErrorHoverSource(onTooltipActive), // Error takes precedence
+        getSelectedAreaHoverSource(editor, shapeId, areaNames, onTooltipActive),
+        getKnobHoverSource(editor, onTooltipActive),
+        getColumnHoverSource(
+          columnMapping,
+          tableNames,
+          upstreamTableNames,
+          onTooltipActive,
+          remoteSourceMap,
+          localTableLoaders
+        ),
+        getSchemaHoverSource(fullSchemaConfig, onTooltipActive, remoteSourceMap),
+      ]),
       sqlLinter, // TODO tiny white border here, looks ugly but nbd
       errorLineGutterHighlighter,
       errorHoverPlugin(onTooltipActive), // Add our custom gutter error hover

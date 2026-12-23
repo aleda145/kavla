@@ -40,6 +40,7 @@ export const SeriesMarks = memo(function SeriesMarks({
   pixelRatio = 1,
   highlighted: selected,
   previewing = false,
+  solidSelection = false,
 }: {
   data: ChartData;
   colors: GroupColors;
@@ -50,11 +51,12 @@ export const SeriesMarks = memo(function SeriesMarks({
   pixelRatio?: number;
   highlighted: ReadonlySet<Mark> | null;
   previewing?: boolean;
+  solidSelection?: boolean;
 }) {
   const id = useId(),
     canvas = useRef<HTMLCanvasElement>(null);
   const bars = useMemo(() => barRectangles(data, geometry), [data, geometry]);
-  const tint = useMemo(() => selectionTint(colors), [colors]);
+  const tint = useMemo(() => selectionTint(solidSelection ? undefined : colors), [colors, solidSelection]);
   const barFills = useMemo(() => bars.map((bar) => groupColor(bar.mark.group, colors)), [bars, colors]);
   const runs = useMemo(() => {
     if (data.kind === "bar") return [];

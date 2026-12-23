@@ -1,8 +1,9 @@
 import { EditorView, Tooltip, showTooltip } from "@codemirror/view";
-import { StateField, StateEffect, Extension } from "@codemirror/state";
+import { Facet, StateField, StateEffect, Extension } from "@codemirror/state";
 import { ViewPlugin, ViewUpdate } from "@codemirror/view";
 
-export type HoverSource = (view: EditorView, pos: number, side: number) => Tooltip | null;
+type HoverTooltip = Tooltip & { isHovered?: () => boolean };
+export type HoverSource = (view: EditorView, pos: number, side: number) => HoverTooltip | null;
 export const INTERACTIVE_HOVER_TOOLTIP_CLASS = "kavla-interactive-hover-tooltip";
 
 /**
@@ -11,10 +12,10 @@ export const INTERACTIVE_HOVER_TOOLTIP_CLASS = "kavla-interactive-hover-tooltip"
  * their cursor across the gap into the tooltip without it instantly closing.
  * It accepts an array of sources to enforce priority (first matched source wins).
  */
-export function gracePeriodHoverTooltip(
-  sources: HoverSource[],
+export function createGracePeriodHoverTooltip(
   options: { hoverTime?: number; hideDelay?: number } = {}
-): Extension {
+): (sources: HoverSource[]) => Extension {
+  const hoverSources = Facet.define<HoverSource>();
   const hoverTime = options.hoverTime ?? 300;
   const hideDelay = options.hideDelay ?? 300;
 
@@ -39,7 +40,7 @@ export function gracePeriodHoverTooltip(
       hoverTimeout: NodeJS.Timeout | null = null;
       hideTimeout: NodeJS.Timeout | null = null;
       lastMouseEvent: MouseEvent | null = null;
-      activeTooltipObj: Tooltip | null = null;
+      activeTooltipObj: HoverTooltip | null = null;
 
       constructor(public view: EditorView) {
         // Tooltips may render outside view.dom, so pointer tracking must be global.
@@ -73,9 +74,11 @@ export function gracePeriodHoverTooltip(
 
       clearTooltip() {
         this.clearTimeouts();
+        if (this.activeTooltipObj?.isHovered?.()) return;
         if (this.activeTooltipObj) {
           this.activeTooltipObj = null;
           requestAnimationFrame(() => {
+            if (this.activeTooltipObj || !this.view.dom.isConnected) return;
             this.view.dispatch({ effects: setHoverTooltip.of(null) });
           });
         }
@@ -167,8 +170,8 @@ export function gracePeriodHoverTooltip(
           return;
         }
 
-        let newTooltipObj: Tooltip | null = null;
-        for (const source of sources) {
+        let newTooltipObj: HoverTooltip | null = null;
+        for (const source of this.view.state.facet(hoverSources)) {
           newTooltipObj = source(this.view, pos, 1);
           if (newTooltipObj) break;
         }
@@ -182,5 +185,5 @@ export function gracePeriodHoverTooltip(
     }
   );
 
-  return [hoverTooltipField, hoverPlugin];
+  return (sources) => [hoverTooltipField, hoverPlugin, ...sources.map((source) => hoverSources.of(source))];
 }

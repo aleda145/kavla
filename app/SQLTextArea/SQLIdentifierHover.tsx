@@ -1,4 +1,4 @@
-import { useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useEditor, useValue, type TLShapeId } from "tldraw";
 import { useData } from "../client/useLocalServer";
@@ -13,6 +13,7 @@ import { buildRemoteSQLFromDag, walkSQLDag } from "./walkSQLDag";
 import { usePopupPlacement } from "./usePopupPlacement";
 import { SQLPopupHoverContext, useExclusivePopup } from "./useExclusivePopup";
 import { describeKnob, findKnob } from "../Knob/knobReferences";
+import { showChartReference } from "./selected-area-navigation";
 
 export function SQLIdentifierHover({
   target,
@@ -21,7 +22,7 @@ export function SQLIdentifierHover({
   columns,
   children,
 }: {
-  target: SQLHighlightTarget;
+  target: SQLHighlightTarget | { kind: "chart"; tableName: string };
   ownerShapeId: TLShapeId;
   tableId?: TLShapeId;
   columns?: { name: string; type: string }[];
@@ -47,7 +48,11 @@ export function SQLIdentifierHover({
   };
   const closeSoon = () => {
     cancelClose();
-    timer.current = setTimeout(() => setAnchor(null), 600);
+    timer.current = setTimeout(() => {
+      // A blur or a leave from the portal can arrive after returning to the text.
+      if (anchor?.matches(":hover") || popup.current?.matches(":hover")) return;
+      setAnchor(null);
+    }, 600);
   };
 
   useEffect(() => () => clearTimeout(timer.current), []);
@@ -92,9 +97,16 @@ export function SQLIdentifierHover({
         open(event.currentTarget);
       }}
       onPointerLeave={closeSoon}
-      onPointerDown={(event) => event.stopPropagation()}
+      onPointerDown={(event) => {
+        // A normal click on a chart name still activates the canvas SQL editor.
+        if (target.kind !== "chart" || parentPopup) event.stopPropagation();
+      }}
       onClick={(event) => {
         event.stopPropagation();
+        if (target.kind === "chart" && (event.ctrlKey || event.metaKey)) {
+          setAnchor(null);
+          return;
+        }
         open(event.currentTarget);
       }}
       onFocus={(event) => {
@@ -125,7 +137,7 @@ export function SQLIdentifierHover({
                 ? `${target.column.name} column details`
                 : target.kind === "knob"
                   ? `{${target.name}} current value`
-                  : `${target.tableName} schema`
+                  : `${target.tableName} ${target.kind === "chart" ? "chart preview" : "schema"}`
             }
             tabIndex={0}
             onPointerEnter={() => {
@@ -162,7 +174,9 @@ export function SQLIdentifierHover({
               zIndex: 1000002,
             }}
           >
-            {target.kind === "knob" ? (
+            {target.kind === "chart" ? (
+              <ChartDetails queryId={ownerShapeId} name={target.tableName} />
+            ) : target.kind === "knob" ? (
               <KnobDetails name={target.name} />
             ) : target.kind === "column" ? (
               <ColumnDetails column={target.column} tableId={tableId} />
@@ -194,6 +208,13 @@ export function SQLIdentifierHover({
         )}
     </span>
   );
+}
+
+function ChartDetails({ queryId, name }: { queryId: TLShapeId; name: string }) {
+  const editor = useEditor();
+  const container = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => showChartReference(editor, queryId, name, container.current!), [editor, queryId, name]);
+  return <div ref={container} />;
 }
 
 function KnobDetails({ name }: { name: string }) {

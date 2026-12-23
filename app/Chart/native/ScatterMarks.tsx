@@ -25,6 +25,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   highlighted,
   mask,
   previewing = false,
+  solidSelection = false,
   width,
   height,
   renderer,
@@ -37,6 +38,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   highlighted: ReadonlySet<Mark> | null;
   mask?: Uint8Array;
   previewing?: boolean;
+  solidSelection?: boolean;
   width: number;
   height: number;
   renderer: "svg" | "canvas";
@@ -50,8 +52,11 @@ export const ScatterMarks = memo(function ScatterMarks({
   const clipPadding = point.radius + (plan.mode === "points" ? point.stroke / 2 : 0);
   const ratio = renderer === "canvas" ? canvasRatio(pixelRatio) : 1;
   const paint = useMemo(
-    () => (renderer === "canvas" ? createScatterPainter(marks, geometry, plan, maximum, colors, ratio) : null),
-    [renderer, marks, geometry, plan, maximum, colors, ratio]
+    () =>
+      renderer === "canvas"
+        ? createScatterPainter(marks, geometry, plan, maximum, colors, ratio, solidSelection)
+        : null,
+    [renderer, marks, geometry, plan, maximum, colors, ratio, solidSelection]
   );
   const last = useRef<{ canvas: HTMLCanvasElement; paint: typeof paint; mask: Uint8Array } | null>(null);
   useEffect(() => {
@@ -88,7 +93,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   );
   if (renderer === "canvas")
     return <canvas ref={canvas} style={{ position: "absolute", inset: 0, width, height, pointerEvents: "none" }} />;
-  const tint = selectionTint(colors);
+  const tint = selectionTint(solidSelection ? undefined : colors);
   return (
     <svg width={width} height={height} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
       <defs>
