@@ -50,7 +50,7 @@ export function prepareQueryResult(
   };
 }
 
-function savedQueryResult(editor: Editor, query: SQLTextAreaShape) {
+export function savedQueryResult(editor: Editor, query: SQLTextAreaShape) {
   const saved = query.meta.lastQueryResult;
   if (saved && typeof saved === "object" && "execution" in saved) {
     const execution = saved.execution;

@@ -2205,6 +2205,9 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
             <ChartSelect
               key={field}
               id={`${pickerId}-${field}`}
+              chart={shape}
+              source={source}
+              pickerOpen={pickerOpen}
               title={field === "color" ? "Color" : `${field.toUpperCase()}-Axis`}
               value={shape.props[field]}
               options={field === "color" ? [{ value: null, label: "None" }, ...options] : options}
