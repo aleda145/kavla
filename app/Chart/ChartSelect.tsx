@@ -90,10 +90,10 @@ export function ChartSelect<T extends string | null>({
   const unavailable = disabled || !options.length;
   const [hover, setHover] = useState<ColumnHover | null>(null);
   const popup = useRef<HTMLDivElement>(null);
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
-  const cancelTimer = () => clearTimeout(timer.current);
+  const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelClose = () => clearTimeout(closeTimer.current);
   const close = () => {
-    cancelTimer();
+    cancelClose();
     setHover(null);
   };
   const claimPopup = useExclusivePopup(!!hover, close, "identifier");
@@ -103,39 +103,34 @@ export function ChartSelect<T extends string | null>({
   const position = usePopupPlacement(anchor, popup, undefined, chartElement);
   useLayoutEffect(() => {
     setHover(null);
-    return () => clearTimeout(timer.current);
+    return () => clearTimeout(closeTimer.current);
   }, [pickerOpen, source?.revision, value]);
   useEffect(() => {
     if (!hover) return;
     const dismiss = (event: KeyboardEvent) => {
       if (event.key !== "Escape") return;
-      clearTimeout(timer.current);
+      clearTimeout(closeTimer.current);
       setHover(null);
     };
     document.addEventListener("keydown", dismiss, true);
     return () => document.removeEventListener("keydown", dismiss, true);
   }, [hover]);
 
-  const openSoon = (event: PointerEvent<HTMLButtonElement>, option?: ChartOption<T>) => {
+  const openPreview = (event: PointerEvent<HTMLButtonElement>, option?: ChartOption<T>) => {
     if (event.pointerType === "touch" || event.buttons) return;
     const button = event.currentTarget;
     const name = option?.value;
     const type = option?.type;
-    cancelTimer();
+    cancelClose();
     if (hover?.anchor === button) return;
     if (!source || name == null || !type) return close();
-    // Don't start a distribution query for every row the pointer crosses.
-    timer.current = setTimeout(() => {
-      if (button.isConnected && button.matches(":hover") && claimPopup(button)) {
-        setHover({ anchor: button, name, type });
-      }
-    }, 200);
+    if (claimPopup(button)) setHover({ anchor: button, name, type });
   };
   const closeSoon = () => {
-    cancelTimer();
-    timer.current = setTimeout(() => {
+    cancelClose();
+    closeTimer.current = setTimeout(() => {
       if (!anchor?.matches(":hover") && !popup.current?.matches(":hover")) setHover(null);
-    }, 350);
+    }, 200);
   };
   const preview =
     hover &&
@@ -156,7 +151,7 @@ export function ChartSelect<T extends string | null>({
           pointerEvents: "all",
           zIndex: 1000002,
         }}
-        onPointerEnter={cancelTimer}
+        onPointerEnter={cancelClose}
         onPointerLeave={closeSoon}
         onPointerDown={(event) => event.stopPropagation()}
         onClick={(event) => event.stopPropagation()}
@@ -173,7 +168,7 @@ export function ChartSelect<T extends string | null>({
       className={`kavla-chart__select-trigger ${typeColor(selected?.type)}`}
       aria-labelledby={`${id} ${id}-value`}
       title={selected?.type ? undefined : label}
-      onPointerEnter={(event) => !pickerOpen && openSoon(event, selected)}
+      onPointerEnter={(event) => !pickerOpen && openPreview(event, selected)}
       onPointerLeave={closeSoon}
       onPointerDown={close}
       disabled={unavailable}
@@ -196,7 +191,7 @@ export function ChartSelect<T extends string | null>({
                 <button
                   type="button"
                   className={`kavla-chart__select-option ${typeColor(option.type)}`}
-                  onPointerEnter={(event) => openSoon(event, option)}
+                  onPointerEnter={(event) => openPreview(event, option)}
                   onPointerLeave={closeSoon}
                   onClick={() => onSelect(option.value)}
                 >
