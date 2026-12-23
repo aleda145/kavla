@@ -2,6 +2,7 @@ import { useLayoutEffect, useState, type RefObject } from "react";
 import { useEditor, type TLShapeId } from "tldraw";
 
 type Rect = { left: number; top: number; right: number; bottom: number };
+const gap = 8;
 
 function overlap(a: Rect, b: Rect) {
   return (
@@ -18,7 +19,6 @@ export function findPopupPosition(
   viewport: { w: number; h: number },
   preferred?: Rect
 ) {
-  const gap = 8;
   const maxLeft = Math.max(gap, viewport.w - width - gap);
   const maxTop = Math.max(gap, viewport.h - height - gap);
   let best = { left: gap, top: gap };
@@ -100,7 +100,14 @@ export function usePopupPlacement(
       const viewport = { w: window.innerWidth, h: window.innerHeight };
       const screen = { left: 0, top: 0, right: viewport.w, bottom: viewport.h };
       const obstacles: Rect[] = [];
-      if (avoid) obstacles.push(avoid.getBoundingClientRect());
+      if (avoid) {
+        const bounds = avoid.getBoundingClientRect();
+        obstacles.push(bounds);
+        // Scrollable panels can fit above or below a wide obstacle even when fully expanded.
+        const fitsBeside = Math.max(bounds.left, viewport.w - bounds.right) >= element.offsetWidth + 2 * gap;
+        const room = fitsBeside ? viewport.h : Math.max(bounds.top, viewport.h - bounds.bottom);
+        element.style.setProperty("--popup-available-height", `${Math.max(0, room - 2 * gap)}px`);
+      }
       const owner = ownerShapeId && document.getElementById(ownerShapeId);
       const ownerBounds = owner?.getBoundingClientRect();
       // Only the current query's cards constrain placement; other shapes may be covered.

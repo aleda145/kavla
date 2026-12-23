@@ -21,7 +21,16 @@ export function pointStyle(count: number) {
       : { radius: 2, stroke: 0.75 };
 }
 
-const chartPalette = [defaultChartColor, "#ea580c", "#166534", "#3b82f6", "#eab308", "#b91c1c", "#00a99a", "#ec4899"];
+export const chartPalette = [
+  defaultChartColor,
+  "#ea580c",
+  "#166534",
+  "#3b82f6",
+  "#eab308",
+  "#b91c1c",
+  "#00a99a",
+  "#ec4899",
+];
 export type GroupColors = ReadonlyMap<ColorGroup, string>;
 
 // Blend once per group so overlapping marks and translucent density bins keep their original opacity.

@@ -633,20 +633,95 @@
   white-space: nowrap;
   text-overflow: ellipsis;
 }
-.kavla-chart__legend-item > input {
-  position: absolute;
-  inset: 0;
-  width: 100%;
-  height: 100%;
-  opacity: 0;
+button.kavla-chart__legend-item {
+  padding: 0;
+  border: none;
+  background: transparent;
+  font: inherit;
   cursor: pointer;
 }
-.kavla-chart__legend-item:has(input):hover {
+button.kavla-chart__legend-item:is(:hover, :focus-visible, [aria-expanded="true"]),
+.kavla-chart__color-menu button:is(:hover, :focus-visible, [aria-pressed="true"], [aria-expanded="true"]) {
   background: #e2e8f0;
+  outline: none;
 }
-.kavla-chart__legend-item:focus-within {
-  outline: 2px solid #2563eb;
-  outline-offset: -2px;
+.kavla-chart__color-menu {
+  --hues: #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00;
+  position: fixed;
+  z-index: 10000;
+  pointer-events: all;
+  box-sizing: border-box;
+  background: white;
+  border: 2px solid #000;
+  border-radius: 6px;
+  box-shadow: 4px 4px 0 #000;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 8px;
+  width: min(248px, calc(100vw - 16px));
+  max-height: min(calc(100dvh - 16px), max(160px, var(--popup-available-height, 100dvh)));
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: 10px;
+  color: #000;
+  font:
+    700 12px/1.3 Inter,
+    sans-serif;
+}
+.kavla-chart__color-menu button {
+  cursor: pointer;
+  border-radius: 3px;
+}
+.kavla-chart__color-wheel {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: radial-gradient(white 22%, transparent 65%), conic-gradient(var(--hues));
+  box-shadow: 0 0 0 1px #000;
+}
+.kavla-chart__color-gradient {
+  position: relative;
+  height: 120px;
+  background-image: linear-gradient(transparent, black), linear-gradient(to right, white, transparent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px #000;
+  cursor: crosshair;
+  touch-action: none;
+}
+.kavla-chart__color-gradient > span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px #000;
+}
+.kavla-chart__hue {
+  appearance: none;
+  width: 100%;
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(to right, var(--hues));
+  box-shadow: 0 0 0 1px #000;
+  cursor: pointer;
+  touch-action: none;
+}
+.kavla-chart__hue::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 18px;
+  border: 2px solid black;
+  border-radius: 3px;
+  background: white;
+}
+.kavla-chart__hue::-moz-range-thumb {
+  width: 6px;
+  height: 14px;
+  border: 2px solid black;
+  border-radius: 3px;
+  background: white;
 }
 .kavla-chart__legend i,
 .kavla-chart__swatch {

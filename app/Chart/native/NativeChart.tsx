@@ -49,6 +49,7 @@ import "../../Knob/knob.css";
 import "./native-scatter.css";
 import { barAggregationLabels, type ChartShape } from "../chart-shape-types";
 import { ChartSelect } from "../ChartSelect";
+import { LegendColorPicker } from "./LegendColorPicker";
 import { ActionButtonMenu, type ActionButtonOption } from "../../src/components/ActionButtonMenu";
 import { useTldrawScrollArea } from "../../DataSource/useTldrawScrollArea";
 import { TldrawScrollAreaIndicator } from "../../DataSource/TldrawScrollAreaIndicator";
@@ -741,7 +742,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     () => !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(shape.id),
     [editor, shape.id]
   );
-  function changeGroupColor(group: ColorGroup, color: string) {
+  function changeGroupColor(group: ColorGroup, color: string | null) {
     const current = editor.getShape<ChartShape>(shape.id);
     if (
       !current ||
@@ -751,14 +752,19 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       editor.isShapeOrAncestorLocked(shape.id)
     )
       return;
-    const overrides = readGroupColorOverrides(current.meta.nativeGroupColors);
+    const overrides = { ...readGroupColorOverrides(current.meta.nativeGroupColors) };
+    const key = groupColorKey(colorColumn, group);
+    if (color === null) {
+      if (!(key in overrides)) return;
+      delete overrides[key];
+    } else {
+      if (overrides[key] === color) return;
+      overrides[key] = color;
+    }
     editor.updateShape<ChartShape>({
       id: current.id,
       type: current.type,
-      meta: {
-        ...current.meta,
-        nativeGroupColors: { ...overrides, [groupColorKey(colorColumn, group)]: color },
-      },
+      meta: { nativeGroupColors: overrides },
     });
   }
   const autoIncludesZero =
@@ -2094,6 +2100,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
               </div>
               {!compact && colorColumn && (
                 <ChartColorLegend
+                  key={colorColumn}
                   column={colorColumn}
                   colors={colors}
                   onColorChange={canEditChart ? changeGroupColor : undefined}
@@ -2362,7 +2369,7 @@ function ChartColorLegend({
 }: {
   column: string;
   colors: GroupColors;
-  onColorChange?: (group: ColorGroup, color: string) => void;
+  onColorChange?: (group: ColorGroup, color: string | null) => void;
 }) {
   const scrollArea = useTldrawScrollArea({ horizontalWheel: true });
   const scrollbarPointer = useRef<number | null>(null);
@@ -2391,27 +2398,14 @@ function ChartColorLegend({
     >
       <TldrawScrollAreaIndicator indicator={scrollArea.indicator} />
       <div className="kavla-chart__legend-values">
-        {[...colors].map(([group, color]) => {
-          const label = groupLabel(group);
-          return (
-            <span className="kavla-chart__legend-item" key={JSON.stringify(group) ?? "other"} title={label}>
-              <i style={{ background: color }} />
-              <span className="kavla-chart__legend-label">{label}</span>
-              {onColorChange && (
-                <input
-                  type="color"
-                  aria-label={`Change color for ${label}`}
-                  value={color}
-                  onChange={(event) => onColorChange(group, event.currentTarget.value)}
-                  onPointerDown={(event) => event.stopPropagation()}
-                  onClick={(event) => event.stopPropagation()}
-                  onDoubleClick={(event) => event.stopPropagation()}
-                  onKeyDown={(event) => event.stopPropagation()}
-                />
-              )}
-            </span>
-          );
-        })}
+        {[...colors].map(([group, color]) => (
+          <LegendColorPicker
+            key={JSON.stringify(group) ?? "other"}
+            label={groupLabel(group)}
+            color={color}
+            onChange={onColorChange && ((next) => onColorChange(group, next))}
+          />
+        ))}
       </div>
     </div>
   );
