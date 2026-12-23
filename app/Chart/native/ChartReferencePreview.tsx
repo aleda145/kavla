@@ -1,4 +1,5 @@
 import { memo, useMemo } from "react";
+import { ArrowUpRight } from "lucide-react";
 import type { ChartRowsRelation } from "../../SQLTextArea/selected-area";
 import { chartReferenceSize } from "../../SQLTextArea/selected-area-navigation";
 import type { GroupColors } from "./appearance";
@@ -16,6 +17,7 @@ export const ChartReferencePreview = memo(function ChartReferencePreview({
   selections,
   colors,
   message,
+  onGoTo,
 }: {
   name: string;
   relation: ChartRowsRelation;
@@ -23,10 +25,11 @@ export const ChartReferencePreview = memo(function ChartReferencePreview({
   selections: ChartSelection[];
   colors: GroupColors;
   message: string | null;
+  onGoTo: () => void;
 }) {
   const size = chartReferenceSize();
   const width = size.width - 4;
-  const height = size.height - 4 - 26 - 24; // Border, title and navigation hint.
+  const height = size.height - 4 - 40; // Border and header.
   // Clustered SQL returns every row, but only rows inside named drawings
   // have a cluster. Keep the unassigned rows in the chart's original colors.
   const key =
@@ -60,8 +63,25 @@ export const ChartReferencePreview = memo(function ChartReferencePreview({
       className="overflow-hidden rounded-md border-2 border-black bg-white text-xs text-black"
       style={{ ...size, fontFamily: "Inter, sans-serif", pointerEvents: "none" }}
     >
-      <div className="h-[26px] truncate border-b-2 border-black bg-pink-100 px-2 py-1 font-extrabold uppercase">
-        {name}
+      <div className="flex h-10 items-center justify-between gap-2 border-b-2 border-black bg-pink-100 px-2">
+        <strong className="truncate font-extrabold uppercase">{name}</strong>
+        <button
+          type="button"
+          className="kavla-scatter__button pointer-events-auto"
+          aria-label={`Go to ${name}`}
+          onPointerDown={(event) => {
+            // Keep the SQL editor mounted until the click reaches the button.
+            event.preventDefault();
+            event.stopPropagation();
+          }}
+          onClick={(event) => {
+            event.stopPropagation();
+            onGoTo();
+          }}
+        >
+          <span className="kavla-control-label">Go to</span>
+          <ArrowUpRight size={14} aria-hidden />
+        </button>
       </div>
       <div style={{ position: "relative", height }}>
         {message || !data || !marks ? (
@@ -88,7 +108,6 @@ export const ChartReferencePreview = memo(function ChartReferencePreview({
           </>
         )}
       </div>
-      <div className="h-6 truncate px-2 py-1 text-[11px] font-semibold">Ctrl/Cmd+click to go to the source chart</div>
     </div>
   );
 });

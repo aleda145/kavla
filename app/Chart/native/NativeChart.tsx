@@ -1822,6 +1822,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           <ChartReferencePreview
             name={shape.props.name}
             relation={chartReference.relation}
+            onGoTo={chartReference.onGoTo}
             data={currentPlot}
             selections={projected}
             colors={colors}

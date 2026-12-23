@@ -10,7 +10,7 @@ export function getSelectedAreaHoverSource(
   areaNames: string[],
   onTooltipActive?: (active: boolean) => void
 ): HoverSource {
-  return (view, pos, side) => {
+  return (view, pos, side, dismiss) => {
     if (!areaNames.length) return null;
     const reference = getSelectedAreaReferences(view.state.doc.toString(), areaNames).find(
       ({ from, to }) => (pos > from || (pos === from && side > 0)) && (pos < to || (pos === to && side < 0))
@@ -26,11 +26,12 @@ export function getSelectedAreaHoverSource(
       create() {
         const dom = document.createElement("div");
         dom.className = INTERACTIVE_HOVER_TOOLTIP_CLASS;
-        dom.setAttribute("role", "tooltip");
+        dom.setAttribute("role", "dialog");
+        dom.setAttribute("aria-label", `${reference.name} chart preview`);
         dom.style.zIndex = "1000000";
         dom.style.border = "none";
         onTooltipActive?.(true);
-        const hide = showChartReference(editor, shapeId, reference.name, dom);
+        const hide = showChartReference(editor, shapeId, reference.name, dom, dismiss);
         return {
           dom,
           offset: { x: 0, y: 8 },
