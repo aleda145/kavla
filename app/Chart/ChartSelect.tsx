@@ -98,8 +98,9 @@ export function ChartSelect<T extends string | null>({
   };
   const claimPopup = useExclusivePopup(!!hover, close, "identifier");
   const anchor = hover?.anchor ?? null;
-  const avoid = anchor?.closest(".kavla-chart__select-menu, .kavla-chart__axis-bar");
-  const position = usePopupPlacement(anchor, popup, pickerOpen ? undefined : chart.id, avoid);
+  // Dropdown rows are portaled outside the chart, so resolve the shape by ID.
+  const chartElement = anchor && document.getElementById(chart.id);
+  const position = usePopupPlacement(anchor, popup, undefined, chartElement);
   useLayoutEffect(() => {
     setHover(null);
     return () => clearTimeout(timer.current);
@@ -149,8 +150,9 @@ export function ChartSelect<T extends string | null>({
           position: "fixed",
           ...position,
           maxWidth: "calc(100vw - 16px)",
-          maxHeight: "min(350px, calc(100vh - 16px))",
+          maxHeight: "min(350px, calc(100dvh - 16px), var(--popup-available-height, 350px))",
           overflow: "auto",
+          overscrollBehavior: "contain",
           pointerEvents: "all",
           zIndex: 1000002,
         }}
