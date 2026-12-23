@@ -6,6 +6,7 @@ import { DuckDBDialect } from "./duckdb-dialect";
 import { useEditor, useValue, type TLShapeId } from "tldraw";
 import { getSelectedAreaReferences } from "./selected-area";
 import { navigateToSelectedArea, useSelectedAreaNames } from "./selected-area-navigation";
+import { SQLIdentifierHover } from "./SQLIdentifierHover";
 import { describeKnob, findKnob, getKnobReferences, navigateToKnob } from "../Knob/knobReferences";
 import {
   createSqlNameLookup,
@@ -61,7 +62,7 @@ export const StaticSQLHighlighter = memo(
       const mentionedTables = findMentionedTables(contextSql ?? sql, tableNames);
       const upstreamTables = new Set(upstreamTableNames ?? []);
       const tree = parser.parse(sql);
-      let tokens: { from: number; to: number; classes?: string; knobName?: string; selectedArea?: boolean }[] = [];
+      let tokens: { from: number; to: number; classes?: string; knobName?: string; selectedArea?: string }[] = [];
       let pos = 0;
 
       highlightTree(tree, defaultHighlightStyle, (from, to, classes) => {
@@ -95,7 +96,7 @@ export const StaticSQLHighlighter = memo(
               ...(token.to > reference.to ? [{ ...token, from: reference.to }] : []),
             ];
           });
-          tokens.push({ from: reference.from, to: reference.to, selectedArea: true });
+          tokens.push({ from: reference.from, to: reference.to, selectedArea: reference.name });
         }
       tokens.sort((a, b) => a.from - b.from);
 
@@ -134,26 +135,30 @@ export const StaticSQLHighlighter = memo(
 
             if (token.selectedArea && shapeId) {
               lineNodes.push(
-                <span
+                <SQLIdentifierHover
                   key={intersectionStart}
-                  title="Ctrl/Cmd+click to go to the source chart"
-                  style={{
-                    fontFamily: "monospace",
-                    backgroundColor: "#fce7f3",
-                    color: "#831843",
-                    borderBottom: "2px solid #db2777",
-                    borderRadius: 3,
-                    cursor: "pointer",
-                  }}
-                  onMouseDown={(event) => {
-                    if (!event.ctrlKey && !event.metaKey) return;
-                    event.preventDefault();
-                    event.stopPropagation();
-                    navigateToSelectedArea(editor, shapeId);
-                  }}
+                  target={{ kind: "chart", tableName: token.selectedArea }}
+                  ownerShapeId={shapeId}
                 >
-                  {textPart}
-                </span>
+                  <span
+                    style={{
+                      fontFamily: "monospace",
+                      backgroundColor: "#fce7f3",
+                      color: "#831843",
+                      borderBottom: "2px solid #db2777",
+                      borderRadius: 3,
+                      cursor: "pointer",
+                    }}
+                    onMouseDown={(event) => {
+                      if (!event.ctrlKey && !event.metaKey) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      navigateToSelectedArea(editor, shapeId);
+                    }}
+                  >
+                    {textPart}
+                  </span>
+                </SQLIdentifierHover>
               );
             } else if (token.knobName !== undefined) {
               lineNodes.push(

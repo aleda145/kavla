@@ -33,10 +33,11 @@ export function createScatterPainter(
   plan: ScatterPlan,
   maximum: number,
   colors: GroupColors | undefined,
-  dpr: number
+  dpr: number,
+  solidSelection = false
 ): ScatterPainter {
   const { plot } = geometry;
-  const tint = selectionTint(colors);
+  const tint = selectionTint(solidSelection ? undefined : colors);
   const point = pointStyle(marks.length);
   const padding = point.radius + (plan.mode === "points" ? point.stroke / 2 : 0);
   function clipPlot(ctx: ScatterContext) {

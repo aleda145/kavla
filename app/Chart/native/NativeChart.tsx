@@ -137,6 +137,8 @@ import {
   type LinkedPlot,
 } from "./source";
 import { areaOnPlot, chartAreaValue, readChartSelections, setChartArea, setChartPreview } from "./chart-selection";
+import { useChartReference } from "../../SQLTextArea/selected-area-navigation";
+import { ChartReferencePreview } from "./ChartReferencePreview";
 import { ScatterAxes } from "./ScatterAxes";
 import { matchesScatterBins, rememberScatterMembership, scatterCountPlan, scatterEnclosure } from "./scatter-enclosure";
 import type { DragCommit, DragFrame } from "./viz-drag";
@@ -244,6 +246,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const data = useData();
   const { addToast } = useToasts();
   const visible = useValue("native scatter visible", () => !editor.getCulledShapes().has(shape.id), [editor, shape.id]);
+  const chartReference = useChartReference(editor, shape.id);
+  const plotVisible = visible || Boolean(chartReference);
   const sourceState = useValue(
     "native scatter source",
     () => {
@@ -578,7 +582,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   );
   // A stopped plot stays stopped across viewport changes until its inputs change or the user retries.
   useEffect(() => setPlotStatus(null), [loadPlot]);
-  const pendingPlot = useChartRequest((visible || needsLinkedPlot) && !plotCancelled, loadPlot);
+  const pendingPlot = useChartRequest((plotVisible || needsLinkedPlot) && !plotCancelled, loadPlot);
   function cancelPlot() {
     if (!pendingPlot.current) return;
     pendingPlot.current.controller.abort();
@@ -659,7 +663,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     [fullPlot, target, needsDetail, refined, resizing, plotReady, viz, queryWidth, queryHeight]
   );
   useEffect(() => setRefiningSince(null), [refinePlot]);
-  const pendingRefinement = useChartRequest(visible, refinePlot);
+  const pendingRefinement = useChartRequest(plotVisible, refinePlot);
   useEffect(() => {
     if (!zoomed || !refined) setDetail(null);
   }, [zoomed, refined]);
@@ -1813,6 +1817,23 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         pointerEvents: "all",
       }}
     >
+      {chartReference &&
+        createPortal(
+          <ChartReferencePreview
+            name={shape.props.name}
+            relation={chartReference.relation}
+            data={currentPlot}
+            selections={projected}
+            colors={colors}
+            message={
+              failure?.message ??
+              saved.error ??
+              plotMessage ??
+              (plotCancelled ? "Plot cancelled" : !hasAxes ? "Choose axes on the source chart." : null)
+            }
+          />,
+          chartReference.container
+        )}
       <div className="kavla-scatter__header" style={{ height: headerHeight }}>
         <strong className="kavla-scatter__title" title={shape.props.name}>
           {shape.props.name}

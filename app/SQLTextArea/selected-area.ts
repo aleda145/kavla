@@ -57,12 +57,14 @@ function tokenName(token: ReturnType<typeof tokenizeSQL>[number]) {
 
 export function getSelectedAreaReferences(sql: string, names: string[]) {
   const tokens = tokenizeSQL(sql).filter((token) => token.kind !== "ignored");
-  return tokens.filter(
-    (token, index) =>
-      (token.kind === "code" || token.kind === "identifier") &&
-      names.includes(tokenName(token)) &&
-      tokens[index - 1]?.text !== "."
-  );
+  return tokens
+    .filter(
+      (token, index) =>
+        (token.kind === "code" || token.kind === "identifier") &&
+        names.includes(tokenName(token)) &&
+        tokens[index - 1]?.text !== "."
+    )
+    .map((token) => ({ ...token, name: tokenName(token) }));
 }
 
 export function selectedAreaChartId(query?: SQLTextAreaShape): TLShapeId | undefined {

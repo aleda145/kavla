@@ -1,6 +1,53 @@
-import { useComputed, useValue, type Editor, type TLShapeId } from "tldraw";
+import { atom, useComputed, useValue, type Editor, type TLShapeId } from "tldraw";
 import type { SQLTextAreaShape } from "./sql-text-area-types";
-import { getSelectedAreaSource } from "./selected-area";
+import { getSelectedAreaSource, type ChartRowsRelation } from "./selected-area";
+
+// The SQL view owns the tooltip. The source chart renders into it so the
+// preview shares its plot, zoom and colors without a second chart session.
+const chartHover = atom<{
+  editor: Editor;
+  chartId: TLShapeId;
+  relation: ChartRowsRelation;
+  container: HTMLElement;
+} | null>("SQL chart hover", null);
+
+export function chartReferenceSize() {
+  return { width: Math.min(328, window.innerWidth - 16), height: 250 };
+}
+
+export function showChartReference(editor: Editor, queryId: TLShapeId, name: string, container: HTMLElement) {
+  const query = editor.getShape<SQLTextAreaShape>(queryId);
+  const area = query && getSelectedAreaSource(editor, query.props.text, query);
+  const relation = area?.bindings.find((row) => row.name.toLowerCase() === name);
+  if (!area?.chart || !relation) {
+    container.textContent = "Source chart unavailable";
+    return () => {
+      container.textContent = "";
+    };
+  }
+  // Both SQL views measure the host before the chart portal has mounted.
+  const { width, height } = chartReferenceSize();
+  container.style.width = `${width}px`;
+  container.style.minHeight = `${height}px`;
+  const hover = { editor, chartId: area.chart.id, relation, container };
+  chartHover.set(hover);
+  return () => {
+    if (chartHover.get() === hover) chartHover.set(null);
+    container.style.width = "";
+    container.style.minHeight = "";
+  };
+}
+
+export function useChartReference(editor: Editor, chartId: TLShapeId) {
+  return useValue(
+    "SQL reference to this chart",
+    () => {
+      const hover = chartHover.get();
+      return hover?.editor === editor && hover.chartId === chartId ? hover : null;
+    },
+    [editor, chartId]
+  );
+}
 
 export function useSelectedAreaNames(editor: Editor, queryId?: TLShapeId) {
   const names = useComputed<string[]>(
