@@ -17,7 +17,8 @@ export function findPopupPosition(
   height: number,
   obstacles: Rect[],
   viewport: { w: number; h: number },
-  preferred?: Rect
+  preferred?: Rect,
+  avoid?: Rect
 ) {
   const maxLeft = Math.max(gap, viewport.w - width - gap);
   const maxTop = Math.max(gap, viewport.h - height - gap);
@@ -25,10 +26,14 @@ export function findPopupPosition(
   let bestOverlap = Infinity;
   let bestDistance = Infinity;
   let bestInside = false;
+  let bestClear = false;
   const evaluate = (x: number, y: number) => {
     const left = Math.max(gap, Math.min(x, maxLeft));
     const top = Math.max(gap, Math.min(y, maxTop));
     const rect = { left, top, right: left + width, bottom: top + height };
+    // Keep the chart clear even when a menu or pinned panel competes for space.
+    const clear = !avoid || overlap(rect, avoid) === 0;
+    if (bestClear && !clear) return;
     const inside = Boolean(
       preferred &&
       left >= preferred.left + gap &&
@@ -42,6 +47,7 @@ export function findPopupPosition(
     const dy = Math.max(0, anchor.top - rect.bottom, rect.top - anchor.bottom);
     const distance = dx * dx + dy * dy + 0.01 * ((left - anchor.left) ** 2 + (top - anchor.top) ** 2);
     if (
+      (clear && !bestClear) ||
       covered < bestOverlap ||
       (covered === bestOverlap && ((inside && !bestInside) || (inside === bestInside && distance < bestDistance)))
     ) {
@@ -49,6 +55,7 @@ export function findPopupPosition(
       bestOverlap = covered;
       bestDistance = distance;
       bestInside = inside;
+      bestClear = clear;
     }
   };
   const consider = (x: number, y: number) => {
@@ -94,14 +101,15 @@ export function usePopupPlacement(
   useLayoutEffect(() => {
     const element = popup.current;
     if (!anchor || !element) return;
+    const parentPopup = anchor.closest<HTMLElement>('[data-sql-popup], [role="menu"]');
     let frame = 0;
     const place = () => {
       if (!anchor.isConnected) return;
       const viewport = { w: window.innerWidth, h: window.innerHeight };
       const screen = { left: 0, top: 0, right: viewport.w, bottom: viewport.h };
       const obstacles: Rect[] = [];
-      if (avoid) {
-        const bounds = avoid.getBoundingClientRect();
+      const bounds = avoid?.getBoundingClientRect();
+      if (bounds) {
         obstacles.push(bounds);
         // Scrollable panels can fit above or below a wide obstacle even when fully expanded.
         const fitsBeside = Math.max(bounds.left, viewport.w - bounds.right) >= element.offsetWidth + 2 * gap;
@@ -119,7 +127,6 @@ export function usePopupPlacement(
       for (const pinned of document.querySelectorAll<HTMLElement>("[data-sql-popup-pinned]")) {
         if (pinned !== element) obstacles.push(pinned.getBoundingClientRect());
       }
-      const parentPopup = anchor.closest<HTMLElement>("[data-sql-popup]");
       if (parentPopup && parentPopup !== element && !parentPopup.hasAttribute("data-sql-popup-pinned")) {
         obstacles.push(parentPopup.getBoundingClientRect());
       }
@@ -130,7 +137,8 @@ export function usePopupPlacement(
         rect.height,
         obstacles,
         viewport,
-        ownerBounds
+        ownerBounds,
+        bounds
       );
       setPosition((previous) => (previous.left === next.left && previous.top === next.top ? previous : next));
     };
@@ -142,6 +150,7 @@ export function usePopupPlacement(
     const observer = new ResizeObserver(schedule);
     observer.observe(element);
     if (avoid) observer.observe(avoid);
+    if (parentPopup) observer.observe(parentPopup);
     const unsubscribe = editor.store.listen(schedule);
     window.addEventListener("resize", schedule);
     window.addEventListener("scroll", schedule, true);
