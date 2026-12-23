@@ -85,7 +85,8 @@ export function findPopupPosition(
 export function usePopupPlacement(
   anchor: HTMLElement | null,
   popup: RefObject<HTMLDivElement | null>,
-  ownerShapeId: TLShapeId
+  ownerShapeId?: TLShapeId,
+  avoid?: Element | null
 ) {
   const editor = useEditor();
   const [position, setPosition] = useState({ left: 0, top: 0 });
@@ -99,7 +100,8 @@ export function usePopupPlacement(
       const viewport = { w: window.innerWidth, h: window.innerHeight };
       const screen = { left: 0, top: 0, right: viewport.w, bottom: viewport.h };
       const obstacles: Rect[] = [];
-      const owner = document.getElementById(ownerShapeId);
+      if (avoid) obstacles.push(avoid.getBoundingClientRect());
+      const owner = ownerShapeId && document.getElementById(ownerShapeId);
       const ownerBounds = owner?.getBoundingClientRect();
       // Only the current query's cards constrain placement; other shapes may be covered.
       for (const card of owner?.querySelectorAll<HTMLElement>("[data-sql-biz-card]") ?? []) {
@@ -132,6 +134,7 @@ export function usePopupPlacement(
     place();
     const observer = new ResizeObserver(schedule);
     observer.observe(element);
+    if (avoid) observer.observe(avoid);
     const unsubscribe = editor.store.listen(schedule);
     window.addEventListener("resize", schedule);
     window.addEventListener("scroll", schedule, true);
@@ -142,7 +145,7 @@ export function usePopupPlacement(
       window.removeEventListener("resize", schedule);
       window.removeEventListener("scroll", schedule, true);
     };
-  }, [anchor, popup, editor, ownerShapeId]);
+  }, [anchor, popup, editor, ownerShapeId, avoid]);
 
   return position;
 }

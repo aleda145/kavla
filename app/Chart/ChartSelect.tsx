@@ -1,17 +1,72 @@
 import { Check, ChevronDown } from "lucide-react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { createPortal } from "react-dom";
 import {
   TldrawUiDropdownMenuContent,
   TldrawUiDropdownMenuItem,
   TldrawUiDropdownMenuRoot,
   TldrawUiDropdownMenuTrigger,
+  useEditor,
 } from "tldraw";
+import { useData } from "../client/useLocalServer";
+import { ColumnHoverTooltip } from "../SQLTextArea/ColumnHoverTooltip";
+import type { RemoteSourceInfo } from "../SQLTextArea/remote-column-stats";
+import { savedQueryResult } from "../SQLTextArea/restoreRemoteQueryView";
+import type { SQLTextAreaShape } from "../SQLTextArea/sql-text-area-types";
+import { useExclusivePopup } from "../SQLTextArea/useExclusivePopup";
+import { usePopupPlacement } from "../SQLTextArea/usePopupPlacement";
 import { getColumnTypeColor } from "../util/column-colors";
+import type { ChartShape } from "./chart-shape-types";
+import { chartRowLimit, type scatterSource } from "./native/source";
 
 type ChartOption<T> = { value: T; label: string; type?: string; menuLabel?: string };
+type ChartSource = NonNullable<ReturnType<typeof scatterSource>>;
+type ColumnHover = { anchor: HTMLButtonElement; name: string; type: string };
 const typeColor = (type?: string) => (type && getColumnTypeColor(type)) || "bg-white";
+
+function ChartColumnDetails({
+  source,
+  limit,
+  column,
+}: {
+  source: ChartSource;
+  limit: number | null;
+  column: ColumnHover;
+}) {
+  const editor = useEditor();
+  const { runRemoteQuery, cancelRemoteQuery } = useData();
+  const result = useMemo<RemoteSourceInfo | { error: string }>(() => {
+    try {
+      const query = editor.getShape<SQLTextAreaShape>(source.id);
+      if (!query) throw new Error("The source query no longer exists.");
+      // Use the last run, including its execution engine, even if the SQL editor has a draft.
+      const { execution, hasBigQuery } = savedQueryResult(editor, query);
+      const sql = execution.sql.replace(/;+\s*$/, "");
+      return {
+        // A federated BigQuery analysis must not inherit auto-run from uploaded files.
+        sourceName: execution.sourceName ?? (hasBigQuery ? `query:${source.id}` : "uploaded_files"),
+        sourceType: execution.sourceNative ? execution.sourceType : "duckdb",
+        fullTableRef: `chart:${source.revision}`,
+        tableSql: limit === null ? `${sql}\n` : `SELECT * FROM (\n${sql}\n) AS chart_source${chartRowLimit(limit)}`,
+        runRemoteQuery: (payload) =>
+          runRemoteQuery({ ...payload, sourceName: execution.sourceName, sourceNative: execution.sourceNative }),
+        cancelRemoteQuery,
+      };
+    } catch (error) {
+      return { error: error instanceof Error ? error.message : String(error) };
+    }
+  }, [editor, source, limit, runRemoteQuery, cancelRemoteQuery]);
+  if ("error" in result) return <div className="w-[280px] border-2 border-black bg-white p-2">{result.error}</div>;
+  return (
+    <ColumnHoverTooltip columnName={column.name} type={column.type} tableName={source.name} remoteSource={result} />
+  );
+}
 
 export function ChartSelect<T extends string | null>({
   id,
+  chart,
+  source,
+  pickerOpen,
   title,
   value,
   options,
@@ -20,6 +75,9 @@ export function ChartSelect<T extends string | null>({
   disabled = false,
 }: {
   id: string;
+  chart: ChartShape;
+  source: ChartSource | null | undefined;
+  pickerOpen: boolean;
   title: string;
   value: T;
   options: ChartOption<T>[];
@@ -30,12 +88,92 @@ export function ChartSelect<T extends string | null>({
   const selected = options.find((option) => option.value === value);
   const label = selected?.label ?? (value === null ? placeholder : disabled ? value : `${value} (unavailable)`);
   const unavailable = disabled || !options.length;
+  const [hover, setHover] = useState<ColumnHover | null>(null);
+  const popup = useRef<HTMLDivElement>(null);
+  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const cancelTimer = () => clearTimeout(timer.current);
+  const close = () => {
+    cancelTimer();
+    setHover(null);
+  };
+  const claimPopup = useExclusivePopup(!!hover, close, "identifier");
+  const anchor = hover?.anchor ?? null;
+  const avoid = anchor?.closest(".kavla-chart__select-menu, .kavla-chart__axis-bar");
+  const position = usePopupPlacement(anchor, popup, pickerOpen ? undefined : chart.id, avoid);
+  useLayoutEffect(() => {
+    setHover(null);
+    return () => clearTimeout(timer.current);
+  }, [pickerOpen, source?.revision, value]);
+  useEffect(() => {
+    if (!hover) return;
+    const dismiss = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      clearTimeout(timer.current);
+      setHover(null);
+    };
+    document.addEventListener("keydown", dismiss, true);
+    return () => document.removeEventListener("keydown", dismiss, true);
+  }, [hover]);
+
+  const openSoon = (event: PointerEvent<HTMLButtonElement>, option?: ChartOption<T>) => {
+    if (event.pointerType === "touch" || event.buttons) return;
+    const button = event.currentTarget;
+    const name = option?.value;
+    const type = option?.type;
+    cancelTimer();
+    if (hover?.anchor === button) return;
+    if (!source || name == null || !type) return close();
+    // Don't start a distribution query for every row the pointer crosses.
+    timer.current = setTimeout(() => {
+      if (button.isConnected && button.matches(":hover") && claimPopup(button)) {
+        setHover({ anchor: button, name, type });
+      }
+    }, 200);
+  };
+  const closeSoon = () => {
+    cancelTimer();
+    timer.current = setTimeout(() => {
+      if (!anchor?.matches(":hover") && !popup.current?.matches(":hover")) setHover(null);
+    }, 350);
+  };
+  const preview =
+    hover &&
+    source &&
+    createPortal(
+      <div
+        ref={popup}
+        role="dialog"
+        aria-label={`${hover.name} column details`}
+        className="text-xs font-normal text-black"
+        style={{
+          position: "fixed",
+          ...position,
+          maxWidth: "calc(100vw - 16px)",
+          maxHeight: "min(350px, calc(100vh - 16px))",
+          overflow: "auto",
+          pointerEvents: "all",
+          zIndex: 1000002,
+        }}
+        onPointerEnter={cancelTimer}
+        onPointerLeave={closeSoon}
+        onPointerDown={(event) => event.stopPropagation()}
+        onClick={(event) => event.stopPropagation()}
+        onWheel={(event) => event.stopPropagation()}
+        onKeyDown={(event) => event.stopPropagation()}
+      >
+        <ChartColumnDetails key={hover.name} source={source} limit={chart.props.limit} column={hover} />
+      </div>,
+      document.body
+    );
   const trigger = (
     <button
       type="button"
       className={`kavla-chart__select-trigger ${typeColor(selected?.type)}`}
       aria-labelledby={`${id} ${id}-value`}
-      title={selected?.type ? `${label} (${selected.type})` : label}
+      title={selected?.type ? undefined : label}
+      onPointerEnter={(event) => !pickerOpen && openSoon(event, selected)}
+      onPointerLeave={closeSoon}
+      onPointerDown={close}
       disabled={unavailable}
     >
       <span id={`${id}-value`}>{label}</span>
@@ -56,7 +194,8 @@ export function ChartSelect<T extends string | null>({
                 <button
                   type="button"
                   className={`kavla-chart__select-option ${typeColor(option.type)}`}
-                  title={option.type ? `${option.menuLabel ?? option.label} (${option.type})` : option.label}
+                  onPointerEnter={(event) => openSoon(event, option)}
+                  onPointerLeave={closeSoon}
                   onClick={() => onSelect(option.value)}
                 >
                   <span>{option.menuLabel ?? option.label}</span>
@@ -64,9 +203,11 @@ export function ChartSelect<T extends string | null>({
                 </button>
               </TldrawUiDropdownMenuItem>
             ))}
+            {pickerOpen && preview}
           </TldrawUiDropdownMenuContent>
         </TldrawUiDropdownMenuRoot>
       )}
+      {!pickerOpen && preview}
     </div>
   );
 }

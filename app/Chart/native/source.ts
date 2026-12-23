@@ -126,6 +126,10 @@ export function chartSourceRevision(query: SQLTextAreaShape, limit: number | nul
   return JSON.stringify([query.id, query.props.lastRunStats, query.meta.nativeQueryRevision, limit]);
 }
 
+export function chartRowLimit(limit: number | null) {
+  return limit === null ? "" : ` LIMIT ${Math.max(1, Math.floor(limit))}`;
+}
+
 export function scatterSource(editor: Editor, chart: ChartShape) {
   const { sourceShapeId } = chart.props;
   if (!sourceShapeId) throw new Error("This chart has no source. Connect a SQL query.");
@@ -144,11 +148,10 @@ export function scatterSource(editor: Editor, chart: ChartShape) {
   const resultId = query.id.replaceAll("'", "''");
   const resultSQL = `SELECT * FROM query_table('_kavla_result_' || substr(sha256('${resultId}'), 1, 32))`;
   const limit = chart.props.limit;
-  const rowLimit = limit === null ? "" : ` LIMIT ${Math.max(1, Math.floor(limit))}`;
   return {
     id: query.id,
     name,
-    sql: resultSQL + rowLimit,
+    sql: resultSQL + chartRowLimit(limit),
     rowCount: lastRunStats.rowCount,
     revision: chartSourceRevision(query, limit),
     schema: query.props.outputSchema ?? [],
