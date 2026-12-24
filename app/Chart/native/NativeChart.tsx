@@ -17,6 +17,7 @@ import {
   ArrowDown,
   ArrowLeft,
   ArrowRight,
+  ArrowLeftRight,
   ArrowUpLeft,
   ArrowDownRight,
   ArrowDownLeft,
@@ -1585,6 +1586,11 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     .join(", ")})`;
   const numericColumns =
     source?.schema.filter((column) => isNumericColumn(column.type) || column.name === shape.props.y) ?? [];
+  const canSwapAxes =
+    canEditChart &&
+    shape.props.x !== shape.props.y &&
+    numericColumns.some((column) => column.name === shape.props.x) &&
+    numericColumns.some((column) => column.name === shape.props.y);
   const rowDetails: string[] = [];
   if (currentPlot && zoomed) {
     rowDetails.push(`${currentPlot.approximate ? "≈" : ""}${currentPlot.inView?.toLocaleString() ?? "…"} in view`);
@@ -2199,8 +2205,26 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         onKeyDown={(event) => event.stopPropagation()}
         onDoubleClick={(event) => event.stopPropagation()}
       >
-        {(["x", "y", "color"] as const).map((field) => {
-          if (field === "y" && barAggregation === "count") return null;
+        {(["x", "swap", "y", "color"] as const).map((field) => {
+          if (barAggregation === "count" && (field === "y" || field === "swap")) return null;
+          if (field === "swap") {
+            return (
+              <button
+                key={field}
+                type="button"
+                className="kavla-scatter__button kavla-scatter__button--icon mt-4"
+                aria-label="Swap X and Y axes"
+                title="Swap X and Y axes"
+                disabled={!canSwapAxes}
+                onClick={() => {
+                  editor.markHistoryStoppingPoint("swap chart axes");
+                  updateProps({ x: shape.props.y, y: shape.props.x });
+                }}
+              >
+                <ArrowLeftRight size={16} aria-hidden />
+              </button>
+            );
+          }
           const columns = field === "y" ? numericColumns : (source?.schema ?? []);
           const options = columns.map(({ name, type }) => ({
             value: name,
