@@ -45,6 +45,7 @@ import {
   groupLabel,
   readGroupColorOverrides,
   type GroupColors,
+  type LegendHighlight,
 } from "./appearance";
 import "../../Knob/knob.css";
 import "./native-scatter.css";
@@ -738,6 +739,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     () => createGroupColors(groups ?? [], colorColumn, savedGroupColors),
     [groups, colorColumn, savedGroupColors]
   );
+  const [legendHighlight, setLegendHighlight] = useState<LegendHighlight>();
+  useLayoutEffect(() => {
+    setLegendHighlight(undefined);
+  }, [colorColumn, compact, visible, groups]);
   const canEditChart = useValue(
     "chart editable",
     () => !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(shape.id),
@@ -1885,6 +1890,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 height={height}
                 renderer={renderer}
                 colors={colors}
+                legendHighlight={legendHighlight}
                 highlighted={highlights?.marks ?? null}
                 mask={highlights?.mask}
                 previewing={previewKey !== null}
@@ -2109,6 +2115,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                   key={colorColumn}
                   column={colorColumn}
                   colors={colors}
+                  onHighlight={setLegendHighlight}
                   onColorChange={canEditChart ? changeGroupColor : undefined}
                 />
               )}
@@ -2409,10 +2416,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
 function ChartColorLegend({
   column,
   colors,
+  onHighlight,
   onColorChange,
 }: {
   column: string;
   colors: GroupColors;
+  onHighlight: (highlight?: LegendHighlight) => void;
   onColorChange?: (group: ColorGroup, color: string | null) => void;
 }) {
   const scrollArea = useTldrawScrollArea({ horizontalWheel: true });
@@ -2447,6 +2456,7 @@ function ChartColorLegend({
             key={JSON.stringify(group) ?? "other"}
             label={groupLabel(group)}
             color={color}
+            onHighlight={(active) => onHighlight(active ? { group } : undefined)}
             onChange={onColorChange && ((next) => onColorChange(group, next))}
           />
         ))}

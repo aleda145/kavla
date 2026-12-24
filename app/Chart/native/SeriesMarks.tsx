@@ -1,6 +1,6 @@
 import { line } from "d3";
 import { memo, useEffect, useId, useMemo, useRef } from "react";
-import { groupColor, selectionTint, type GroupColors } from "./appearance";
+import { groupColor, groupOpacity, selectionTint, type GroupColors, type LegendHighlight } from "./appearance";
 import { canvasRatio, clipCanvas, drawCanvas } from "./canvas";
 import type { Point } from "./selection";
 import { barRectangles, type chartGeometry } from "./geometry";
@@ -12,7 +12,8 @@ function drawSymbols(
   run: { marks: Mark[]; points: Point[]; color: string; selectedColor: string },
   selected: ReadonlySet<Mark> | null,
   showAll: boolean,
-  previewing: boolean
+  previewing: boolean,
+  opacity: number
 ) {
   if (!showAll && !selected?.size) return;
   ctx.strokeStyle = "#000";
@@ -20,7 +21,7 @@ function drawSymbols(
   for (let i = 0; i < run.marks.length; i++) {
     const active = selected?.has(run.marks[i]);
     if (!showAll && !active) continue;
-    ctx.globalAlpha = previewing && !active ? 0.25 : 1;
+    ctx.globalAlpha = opacity * (previewing && !active ? 0.25 : 1);
     const p = run.points[i];
     ctx.beginPath();
     ctx.arc(p.x, p.y, 3.5, 0, 2 * Math.PI);
@@ -33,6 +34,7 @@ function drawSymbols(
 export const SeriesMarks = memo(function SeriesMarks({
   data,
   colors,
+  legendHighlight,
   geometry,
   width,
   height,
@@ -44,6 +46,7 @@ export const SeriesMarks = memo(function SeriesMarks({
 }: {
   data: ChartData;
   colors: GroupColors;
+  legendHighlight?: LegendHighlight;
   geometry: ReturnType<typeof chartGeometry>;
   width: number;
   height: number;
@@ -100,7 +103,8 @@ export const SeriesMarks = memo(function SeriesMarks({
       return;
     }
     const previous = lastBars.current;
-    const retain = previous?.fills === barFills && previous.ratio === ratio && !previewing && !!baseSelection;
+    const cacheBars = bars.length && baseSelection && !previewing && !legendHighlight;
+    const retain = !!cacheBars && previous?.fills === barFills && previous.ratio === ratio;
     const mask = retain ? previous.mask : new Uint8Array(bars.length);
     drawCanvas(
       canvas.current,
@@ -134,23 +138,24 @@ export const SeriesMarks = memo(function SeriesMarks({
           if (bar.x + bar.width < left || bar.x > right) continue;
           if (!retained) mask[i] = Number(baseSelection?.has(bar.mark) ?? false);
           const active = mask[i];
-          ctx.globalAlpha = previewing && !active ? 0.25 : 1;
+          ctx.globalAlpha = groupOpacity(bar.mark.group, legendHighlight) * (previewing && !active ? 0.25 : 1);
           ctx.fillStyle = active ? tint(barFills[i]) : barFills[i];
           ctx.fillRect(bar.x, bar.y, bar.width, bar.height);
         }
         for (const run of runs) {
-          ctx.globalAlpha = lineOpacity;
+          const opacity = groupOpacity(run.marks[0].group, legendHighlight);
+          ctx.globalAlpha = lineOpacity * opacity;
           ctx.strokeStyle = run.color;
           ctx.lineWidth = 3.5;
           ctx.lineJoin = "round";
           ctx.lineCap = "round";
           ctx.stroke(run.canvasPath());
-          drawSymbols(ctx, run, baseSelection, symbols || run.marks.length === 1, previewing);
+          drawSymbols(ctx, run, baseSelection, symbols || run.marks.length === 1, previewing, opacity);
         }
       },
       retain
     );
-    lastBars.current = bars.length && baseSelection && !previewing ? { fills: barFills, ratio, mask } : null;
+    lastBars.current = cacheBars ? { fills: barFills, ratio, mask } : null;
   }, [
     renderer,
     width,
@@ -165,14 +170,15 @@ export const SeriesMarks = memo(function SeriesMarks({
     baseSelection,
     previewing,
     lineOpacity,
+    legendHighlight,
   ]);
   useEffect(() => {
     if (!overlay.current || !selected?.size) return;
     drawCanvas(overlay.current, width, height, ratio, (ctx) => {
       clipCanvas(ctx, frame.left, frame.top, frame.width, frame.height);
-      drawSymbols(ctx, runs[0], selected, false, previewing);
+      drawSymbols(ctx, runs[0], selected, false, previewing, groupOpacity(runs[0].marks[0].group, legendHighlight));
     });
-  }, [renderer, width, height, ratio, frame, runs, selected, previewing]);
+  }, [renderer, width, height, ratio, frame, runs, selected, previewing, legendHighlight]);
   if (renderer === "canvas") {
     const style = { position: "absolute", inset: 0, width, height, pointerEvents: "none" } as const;
     return (
@@ -198,12 +204,14 @@ export const SeriesMarks = memo(function SeriesMarks({
                 y={bar.y}
                 width={bar.width}
                 height={bar.height}
-                opacity={previewing && !selected?.has(bar.mark) ? 0.25 : 1}
+                opacity={
+                  groupOpacity(bar.mark.group, legendHighlight) * (previewing && !selected?.has(bar.mark) ? 0.25 : 1)
+                }
                 fill={selected?.has(bar.mark) ? tint(barFills[i]) : barFills[i]}
               />
             ))
           : runs.map((run, i) => (
-              <g key={i}>
+              <g key={i} opacity={groupOpacity(run.marks[0].group, legendHighlight)}>
                 <path
                   d={run.line}
                   fill="none"
