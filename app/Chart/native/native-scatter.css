@@ -214,6 +214,11 @@
   gap: 2px;
   min-width: 0;
 }
+/* Keep the three fields together in the tab order, with Swap drawn between X and Y. */
+.kavla-chart__field:first-child,
+.kavla-chart__swap {
+  order: -1;
+}
 .kavla-chart__field > span {
   font-size: 10px;
   font-weight: 800;
