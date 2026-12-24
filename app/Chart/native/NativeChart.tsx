@@ -2224,16 +2224,17 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
             editor.getContainer().focus({ preventScroll: true });
             return;
           }
-          // Radix consumes Tab in its portaled menu. Moving focus outside dismisses it
-          // without selecting the highlighted column.
-          if (event.key !== "Tab" || !pickerOpen) return;
-          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
-          const current = buttons.findIndex((button) => button.getAttribute("aria-expanded") === "true");
-          if (current < 0) return;
+          if (event.key !== "Tab") return;
           event.preventDefault();
           event.stopPropagation();
-          const next = buttons[current + (event.shiftKey ? -1 : 1)];
-          (next ?? editor.getContainer()).focus({ preventScroll: true });
+          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+          if (!buttons.length) return;
+          // A portaled dropdown holds focus on a row, so navigate from its trigger.
+          const current = buttons.findIndex(
+            (button) => button === event.target || button.getAttribute("aria-expanded") === "true"
+          );
+          const next = event.shiftKey ? (buttons[current - 1] ?? buttons.at(-1)) : (buttons[current + 1] ?? buttons[0]);
+          next?.focus({ preventScroll: true });
         }}
         onKeyDown={(event) => event.stopPropagation()}
         onKeyUp={(event) => event.stopPropagation()}
