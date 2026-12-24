@@ -33,6 +33,13 @@ export const chartPalette = [
 ];
 export type GroupColors = ReadonlyMap<ColorGroup, string>;
 
+// Both null and undefined ("Other") are valid legend entries.
+export type LegendHighlight = { group: ColorGroup };
+
+export function groupOpacity(group: ColorGroup, highlight?: LegendHighlight) {
+  return highlight && highlight.group !== group ? 0.15 : 1;
+}
+
 // Blend once per group so overlapping marks and translucent density bins keep their original opacity.
 export function selectionTint(colors?: GroupColors) {
   const tints = new Map<string, string>();

@@ -645,7 +645,7 @@ button.kavla-chart__legend-item {
   font: inherit;
   cursor: pointer;
 }
-button.kavla-chart__legend-item:is(:hover, :focus-visible, [aria-expanded="true"]),
+.kavla-chart__legend-item:is(:hover, :focus-visible, [aria-expanded="true"]),
 .kavla-chart__color-menu button:is(:hover, :focus-visible, [aria-pressed="true"], [aria-expanded="true"]) {
   background: #e2e8f0;
   outline: none;

@@ -18,7 +18,7 @@ import { ScatterMarks, type Mark } from "./ScatterMarks";
 import { ScatterTooltip } from "./ScatterTooltip";
 import { SeriesMarks } from "./SeriesMarks";
 import { chartYLabel, type ChartData } from "./chart-data";
-import type { GroupColors } from "./appearance";
+import type { GroupColors, LegendHighlight } from "./appearance";
 import type { chartGeometry, selectionBounds } from "./geometry";
 import type { Point } from "./selection";
 
@@ -31,6 +31,7 @@ type Props = {
   height: number;
   renderer: "canvas" | "svg";
   colors: GroupColors;
+  legendHighlight?: LegendHighlight;
   highlighted: ReadonlySet<Mark> | null;
   mask?: Uint8Array;
   previewing: boolean;
@@ -57,6 +58,7 @@ export function LazyChartPlot({
   height,
   renderer,
   colors,
+  legendHighlight,
   highlighted,
   mask,
   previewing,
@@ -207,7 +209,17 @@ export function LazyChartPlot({
     };
   }, [editor, active, renderer]);
 
-  const marksProps = { geometry, width, height, renderer, colors, highlighted, previewing, pixelRatio: zoom };
+  const marksProps = {
+    geometry,
+    width,
+    height,
+    renderer,
+    colors,
+    legendHighlight,
+    highlighted,
+    previewing,
+    pixelRatio: zoom,
+  };
   return (
     <div
       ref={setPlotRef}

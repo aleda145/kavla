@@ -1,4 +1,13 @@
-import { densityScale, densityOpacity, pointStyle, groupColor, selectionTint, type GroupColors } from "./appearance.ts";
+import {
+  densityScale,
+  densityOpacity,
+  pointStyle,
+  groupColor,
+  groupOpacity,
+  selectionTint,
+  type GroupColors,
+  type LegendHighlight,
+} from "./appearance.ts";
 import { clipCanvas } from "./canvas.ts";
 import type { chartGeometry } from "./geometry";
 import type { ScatterPlan } from "./planner";
@@ -24,7 +33,8 @@ type ScatterPainter = (
   ctx: ScatterContext,
   highlighted: ReadonlySet<Mark> | Uint8Array | null,
   previewing: boolean,
-  changes?: Changes
+  changes?: Changes,
+  legendHighlight?: LegendHighlight
 ) => void;
 
 export function createScatterPainter(
@@ -52,7 +62,7 @@ export function createScatterPainter(
       points[2 * i] = x;
       points[2 * i + 1] = y;
     }
-    return (ctx, highlighted, _previewing, changes) => {
+    return (ctx, highlighted, _previewing, changes, legendHighlight) => {
       // Repaint overlapping points in source order within the changed region.
       const pad = padding + 1 / dpr;
       let left = Infinity,
@@ -87,6 +97,7 @@ export function createScatterPainter(
         const selected =
           changes?.current[i] ?? (highlighted instanceof Uint8Array ? highlighted[i] : highlighted?.has(marks[i]));
         const fill = fills?.[i] ?? defaultFill;
+        if (legendHighlight) ctx.globalAlpha = groupOpacity(marks[i].group, legendHighlight);
         ctx.fillStyle = selected ? tint(fill) : fill;
         ctx.beginPath();
         ctx.arc(x, y, point.radius, 0, 2 * Math.PI);
@@ -133,7 +144,7 @@ export function createScatterPainter(
         stripeEnds.push(end);
         stripeFills.push(groupColor(group.key, colors));
       }
-      return { opacity: densityOpacity(mark.count, maximum), from, until: stripeEnds.length };
+      return { opacity: densityOpacity(mark.count, maximum), from, groups: mark.groups };
     }
     let style = palette.get(mark.count);
     if (!style) {
@@ -143,7 +154,7 @@ export function createScatterPainter(
     return style;
   });
 
-  return (ctx, highlighted, previewing, changes) => {
+  return (ctx, highlighted, previewing, changes, legendHighlight) => {
     if (changes && overlapping) {
       ctx.clearRect(plot.left - 1, plot.top - 1, plot.width + 2, plot.height + 2);
       changes = undefined;
@@ -161,9 +172,12 @@ export function createScatterPainter(
       const style = styles[i];
       if ("opacity" in style) {
         if (changes) ctx.clearRect(left, top, width, height);
-        ctx.globalAlpha = alpha * style.opacity;
+        const opacity = alpha * style.opacity;
+        if (!legendHighlight) ctx.globalAlpha = opacity;
         let start = left;
-        for (let stripe = style.from; stripe < style.until; stripe++) {
+        for (let j = 0; j < style.groups.length; j++) {
+          const stripe = style.from + j;
+          if (legendHighlight) ctx.globalAlpha = opacity * groupOpacity(style.groups[j].key, legendHighlight);
           const end = stripeEnds[stripe];
           ctx.fillStyle = selected ? tint(stripeFills[stripe]) : stripeFills[stripe];
           ctx.fillRect(start, top, end - start, height);

@@ -32,10 +32,12 @@ type ChangeColor = (color: string | null) => void;
 export function LegendColorPicker({
   label,
   color,
+  onHighlight,
   onChange,
 }: {
   label: string;
   color: string;
+  onHighlight: (active: boolean) => void;
   onChange?: ChangeColor;
 }) {
   const id = useId();
@@ -45,6 +47,17 @@ export function LegendColorPicker({
   useEffect(() => {
     if (!onChange) close();
   }, [onChange, close]);
+  const highlightHandlers = {
+    onPointerEnter: (event: PointerEvent<HTMLElement>) => {
+      if (event.pointerType !== "touch" && !event.buttons) onHighlight(true);
+    },
+    onPointerLeave: () => onHighlight(false),
+    onPointerCancel: () => onHighlight(false),
+    onFocus: (event: React.FocusEvent<HTMLElement>) => {
+      if (event.currentTarget.matches(":focus-visible")) onHighlight(true);
+    },
+    onBlur: () => onHighlight(false),
+  };
   const item = (
     <>
       <i style={{ background: color }} />
@@ -53,7 +66,7 @@ export function LegendColorPicker({
   );
   if (!onChange) {
     return (
-      <span className="kavla-chart__legend-item" title={label}>
+      <span className="kavla-chart__legend-item" title={label} tabIndex={0} {...highlightHandlers}>
         {item}
       </span>
     );
@@ -63,6 +76,7 @@ export function LegendColorPicker({
       <button
         type="button"
         className="kavla-chart__legend-item"
+        {...highlightHandlers}
         title={label}
         aria-label={`Change color for ${label}`}
         aria-haspopup="dialog"

@@ -5,7 +5,16 @@ import type { Point, ScatterBounds } from "./selection";
 import type { chartGeometry } from "./geometry";
 import type { ScatterPlan } from "./planner";
 import type { ColorGroup } from "./chart-data";
-import { densityScale, densityOpacity, pointStyle, groupColor, selectionTint, type GroupColors } from "./appearance";
+import {
+  densityScale,
+  densityOpacity,
+  pointStyle,
+  groupColor,
+  groupOpacity,
+  selectionTint,
+  type GroupColors,
+  type LegendHighlight,
+} from "./appearance";
 
 export type Mark = Point & {
   count: number;
@@ -31,6 +40,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   renderer,
   pixelRatio = 1,
   colors,
+  legendHighlight,
 }: {
   marks: Mark[];
   geometry: ReturnType<typeof chartGeometry>;
@@ -44,6 +54,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   renderer: "svg" | "canvas";
   pixelRatio?: number;
   colors?: GroupColors;
+  legendHighlight?: LegendHighlight;
 }) {
   const canvas = useRef<HTMLCanvasElement>(null);
   const clipId = useId();
@@ -67,7 +78,8 @@ export const ScatterMarks = memo(function ScatterMarks({
     const node = canvas.current;
     const previous = last.current;
     // An empty mask lets us repaint only the affected marks when a selection is added or cleared.
-    const current = previewing ? undefined : (mask ?? (highlighted ? undefined : new Uint8Array(marks.length)));
+    const current =
+      previewing || legendHighlight ? undefined : (mask ?? (highlighted ? undefined : new Uint8Array(marks.length)));
     const changes =
       current && previous?.canvas === node && previous.paint === paint
         ? { previous: previous.mask, current }
@@ -78,12 +90,12 @@ export const ScatterMarks = memo(function ScatterMarks({
       height,
       ratio,
       (ctx, retained) => {
-        paint(ctx, mask ?? highlighted, previewing, retained ? changes : undefined);
+        paint(ctx, mask ?? highlighted, previewing, retained ? changes : undefined, legendHighlight);
       },
       Boolean(changes)
     );
     last.current = current ? { canvas: node, paint, mask: current } : null;
-  }, [paint, marks, highlighted, mask, previewing, width, height, ratio]);
+  }, [paint, marks, highlighted, mask, previewing, width, height, ratio, legendHighlight]);
   const svgColors = useMemo(
     () =>
       renderer === "svg" && plan.mode === "density"
@@ -126,6 +138,7 @@ export const ScatterMarks = memo(function ScatterMarks({
                       y={p.y - geometry.plot.height / plan.rows / 2}
                       width={cellWidth}
                       height={geometry.plot.height / plan.rows}
+                      opacity={groupOpacity(group.key, legendHighlight)}
                       fill={selected ? tint(color) : color}
                     />
                   );
@@ -151,6 +164,7 @@ export const ScatterMarks = memo(function ScatterMarks({
               cx={p.x}
               cy={p.y}
               r={point.radius}
+              opacity={groupOpacity(mark.group, legendHighlight)}
               fill={selected ? tint(color) : color}
               stroke="#000"
               strokeWidth={point.stroke}
