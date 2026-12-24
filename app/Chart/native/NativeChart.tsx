@@ -2202,17 +2202,37 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         className="kavla-chart__axis-bar"
         style={{ height: axisBarHeight }}
         onPointerDown={stopControlPointerDown}
+        onKeyDownCapture={(event) => {
+          if (event.ctrlKey || event.metaKey || event.altKey) return;
+          if (event.key === "Escape" && !pickerOpen) {
+            event.preventDefault();
+            event.stopPropagation();
+            editor.getContainer().focus({ preventScroll: true });
+            return;
+          }
+          // Radix consumes Tab in its portaled menu. Moving focus outside dismisses it
+          // without selecting the highlighted column.
+          if (event.key !== "Tab" || !pickerOpen) return;
+          const buttons = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>("button:enabled"));
+          const current = buttons.findIndex((button) => button.getAttribute("aria-expanded") === "true");
+          if (current < 0) return;
+          event.preventDefault();
+          event.stopPropagation();
+          const next = buttons[current + (event.shiftKey ? -1 : 1)];
+          (next ?? editor.getContainer()).focus({ preventScroll: true });
+        }}
         onKeyDown={(event) => event.stopPropagation()}
+        onKeyUp={(event) => event.stopPropagation()}
         onDoubleClick={(event) => event.stopPropagation()}
       >
-        {(["x", "swap", "y", "color"] as const).map((field) => {
+        {(["x", "y", "color", "swap"] as const).map((field) => {
           if (barAggregation === "count" && (field === "y" || field === "swap")) return null;
           if (field === "swap") {
             return (
               <button
                 key={field}
                 type="button"
-                className="kavla-scatter__button kavla-scatter__button--icon mt-4"
+                className="kavla-scatter__button kavla-scatter__button--icon kavla-chart__swap mt-4"
                 aria-label="Swap X and Y axes"
                 title="Swap X and Y axes"
                 disabled={!canSwapAxes}

@@ -1,5 +1,5 @@
 import { Check, ChevronDown } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent } from "react";
 import { createPortal } from "react-dom";
 import {
   TldrawUiDropdownMenuContent,
@@ -89,6 +89,7 @@ export function ChartSelect<T extends string | null>({
   const label = selected?.label ?? (value === null ? placeholder : disabled ? value : `${value} (unavailable)`);
   const unavailable = disabled || !options.length;
   const [hover, setHover] = useState<ColumnHover | null>(null);
+  const triggerRef = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const closeTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const cancelClose = () => clearTimeout(closeTimer.current);
@@ -101,10 +102,6 @@ export function ChartSelect<T extends string | null>({
   // Dropdown rows are portaled outside the chart, so resolve the shape by ID.
   const chartElement = anchor && document.getElementById(chart.id);
   const position = usePopupPlacement(anchor, popup, undefined, chartElement);
-  useLayoutEffect(() => {
-    setHover(null);
-    return () => clearTimeout(closeTimer.current);
-  }, [pickerOpen, source?.revision, value]);
   useEffect(() => {
     if (!hover) return;
     const dismiss = (event: KeyboardEvent) => {
@@ -116,22 +113,37 @@ export function ChartSelect<T extends string | null>({
     return () => document.removeEventListener("keydown", dismiss, true);
   }, [hover]);
 
-  const openPreview = (event: PointerEvent<HTMLButtonElement>, option?: ChartOption<T>) => {
-    if (event.pointerType === "touch" || event.buttons) return;
-    const button = event.currentTarget;
+  const openPreview = (button: HTMLButtonElement, option?: ChartOption<T>) => {
     const name = option?.value;
     const type = option?.type;
     cancelClose();
-    if (hover?.anchor === button) return;
     if (!source || name == null || !type) return close();
+    if (hover?.anchor === button && hover.name === name && hover.type === type) return;
     if (claimPopup(button)) setHover({ anchor: button, name, type });
   };
+  useLayoutEffect(() => {
+    const trigger = triggerRef.current;
+    if (!pickerOpen && trigger?.matches(":focus-visible")) openPreview(trigger, selected);
+    else setHover(null);
+    return () => clearTimeout(closeTimer.current);
+  }, [pickerOpen, source?.revision, value]);
   const closeSoon = () => {
     cancelClose();
     closeTimer.current = setTimeout(() => {
-      if (!anchor?.matches(":hover") && !popup.current?.matches(":hover")) setHover(null);
+      if (!anchor?.matches(":hover, :focus-visible") && !popup.current?.matches(":hover")) setHover(null);
     }, 200);
   };
+  function previewHandlers(option?: ChartOption<T>) {
+    return {
+      onPointerEnter(event: PointerEvent<HTMLButtonElement>) {
+        if (event.pointerType !== "touch" && !event.buttons) openPreview(event.currentTarget, option);
+      },
+      onPointerLeave: closeSoon,
+      onFocus(event: FocusEvent<HTMLButtonElement>) {
+        if (event.currentTarget.matches(":focus-visible")) openPreview(event.currentTarget, option);
+      },
+    };
+  }
   const preview =
     hover &&
     source &&
@@ -164,12 +176,15 @@ export function ChartSelect<T extends string | null>({
     );
   const trigger = (
     <button
+      ref={triggerRef}
       type="button"
       className={`kavla-chart__select-trigger ${typeColor(selected?.type)}`}
       aria-labelledby={`${id} ${id}-value`}
       title={selected?.type ? undefined : label}
-      onPointerEnter={(event) => !pickerOpen && openPreview(event, selected)}
-      onPointerLeave={closeSoon}
+      {...(!pickerOpen && previewHandlers(selected))}
+      onBlur={(event) => {
+        if (!popup.current?.contains(event.relatedTarget)) close();
+      }}
       onPointerDown={close}
       disabled={unavailable}
     >
@@ -191,8 +206,7 @@ export function ChartSelect<T extends string | null>({
                 <button
                   type="button"
                   className={`kavla-chart__select-option ${typeColor(option.type)}`}
-                  onPointerEnter={(event) => openPreview(event, option)}
-                  onPointerLeave={closeSoon}
+                  {...previewHandlers(option)}
                   onClick={() => onSelect(option.value)}
                 >
                   <span>{option.menuLabel ?? option.label}</span>

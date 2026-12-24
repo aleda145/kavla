@@ -1,8 +1,10 @@
 import {
   AtomMap,
+  type Editor,
   Rectangle2d,
   ShapeUtil,
   TLResizeInfo,
+  type TLEventInfo,
   resizeBox,
   TLShapeId,
   TLShape,
@@ -17,11 +19,57 @@ import { ChartShapeMigrations } from "./chart-shape-migrations";
 import { getUniqueName } from "../util/getUniqueName";
 import { NativeChart } from "./native/NativeChart";
 
+function registerChartKeyboardNavigation(editor: Editor) {
+  const canvas = editor.getContainer();
+  let canvasNavigationShape: TLShapeId | null = null;
+  // tldraw's "event" fires after the select tool moves to the adjacent shape.
+  const trackSelection = (event: TLEventInfo) => {
+    if (event.name === "pointer_down") canvasNavigationShape = null;
+    if (event.type === "keyboard" && event.code === "Tab" && (event.name === "key_up" || event.name === "key_repeat")) {
+      canvasNavigationShape = editor.getOnlySelectedShapeId();
+    }
+  };
+  const enterAxes = (event: KeyboardEvent) => {
+    if (
+      (event.key !== "Tab" && event.key !== "Enter") ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey ||
+      event.defaultPrevented ||
+      !editor.isIn("select.idle") ||
+      editor.menus.hasOpenMenus()
+    )
+      return;
+    const shape = editor.getOnlySelectedShape();
+    if (shape?.type !== "chart-shape" || (event.key === "Tab" && canvasNavigationShape === shape.id)) return;
+    const chart = canvas.ownerDocument.getElementById(shape.id);
+    if (!chart || (event.target !== canvas && event.target !== chart)) return;
+    const fields = chart.querySelectorAll<HTMLButtonElement>(".kavla-chart__select-trigger:enabled");
+    if (!fields.length) return;
+    event.preventDefault();
+    event.stopPropagation();
+    // After Escape returns focus to the canvas, Tab should move on to the next shape.
+    canvasNavigationShape = shape.id;
+    fields[event.key === "Tab" && event.shiftKey ? fields.length - 1 : 0].focus({ preventScroll: true });
+  };
+  editor.on("event", trackSelection);
+  canvas.addEventListener("keydown", enterAxes, true);
+  return () => {
+    editor.off("event", trackSelection);
+    canvas.removeEventListener("keydown", enterAxes, true);
+  };
+}
+
 export class ChartUtil extends ShapeUtil<ChartShape> {
   static override type = "chart-shape" as const;
   static override props = ChartShapeProps;
   static override migrations = ChartShapeMigrations;
   private readonly resizingCharts = new AtomMap<TLShapeId, { id: TLShapeId; shape: TLShape }[]>("resizing charts");
+
+  constructor(editor: Editor) {
+    super(editor);
+    editor.disposables.add(registerChartKeyboardNavigation(editor));
+  }
 
   canReceiveNewChildrenOfType(shape: ChartShape, type: TLShape["type"]) {
     if (shape.isLocked) return false;
