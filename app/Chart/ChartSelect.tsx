@@ -1,5 +1,14 @@
-import { Check, ChevronDown } from "lucide-react";
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent } from "react";
+import { Check, ChevronDown, Search, X } from "lucide-react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type FocusEvent,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type PointerEvent,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   TldrawUiDropdownMenuContent,
@@ -88,6 +97,10 @@ export function ChartSelect<T extends string | null>({
   const selected = options.find((option) => option.value === value);
   const label = selected?.label ?? (value === null ? placeholder : disabled ? value : `${value} (unavailable)`);
   const unavailable = disabled || !options.length;
+  const editor = useEditor();
+  const [filter, setFilter] = useState("");
+  const search = filter.toLowerCase();
+  const matches = search ? options.filter((option) => option.label.toLowerCase().includes(search)) : options;
   const [hover, setHover] = useState<ColumnHover | null>(null);
   const triggerRef = useRef<HTMLButtonElement>(null);
   const popup = useRef<HTMLDivElement>(null);
@@ -102,6 +115,31 @@ export function ChartSelect<T extends string | null>({
   // Dropdown rows are portaled outside the chart, so resolve the shape by ID.
   const chartElement = anchor && document.getElementById(chart.id);
   const position = usePopupPlacement(anchor, popup, undefined, chartElement);
+  useEffect(() => {
+    if (!pickerOpen || unavailable) setFilter("");
+  }, [pickerOpen, unavailable]);
+  // Typing on the trigger can open the menu before Radix sees a trigger click.
+  useEffect(() => () => editor.menus.deleteOpenMenu(id), [editor, id, unavailable]);
+
+  function filterColumns(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (unavailable || event.ctrlKey || event.metaKey || event.altKey || event.nativeEvent.isComposing) return;
+    if (event.target instanceof Node && popup.current?.contains(event.target)) return;
+    const key = event.key;
+    if (key === "Backspace" && filter) {
+      setFilter((text) => text.slice(0, -1));
+    } else if (key.length === 1 && (key !== " " || filter)) {
+      if (!pickerOpen) {
+        editor.complete();
+        editor.menus.addOpenMenu(id);
+      }
+      setFilter((text) => text + key);
+    } else {
+      return;
+    }
+    // Replace Radix's prefix jump while keeping its arrow, Enter and Escape handling.
+    event.preventDefault();
+    event.stopPropagation();
+  }
   useEffect(() => {
     if (!hover) return;
     const dismiss = (event: KeyboardEvent) => {
@@ -127,6 +165,16 @@ export function ChartSelect<T extends string | null>({
     else setHover(null);
     return () => clearTimeout(closeTimer.current);
   }, [pickerOpen, source?.revision, value]);
+  useLayoutEffect(() => {
+    const menuId = triggerRef.current?.getAttribute("aria-controls");
+    const menu = menuId && document.getElementById(menuId);
+    if (!menu) return;
+    menu.scrollTop = 0;
+    const first = menu.querySelector<HTMLButtonElement>(".kavla-chart__select-option");
+    (first ?? menu).focus({ preventScroll: true });
+    if (first) openPreview(first, matches[0]);
+    else close();
+  }, [filter]);
   const closeSoon = () => {
     cancelClose();
     closeTimer.current = setTimeout(() => {
@@ -180,6 +228,7 @@ export function ChartSelect<T extends string | null>({
       type="button"
       className={`kavla-chart__select-trigger ${typeColor(selected?.type)}`}
       aria-labelledby={`${id} ${id}-value`}
+      aria-description="Type to filter columns"
       title={selected?.type ? undefined : label}
       {...(!pickerOpen && previewHandlers(selected))}
       onBlur={(event) => {
@@ -193,7 +242,7 @@ export function ChartSelect<T extends string | null>({
     </button>
   );
   return (
-    <div className="kavla-chart__field">
+    <div className="kavla-chart__field" onKeyDownCapture={filterColumns}>
       <span id={id}>{title}</span>
       {unavailable ? (
         trigger
@@ -201,7 +250,27 @@ export function ChartSelect<T extends string | null>({
         <TldrawUiDropdownMenuRoot id={id}>
           <TldrawUiDropdownMenuTrigger>{trigger}</TldrawUiDropdownMenuTrigger>
           <TldrawUiDropdownMenuContent className="kavla-chart__select-menu" alignOffset={0} sideOffset={4}>
-            {options.map((option) => (
+            {filter && (
+              <div className="kavla-chart__column-filter">
+                <Search size={13} aria-hidden />
+                <span role="status">{filter}</span>
+                <button
+                  type="button"
+                  aria-label="Clear column filter"
+                  title="Clear filter"
+                  onPointerDown={(event) => event.preventDefault()}
+                  onClick={() => setFilter("")}
+                >
+                  <X size={14} aria-hidden />
+                </button>
+              </div>
+            )}
+            {!matches.length && (
+              <div className="kavla-chart__no-matches" role="status">
+                No matching columns
+              </div>
+            )}
+            {matches.map((option) => (
               <TldrawUiDropdownMenuItem key={JSON.stringify(option.value)}>
                 <button
                   type="button"
