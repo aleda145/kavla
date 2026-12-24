@@ -152,6 +152,14 @@ const headerHeight = 42;
 const axisBarHeight = 64;
 const iconBarWidth = 56;
 const liveSelectionThreshold = 100_000;
+const rowPercent = new Intl.NumberFormat(undefined, { style: "percent", maximumFractionDigits: 1 });
+function selectionPercent(count: number, total: number) {
+  const share = count / total;
+  if (count > 0 && share < 0.001) return `<${rowPercent.format(0.001)}`;
+  if (count < total && share > 0.999) return `>${rowPercent.format(0.999)}`;
+  return rowPercent.format(share);
+}
+
 const liveSelectionHint =
   "Update linked queries as you drag a selection. Turn off to update only on release. On by default below 100,000 rows.";
 const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
@@ -1604,16 +1612,15 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     if (drag.draft && localCount === null) rowDetails.push(`${drag.action} selection…`);
     else if (!selectionCurrent && firstRegion) rowDetails.push("Selection out of date");
     else if (count === null) rowDetails.push("Counting…");
-    else if (count > 0) rowDetails.push(`${count.toLocaleString()} selected`);
+    else if (fullPlot && fullPlot.total > 0) {
+      rowDetails.push(`${count.toLocaleString()} selected · ${selectionPercent(count, fullPlot.total)}`);
+    }
   }
   const details = rowDetails.length ? ` (${rowDetails.join(", ")})` : "";
   const excluded = fullPlot?.excluded ?? 0;
   let rowTooltip = fullPlot && `${fullPlot.total.toLocaleString()} rows${details}`;
   if (fullPlot && excluded > 0) {
-    const percent = (excluded / fullPlot.total).toLocaleString(undefined, {
-      style: "percent",
-      maximumFractionDigits: 1,
-    });
+    const percent = rowPercent.format(excluded / fullPlot.total);
     rowTooltip += `, ${excluded.toLocaleString()} missing due to NULL or invalid coordinates (${percent})`;
   }
   const download = async (format: "svg" | "png") => {
