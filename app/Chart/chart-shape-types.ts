@@ -15,6 +15,7 @@ export type ChartShape = TLBaseShape<
   {
     sourceShapeId: string | null;
     chartType: string | null;
+    mapLayer: "points" | "hexagons";
     x: string | null;
     y: string | null;
     color: string | null;

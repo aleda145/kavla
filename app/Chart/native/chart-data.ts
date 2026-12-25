@@ -5,6 +5,8 @@ import type { Mark } from "./ScatterMarks";
 import type { decodeIPC } from "@uwdata/mosaic-core";
 import type { Query } from "@uwdata/mosaic-sql";
 import { barPlot, maxBars } from "./bar-plot.ts";
+import { mapPlot } from "./map-plot.ts";
+import { maxHexRadiusMeters } from "./hex-grid.ts";
 import { linePlot } from "./line-plot.ts";
 import { readOnlyTable, scatterPlot } from "./scatter-plot.ts";
 import { coordinateLimit, loadPlotCoordinates, type ScatterCoordinates } from "./scatter-coordinates.ts";
@@ -18,7 +20,7 @@ export class TooManyBarsError extends Error {
 }
 export class ChartConfigurationError extends Error {}
 
-export type ChartKind = "scatter" | "line" | "bar";
+export type ChartKind = "scatter" | "line" | "bar" | "map";
 export type XKind = "number" | "time" | "category";
 // Undefined is the shared Other color. SQL NULL remains a distinct color value.
 export type ColorGroup = string | null | undefined;
@@ -33,6 +35,7 @@ export type ChartData = {
   // Temporary preview only. Never publish this plot as a source for linked charts.
   approximate?: boolean;
   plan: ScatterPlan;
+  hexRadiusMeters?: number;
   total: number;
   valid: number;
   // Source rows inside the axes. Unknown while previewing a reduced plot.
@@ -54,6 +57,17 @@ export type ChartDataCache = WeakMap<PlotTable, { key: string; data: ChartData }
 export type ChartQuery = (sql: Query) => PromiseLike<PlotTable>;
 export const isNumericColumn = (type: string) =>
   /^(U?INT|U?BIGINT|HUGEINT|SMALLINT|TINYINT|FLOAT|DOUBLE|REAL|DECIMAL|NUMERIC)/i.test(type);
+export const isCoordinateColumn = (type: string) =>
+  /^(?:U?(?:TINYINT|SMALLINT|INTEGER|BIGINT|HUGEINT|INT\d*)|FLOAT\d*|DOUBLE(?: PRECISION)?|REAL|(?:DECIMAL|NUMERIC)(?:\([\d, ]+\))?)$/i.test(
+    type
+  );
+export function mapCoordinates(schema: { name: string; type: string }[]) {
+  const numeric = schema.filter((column) => isCoordinateColumn(column.type));
+  return {
+    x: numeric.find((column) => /^(lon|lng|long|longitude)$/i.test(column.name))?.name,
+    y: numeric.find((column) => /^(lat|latitude)$/i.test(column.name))?.name,
+  };
+}
 export function yBaseline(props: ChartShape["props"]) {
   const zeroByDefault = props.chartType === "bar";
   return props.yAxisScale === "zero" || (props.yAxisScale === "default" && zeroByDefault) ? "zero" : "auto";
@@ -64,6 +78,7 @@ export function chartYLabel(data: ChartData) {
   return aggregation === "count" ? "Row count" : `${barAggregationLabels[aggregation]} of ${data.y.field}`;
 }
 export function xKindFor(field: string, type: string, kind: ChartKind): XKind {
+  if (kind === "map") return "number";
   if (kind === "bar") return "category";
   if (/^(DATE|TIMESTAMP|DATETIME)/i.test(type)) return "time";
   if (isNumericColumn(type)) return "number";
@@ -91,14 +106,19 @@ export async function loadChartData(
     yLog: boolean;
     width: number;
     height: number;
+    hexColumns?: number;
+    hexRadiusMeters?: number;
     chartCache?: ChartDataCache;
     coordinateCache?: ScatterCoordinates;
     viewport?: PlotInput["viewport"];
   }
 ): Promise<ChartData> {
   const kind = props.chartType ?? "scatter";
-  if (!["scatter", "line", "bar"].includes(kind))
+  if (!["scatter", "line", "bar", "map"].includes(kind))
     throw new ChartConfigurationError(`Unsupported chart type: ${kind}. Choose another chart type.`);
+  const map = kind === "map";
+  const hexagons = map && props.mapLayer === "hexagons";
+  if (hexagons && props.color) props = { ...props, color: null };
   const barAggregation = kind === "bar" ? (props.barAggregation ?? "sum") : undefined;
   const countRows = barAggregation === "count";
   const yField = countRows ? props.x : props.y;
@@ -109,11 +129,13 @@ export async function loadChartData(
   }
   const xType = source.schema.find((c) => c.name === props.x)!.type;
   const yType = source.schema.find((c) => c.name === yField)?.type ?? "";
+  if (map && (!isCoordinateColumn(xType) || !isCoordinateColumn(yType)))
+    throw new ChartConfigurationError("Choose numeric longitude and latitude columns in degrees.");
   const colorField = source.schema.find((c) => c.name === props.color);
   const xKind = xKindFor(props.x, xType, kind as ChartKind);
   const stacked = Boolean(props.color && props.isStacked && kind === "bar");
-  const xLog = options.xLog && xKind === "number",
-    yLog = options.yLog && kind !== "bar";
+  const xLog = !map && options.xLog && xKind === "number",
+    yLog = !map && options.yLog && kind !== "bar";
   const limit = props.limit === null ? "" : ` LIMIT ${Math.max(1, Math.floor(props.limit))}`;
   if (props.limit !== null && !Number.isFinite(props.limit))
     throw new ChartConfigurationError("The saved row limit must be a finite number.");
@@ -122,12 +144,21 @@ export async function loadChartData(
   const valueX = chartValueSQL(rawX, xKind === "time" ? "time" : "number");
   const rawGroup = props.color ? `s.${identifier(props.color)}` : undefined;
   const integer = /^U?(TINYINT|SMALLINT|INTEGER|BIGINT)$/i;
-  const eligible = `isfinite(vx) AND isfinite(vy)${xLog ? " AND vx > 0" : ""}${yLog ? " AND vy > 0" : ""}`;
-  const { columns, rows } = scatterGrid(options.width, options.height);
+  const eligible = map
+    ? "vx BETWEEN -180 AND 180 AND vy BETWEEN -90 AND 90"
+    : `isfinite(vx) AND isfinite(vy)${xLog ? " AND vx > 0" : ""}${yLog ? " AND vy > 0" : ""}`;
+  const grid = scatterGrid(options.width, options.height);
+  const columns = hexagons ? (options.hexColumns ?? 24) : grid.columns;
+  const rows = grid.rows;
+  const radius = options.hexRadiusMeters;
+  if (hexagons && (!Number.isInteger(columns) || columns < 4 || columns > 192))
+    throw new ChartConfigurationError("Invalid hexagon column count.");
+  if (hexagons && radius !== undefined && (!Number.isFinite(radius) || radius < 1 || radius > maxHexRadiusMeters))
+    throw new ChartConfigurationError(`Hexagon radius must be between 1 and ${maxHexRadiusMeters} meters.`);
   // The recorded row count is only a planning hint. The SQL checks the current snapshot.
   const smallScatter =
     kind === "scatter" && Math.min(source.rowCount ?? Infinity, props.limit ?? Infinity) <= pointBudget;
-  const includeZero = !yLog && yBaseline(props) === "zero";
+  const includeZero = !map && !yLog && yBaseline(props) === "zero";
   // Mosaic caches by SQL. The bounds query is independent of plot dimensions and color.
   const stamp = source.revision === undefined ? "" : `/* kavla-view ${encodeURIComponent(source.revision)} */\n`;
   const input: PlotInput = {
@@ -138,7 +169,7 @@ export async function loadChartData(
     valueX,
     group: rawGroup ? `CAST(${rawGroup} AS VARCHAR)` : "NULL::VARCHAR",
     integerGroup:
-      !options.viewport && !smallScatter && colorField && integer.test(colorField.type) ? rawGroup : undefined,
+      !map && !options.viewport && !smallScatter && colorField && integer.test(colorField.type) ? rawGroup : undefined,
     color: Boolean(props.color),
     xKind,
     xLog,
@@ -159,7 +190,7 @@ export async function loadChartData(
     lineNumber(yType) && (lineNumber(xType) || /^(DATE|TIMESTAMP|TIMESTAMP_MS|TIMESTAMP_S)$/i.test(xType));
   // Document uploads are immutable. For attachments, verify the physical
   // table once for the overview, before caching rows or allowing any links.
-  const reuse = !options.viewport && props.limit === null && xKind !== "category" ? source.reuse : undefined;
+  const reuse = !map && !options.viewport && props.limit === null && xKind !== "category" ? source.reuse : undefined;
   const upload = reuse?.table.startsWith("uploaded_files.");
   const physical =
     reuse && !upload ? await readOnlyTable(query, reuse.table, { x: props.x, y: yField }, input.source) : null;
@@ -219,7 +250,7 @@ export async function loadChartData(
       const nativeMeasure = isNumericColumn(yType) && !yType.includes("[") && !/^INTERVAL/i.test(yType);
       plotQuery = barPlot(input, barAggregation!, stacked, nativeMeasure);
     } else {
-      plotQuery = linePlot(input);
+      plotQuery = map ? mapPlot(input, hexagons, radius, options.hexColumns === undefined) : linePlot(input);
     }
     table = await query(plotQuery);
     stats = table.get(0);
@@ -233,7 +264,7 @@ export async function loadChartData(
   const total = Number(stats.total);
   const valid = Number(stats.valid);
   const categoryCount = Number(stats.category_count);
-  const density = kind === "scatter" && valid > pointBudget;
+  const density = (kind === "scatter" || (map && !hexagons)) && valid > pointBudget;
   const x: Axis = options.viewport?.x ?? {
     field: props.x,
     type: xLog ? "log" : "linear",
@@ -268,6 +299,7 @@ export async function loadChartData(
   const cacheKey = JSON.stringify([
     reusableTable,
     kind,
+    hexagons,
     barAggregation,
     stacked,
     props.color,
@@ -294,7 +326,7 @@ export async function loadChartData(
   const part = column("part");
   let start = Number(part[0]) === 0 ? 1 : 0;
   const categories: ChartData["categories"] = [];
-  const labels = start < table.numRows && (xKind === "category" || !density) ? column("label_x") : [];
+  const labels = start < table.numRows && (xKind === "category" || (!density && !hexagons)) ? column("label_x") : [];
   if (Number(part[start]) === 1) {
     const ord = column("ord");
     for (; Number(part[start]) === 1; start++) {
@@ -314,7 +346,12 @@ export async function loadChartData(
   const marks: Mark[] = [];
   const nx = start < end ? column("nx") : [];
   const ny = start < end ? column("ny") : [];
-  if (density && start < end) {
+  if (hexagons && start < end) {
+    const counts = column("count");
+    for (let i = start; i < end; i++) {
+      marks.push({ x: Number(nx[i]), y: Number(ny[i]), count: Number(counts[i]) });
+    }
+  } else if (density && start < end) {
     const counts = column("count");
     const xmin = column("x_min"),
       xmax = column("x_max");
@@ -377,7 +414,8 @@ export async function loadChartData(
     x,
     y,
     marks,
-    plan: { sql: String(plotQuery), mode: density ? "density" : "points", columns, rows },
+    ...(hexagons && stats.hex_radius_m != null && { hexRadiusMeters: Number(stats.hex_radius_m) }),
+    plan: { sql: String(plotQuery), mode: hexagons ? "hexagons" : density ? "density" : "points", columns, rows },
     total,
     valid,
     // Lines retain offscreen neighbors and omit intermediate points. Scatter
@@ -391,7 +429,7 @@ export async function loadChartData(
     groups: [...groups].sort((a, b) => String(a).localeCompare(String(b))),
     stacked,
     barAggregation,
-    reduced: density || (kind === "line" && valid > pointBudget),
+    reduced: hexagons || density || (kind === "line" && valid > pointBudget),
   };
   options.chartCache?.set(table, { key: cacheKey, data });
   return data;

@@ -173,6 +173,7 @@ function describeShape(editor: Editor, shape: TLShape): Record<string, unknown> 
       name: chart.props.name,
       sourceShapeId: chart.props.sourceShapeId,
       chartType: chart.props.chartType,
+      ...(chart.props.chartType === "map" && { mapLayer: chart.props.mapLayer }),
       x: chart.props.x,
       y: chart.props.y,
       color: chart.props.color,
@@ -419,9 +420,15 @@ function barAggregationArgument(args: ToolArguments) {
   return value;
 }
 
+function mapLayerArgument(args: ToolArguments) {
+  const layer = args.mapLayer;
+  if (layer !== "points" && layer !== "hexagons") throw new Error("Choose points or hexagons for mapLayer.");
+  return layer;
+}
+
 async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEnvironment): Promise<ToolResult> {
   const chartType = requiredString(args, "chartType");
-  if (!["scatter", "line", "bar"].includes(chartType)) throw new Error(`Unsupported chart type ${chartType}.`);
+  if (!["scatter", "line", "bar", "map"].includes(chartType)) throw new Error(`Unsupported chart type ${chartType}.`);
   const sourceShapeId = requiredString(args, "sourceShapeId") as TLShapeId;
   const selected = getShapeOrThrow(editor, sourceShapeId);
   const resolvedId =
@@ -459,6 +466,7 @@ async function createChart(editor: Editor, args: ToolArguments, env: AgentToolEn
     props: {
       sourceShapeId: query.id,
       chartType,
+      mapLayer: "mapLayer" in args ? mapLayerArgument(args) : "hexagons",
       barAggregation: "none",
       x,
       y,
@@ -510,6 +518,7 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   if (shape.type !== "chart-shape") throw new Error("The selected shape is not a chart.");
   const chart = shape as ChartShape;
   const changes: Partial<ChartShape["props"]> = {};
+  if ("mapLayer" in args) changes.mapLayer = mapLayerArgument(args);
   if ("barAggregation" in args) changes.barAggregation = barAggregationArgument(args);
   for (const key of ["chartType", "x", "y", "yAxisScale"] as const) {
     if (key in args) changes[key] = requiredString(args, key);
@@ -533,7 +542,7 @@ async function updateChart(editor: Editor, args: ToolArguments, env: AgentToolEn
   if (changes.chartType === "bar" && chart.props.chartType !== "bar" && !changes.barAggregation)
     changes.barAggregation = "none";
   const next = { ...chart.props, ...changes };
-  if (!next.chartType || !["scatter", "line", "bar"].includes(next.chartType)) {
+  if (!next.chartType || !["scatter", "line", "bar", "map"].includes(next.chartType)) {
     throw new Error(`Unsupported chart type ${next.chartType}.`);
   }
   if (!["default", "auto", "zero"].includes(next.yAxisScale)) throw new Error("Unsupported y-axis scale.");
