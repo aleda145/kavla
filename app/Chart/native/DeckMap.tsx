@@ -3,12 +3,19 @@ import { OrthographicView, type Color } from "@deck.gl/core";
 import { ScatterplotLayer, SolidPolygonLayer } from "@deck.gl/layers";
 import DeckGL from "@deck.gl/react";
 import { rgb } from "d3";
-import { densityOpacity, densityScale, groupColor, groupOpacity, pointStyle, type GroupColors, type LegendHighlight } from "./appearance";
+import {
+  densityOpacity,
+  densityScale,
+  groupColor,
+  groupOpacity,
+  pointStyle,
+  type GroupColors,
+  type LegendHighlight,
+} from "./appearance";
 import type { ChartData } from "./chart-data";
 import type { chartGeometry } from "./geometry";
 import { MapBackground } from "./MapBackground";
 import { ScatterMarks, type Mark } from "./ScatterMarks";
-
 
 const view = new OrthographicView({ flipY: true });
 function rgba(color: string, opacity = 1): Color {
@@ -93,7 +100,11 @@ export default memo(function DeckMap({
         selected(mark)
           ? [253, 224, 71, 255]
           : rgba(groupColor(mark.group, colors), groupOpacity(mark.group, legendHighlight)),
-      updateTriggers: { getPosition: [geometry], getFillColor: [highlighted, colors, legendHighlight], getLineColor: [legendHighlight] },
+      updateTriggers: {
+        getPosition: [geometry],
+        getFillColor: [highlighted, colors, legendHighlight],
+        getLineColor: [legendHighlight],
+      },
     });
   }, [cells, geometry, colors, legendHighlight, marks, plan, highlighted]);
 

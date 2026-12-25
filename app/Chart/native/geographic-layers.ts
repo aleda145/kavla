@@ -1,11 +1,19 @@
 import type { Color } from "@deck.gl/core";
 import { ScatterplotLayer, SolidPolygonLayer } from "@deck.gl/layers";
 import { rgb } from "d3";
-import { densityOpacity, densityScale, groupColor, groupOpacity, hexColor, pointStyle, type GroupColors, type LegendHighlight } from "./appearance";
+import {
+  densityOpacity,
+  densityScale,
+  groupColor,
+  groupOpacity,
+  hexColor,
+  pointStyle,
+  type GroupColors,
+  type LegendHighlight,
+} from "./appearance";
 import { hexDimensions, hexFootprint } from "./hex-grid";
 import type { ChartData } from "./chart-data";
 import type { Mark } from "./ScatterMarks";
-
 
 export type MapCell = { mark: Mark; polygon: [number, number][]; elevation: number; fill: Color; highlight: Color };
 function rgba(value: string, alpha = 1): Color {
@@ -13,7 +21,12 @@ function rgba(value: string, alpha = 1): Color {
   return [r, g, b, Math.round(255 * alpha)];
 }
 
-export function geographicMarks(data: ChartData, coverage: number, colors: GroupColors, legendHighlight?: LegendHighlight) {
+export function geographicMarks(
+  data: ChartData,
+  coverage: number,
+  colors: GroupColors,
+  legendHighlight?: LegendHighlight
+) {
   const { plan, marks } = data;
   const [west, east] = data.x.domain;
   const [south, north] = data.y.domain;

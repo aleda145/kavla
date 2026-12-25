@@ -6,7 +6,6 @@ import type { Mark } from "./ScatterMarks";
 import type { ChartData } from "./chart-data";
 import type { chartGeometry } from "./geometry";
 
-
 type Geometry = ReturnType<typeof chartGeometry>;
 // One screen unit in the deck.gl orbit camera is one chart pixel at zoom zero.
 export function hexScene(data: ChartData, geometry: Geometry, coverage = 0.88, heightScale = 1) {
