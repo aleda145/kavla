@@ -1,0 +1,63 @@
+.kavla-color-wheel,
+.kavla-color-hue {
+  --hues: #f00, #ff0, #0f0, #0ff, #00f, #f0f, #f00;
+}
+.kavla-color-controls button:is(:hover, :focus-visible, [aria-pressed="true"], [aria-expanded="true"]) {
+  background: #e2e8f0;
+  outline: none;
+}
+.kavla-color-controls button {
+  cursor: pointer;
+  border-radius: 3px;
+}
+.kavla-color-wheel {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: radial-gradient(white 22%, transparent 65%), conic-gradient(var(--hues));
+  box-shadow: 0 0 0 1px #000;
+}
+.kavla-color-gradient {
+  position: relative;
+  height: 120px;
+  background-image: linear-gradient(transparent, black), linear-gradient(to right, white, transparent);
+  border-radius: 3px;
+  box-shadow: 0 0 0 1px #000;
+  cursor: crosshair;
+  touch-action: none;
+}
+.kavla-color-gradient > span {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  pointer-events: none;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid white;
+  box-shadow: 0 0 0 1px #000;
+}
+.kavla-color-hue {
+  appearance: none;
+  width: 100%;
+  height: 12px;
+  border-radius: 6px;
+  background: linear-gradient(to right, var(--hues));
+  box-shadow: 0 0 0 1px #000;
+  cursor: pointer;
+  touch-action: none;
+}
+.kavla-color-hue::-webkit-slider-thumb {
+  appearance: none;
+  width: 10px;
+  height: 18px;
+  border: 2px solid black;
+  border-radius: 3px;
+  background: white;
+}
+.kavla-color-hue::-moz-range-thumb {
+  width: 6px;
+  height: 14px;
+  border: 2px solid black;
+  border-radius: 3px;
+  background: white;
+}

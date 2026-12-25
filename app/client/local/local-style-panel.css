@@ -72,3 +72,45 @@
   border: 2px solid #000;
   box-shadow: none;
 }
+
+.kavla-canvas-colors {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+}
+
+.kavla-canvas-colors .tlui-button {
+  min-width: 0;
+  width: 100%;
+  padding: 0;
+}
+
+.kavla-canvas-swatch {
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 18%);
+}
+
+.kavla-color-preview {
+  position: absolute;
+  inset: 4px;
+  border: 1px solid white;
+  border-radius: 50%;
+}
+
+.kavla-canvas-color-picker {
+  width: min(244px, calc(100vw - 20px));
+  padding: 10px;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.kavla-canvas-color-picker input[type="text"] {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+.kavla-canvas-color-picker :is(input, [role="slider"]):focus-visible {
+  outline: 3px solid #e2e8f0;
+  outline-offset: 1px;
+}
