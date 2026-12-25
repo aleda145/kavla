@@ -43,6 +43,7 @@ import { AgentLayer } from "../../AgentBlob/AgentOverlay";
 import { useAgentChatLayout } from "../../AgentBlob/AgentChatLayout";
 import { createOrFocusAgentChat } from "../../AgentBlob/agent-chat-store";
 import { LocalRoomInfoPanel } from "./LocalRoomInfoPanel";
+import { LocalStylePanel } from "./LocalStylePanel";
 import { LocalNavigationPanel } from "./LocalNavigationPanel";
 import { KavlaVersionBadge } from "./KavlaVersion";
 import { LineageHighlights } from "../canvas/LineageHighlights";
@@ -511,6 +512,7 @@ export function useLocalComponents({
   return useMemo(
     () => ({
       Toolbar: LocalToolbar,
+      StylePanel: LocalStylePanel,
       KeyboardShortcutsDialog: (props) => {
         const tools = useTools();
         const actions = useActions();
