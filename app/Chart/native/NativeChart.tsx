@@ -259,6 +259,16 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const visible = useValue("native scatter visible", () => !editor.getCulledShapes().has(shape.id), [editor, shape.id]);
   const chartReference = useChartReference(editor, shape.id);
   const plotVisible = visible || Boolean(chartReference);
+  // Follow the query even while it is running or has failed. The chart's own name identifies its SQL relations.
+  const chartTitle = useValue(
+    "chart title",
+    () => {
+      const { sourceShapeId, name } = shape.props;
+      const query = sourceShapeId ? editor.getShape<SQLTextAreaShape>(sourceShapeId as TLShapeId) : undefined;
+      return query?.type === "sql-text-area" && query.props.name ? query.props.name : name;
+    },
+    [editor, shape.props.sourceShapeId, shape.props.name]
+  );
   const sourceState = useValue(
     "native scatter source",
     () => {
@@ -1844,7 +1854,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       {chartReference &&
         createPortal(
           <ChartReferencePreview
-            name={shape.props.name}
+            name={chartTitle}
             relation={chartReference.relation}
             onGoTo={chartReference.onGoTo}
             data={currentPlot}
@@ -1860,8 +1870,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           chartReference.container
         )}
       <div className="kavla-scatter__header" style={{ height: headerHeight }}>
-        <strong className="kavla-scatter__title" title={shape.props.name}>
-          {shape.props.name}
+        <strong className="kavla-scatter__title" title={chartTitle}>
+          {chartTitle}
         </strong>
         {currentPlot && plotControls}
         {currentPlot?.lineBacktracks && canEditSource && (
