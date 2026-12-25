@@ -179,7 +179,15 @@ export function firstPlotEntry(
   return closed && containsPoint({ x: (min.x + max.x) / 2, y: (min.y + max.y) / 2 }, points) ? points.length : null;
 }
 
-export function chartGeometry(width: number, height: number, x: Axis, y: Axis, padMarks = false, geographic = false, hexPitch?: number) {
+export function chartGeometry(
+  width: number,
+  height: number,
+  x: Axis,
+  y: Axis,
+  padMarks = false,
+  geographic = false,
+  hexPitch?: number
+) {
   const pitch = ((hexPitch ?? 0) * Math.PI) / 180;
   const maxElevation = Math.min(90, height * 0.25);
   const headroom = maxElevation * Math.sin(pitch);

@@ -45,7 +45,15 @@ export const ChartReferencePreview = memo(function ChartReferencePreview({
   const geometry = useMemo(() => {
     if (!data) return null;
     const pad = data.kind === "line" || (data.kind === "scatter" && data.plan.mode === "points");
-    return chartGeometry(width, height, data.x, data.y, pad, data.kind === "map", data.plan.mode === "hexagons" ? 0 : undefined);
+    return chartGeometry(
+      width,
+      height,
+      data.x,
+      data.y,
+      pad,
+      data.kind === "map",
+      data.plan.mode === "hexagons" ? 0 : undefined
+    );
   }, [data, width, height]);
   const highlights = useMemo(() => {
     if (!data) return null;

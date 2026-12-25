@@ -9,7 +9,6 @@ import type { Mark } from "./ScatterMarks";
 import type { ChartData } from "./chart-data";
 import type { chartGeometry } from "./geometry";
 
-
 const view = new OrbitView({ orthographic: true, orbitAxis: "Z" });
 
 export default memo(function DeckHexMap({

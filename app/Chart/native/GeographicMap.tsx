@@ -76,7 +76,19 @@ function fit(map: LibreMap, data: ChartData, pitch: number) {
 }
 
 export default function GeographicMap(props: Props) {
-  const { data, highlighted, colors, legendHighlight, width, height, pitch, coverage, heightScale, interactive, onSurface } = props;
+  const {
+    data,
+    highlighted,
+    colors,
+    legendHighlight,
+    width,
+    height,
+    pitch,
+    coverage,
+    heightScale,
+    interactive,
+    onSurface,
+  } = props;
   const { ref: scrollAreaRef, indicator, isWheelEnabled } = useTldrawScrollArea({ requireScrollable: false });
   const container = useRef<HTMLDivElement>(null);
   const mapRef = useRef<LibreMap | null>(null);
@@ -86,7 +98,10 @@ export default function GeographicMap(props: Props) {
   const [offline, setOffline] = useState(false);
   const offlineRef = useRef(false);
   const [hover, setHover] = useState<{ x: number; y: number; text: string } | null>(null);
-  const marks = useMemo(() => geographicMarks(data, coverage, colors, legendHighlight), [data, coverage, colors, legendHighlight]);
+  const marks = useMemo(
+    () => geographicMarks(data, coverage, colors, legendHighlight),
+    [data, coverage, colors, legendHighlight]
+  );
   const layer = useMemo(
     () => geographicLayer(data, marks, highlighted, heightScale),
     [data, marks, highlighted, heightScale]

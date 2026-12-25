@@ -1,4 +1,15 @@
-import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  lazy,
+  Suspense,
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import { createPortal } from "react-dom";
 import {
   HTMLContainer,
@@ -324,7 +335,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const heightScale = numberSetting(shape.meta.hexHeight, 1, 0, 3);
   const hexPitch = hexagons ? numberSetting(shape.meta.hexPitch, 45, 0, 65) : undefined;
   const mapInteractive = useValue("map gestures", () => kind === "map" && editor.getCurrentToolId() === "select", [
-    editor, kind,
+    editor,
+    kind,
   ]);
   const barAggregation = kind === "bar" ? (shape.props.barAggregation ?? "sum") : undefined;
   const hasAxes = Boolean(shape.props.x && (shape.props.y || barAggregation === "count"));
@@ -340,7 +352,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     [editor, source, shape.props.limit]
   );
   const selectionInputSQL = selectionSource?.sql;
-  const canSelect = Boolean(selectionInputSQL) && (kind === "line" || kind === "bar" || kind === "scatter" || kind === "map");
+  const canSelect =
+    Boolean(selectionInputSQL) && (kind === "line" || kind === "bar" || kind === "scatter" || kind === "map");
   const areaValue = useValue("placed chart area", () => chartAreaValue(editor, shape), [editor, shape]);
   const saved = useMemo(() => {
     try {
@@ -412,7 +425,9 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const inlineHexControls = hexagons && !compact && shape.props.w - actionBarWidth >= 340;
   const colorColumn = hexagons ? null : shape.props.color;
   const controlsHeight =
-    compact && (!hasAxes || xKind === "category") ? 0 : 28 + (inlineHexControls ? 44 : !compact && colorColumn ? 24 : 0);
+    compact && (!hasAxes || xKind === "category")
+      ? 0
+      : 28 + (inlineHexControls ? 44 : !compact && colorColumn ? 24 : 0);
   const [exporting, setExporting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [errorFooter, setErrorFooter] = useState<HTMLDivElement | null>(null);
@@ -553,7 +568,14 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
 
   // Linked queries always use the confirmed overview, even during a drag.
   useLayoutEffect(() => {
-    if (!source || !plotReady || !fullPlot || fullPlot.kind === "bar" || fullPlot.kind === "map" || fullPlot.approximate)
+    if (
+      !source ||
+      !plotReady ||
+      !fullPlot ||
+      fullPlot.kind === "bar" ||
+      fullPlot.kind === "map" ||
+      fullPlot.approximate
+    )
       return;
     const snapshot = {
       data: fullPlot,
@@ -613,7 +635,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
           }
         }
         setPlotStatus({ startTime: Date.now() });
-        const reuse = kind !== "bar" && kind !== "map" && shape.props.limit === null ? savedPlotSource(editor, source.id) : undefined;
+        const reuse =
+          kind !== "bar" && kind !== "map" && shape.props.limit === null
+            ? savedPlotSource(editor, source.id)
+            : undefined;
         const load = () =>
           viz.load(
             {
@@ -622,7 +647,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
               source: { ...source, ...reuse },
               props: shape.props,
               options: {
-                xLog, yLog, width: queryWidth, height: queryHeight,
+                xLog,
+                yLog,
+                width: queryWidth,
+                height: queryHeight,
                 ...(hexagons && { hexColumns: legacyColumns, hexRadiusMeters: radiusMeters }),
               },
               resize: fullPlot?.plotId,
@@ -630,7 +658,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
             signal
           );
         const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => !signal.aborted);
-        if (!signal.aborted) setLoaded({ data: result, mapKey, revision: requestKey, settings, viz, queryWidth, queryHeight });
+        if (!signal.aborted)
+          setLoaded({ data: result, mapKey, revision: requestKey, settings, viz, queryWidth, queryHeight });
       })()
         .catch((error) => {
           if (!signal.aborted) {
@@ -870,7 +899,9 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   }
   // Keep the map mounted while the worker replaces bins or refreshes the source.
   const mapData =
-    kind === "map" && loaded?.viz === viz && loaded.mapKey === mapKey && loaded.data.kind === "map" ? loaded.data : null;
+    kind === "map" && loaded?.viz === viz && loaded.mapKey === mapKey && loaded.data.kind === "map"
+      ? loaded.data
+      : null;
   const displayedRadius =
     radiusMeters ??
     (mapData?.plan.mode === "hexagons" && mapData.valid
@@ -1354,7 +1385,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       }
     }
     // A loose tail alone must not give its chart ownership of a loop drawn on another chart.
-    if (mode === "existing" && (loop ? !enclosesArea(frameLoop(loop), true) : !editor.getSelectedShapeIds().includes(drawing.id)))
+    if (
+      mode === "existing" &&
+      (loop ? !enclosesArea(frameLoop(loop), true) : !editor.getSelectedShapeIds().includes(drawing.id))
+    )
       return null;
     if (!loop && points.every((p) => Math.hypot(p.x - start.x, p.y - start.y) * editor.getZoomLevel() < 3)) return null;
     const loopEntry = loop ? firstPlotEntry(frameLoop(loop), true) : null;
@@ -1714,7 +1748,13 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     setExporting(true);
     try {
       await exportNativeChart(
-        currentPlot, width, height, displayed, source?.name ?? "chart", format, colors,
+        currentPlot,
+        width,
+        height,
+        displayed,
+        source?.name ?? "chart",
+        format,
+        colors,
         hexPitch,
         liveMap && geometry ? () => ({ ...liveMap.capture(), geometry }) : undefined,
         { coverage, heightScale }
@@ -2186,7 +2226,9 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
             ) : failure && !currentPlot?.valid ? (
               <BrokenChart editor={editor} failure={failure} footer={errorFooter} />
             ) : kind === "map" && !hasAxes ? (
-              <div role="status" className="kavla-scatter__message">Choose numeric longitude and latitude columns in degrees.</div>
+              <div role="status" className="kavla-scatter__message">
+                Choose numeric longitude and latitude columns in degrees.
+              </div>
             ) : visible && source && !shape.props.x && !shape.props.y ? (
               <AutoChartSuggestion
                 errorFooter={errorFooter}
@@ -2268,7 +2310,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 )}
               </div>
               {inlineHexControls && (
-                <HexControls radiusMeters={displayedRadius} coverage={coverage} heightScale={heightScale} onChange={setMeta} />
+                <HexControls
+                  radiusMeters={displayedRadius}
+                  coverage={coverage}
+                  heightScale={heightScale}
+                  onChange={setMeta}
+                />
               )}
               {!compact && colorColumn && (
                 <ChartColorLegend
@@ -2425,7 +2472,15 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
               chart={shape}
               source={source}
               pickerOpen={pickerOpen}
-              title={coordinate ? (field === "x" ? "Longitude" : "Latitude") : field === "color" ? "Color" : `${field.toUpperCase()}-Axis`}
+              title={
+                coordinate
+                  ? field === "x"
+                    ? "Longitude"
+                    : "Latitude"
+                  : field === "color"
+                    ? "Color"
+                    : `${field.toUpperCase()}-Axis`
+              }
               value={shape.props[field]}
               options={field === "color" ? [{ value: null, label: "None" }, ...options] : options}
               onSelect={(value) => updateProps({ [field]: value })}
@@ -2444,7 +2499,10 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
             pickerOpen={pickerOpen}
             title="Layer"
             value={shape.props.mapLayer}
-            options={[{ value: "hexagons", label: "3D hexagons" }, { value: "points", label: "Points" }]}
+            options={[
+              { value: "hexagons", label: "3D hexagons" },
+              { value: "points", label: "Points" },
+            ]}
             onSelect={(mapLayer) => updateProps({ mapLayer })}
           />
         )}
@@ -2488,7 +2546,12 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
               </button>
             </div>
             {hexagons && !inlineHexControls && (
-              <HexControls radiusMeters={displayedRadius} coverage={coverage} heightScale={heightScale} onChange={setMeta} />
+              <HexControls
+                radiusMeters={displayedRadius}
+                coverage={coverage}
+                heightScale={heightScale}
+                onChange={setMeta}
+              />
             )}
             {hexagons && (
               <label className="kavla-chart__field">
@@ -2575,14 +2638,18 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
             <div className="kavla-scatter__scales">
               <button
                 className="kavla-scatter__button"
-                disabled={!currentPlot || (kind === "map" && !surface) || provisional !== undefined || needsDetail || exporting}
+                disabled={
+                  !currentPlot || (kind === "map" && !surface) || provisional !== undefined || needsDetail || exporting
+                }
                 onClick={() => void download("png")}
               >
                 Export PNG
               </button>
               <button
                 className="kavla-scatter__button"
-                disabled={!currentPlot || (kind === "map" && !surface) || provisional !== undefined || needsDetail || exporting}
+                disabled={
+                  !currentPlot || (kind === "map" && !surface) || provisional !== undefined || needsDetail || exporting
+                }
                 onClick={() => void download("svg")}
               >
                 Export SVG

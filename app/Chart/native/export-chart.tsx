@@ -102,15 +102,17 @@ export async function exportNativeChart(
         </g>
         <text x={16} y={footerBottom - 24} fontSize={10}>
           {data.total.toLocaleString()} input rows
-          {hexagons ? ` · ${maximum.toLocaleString()} rows in tallest hexagon` : data.kind === "bar"
-            ? ` · ${chartYLabel(data)} per category`
-            : data.reduced
-              ? map || data.kind === "scatter"
-                ? data.approximate
-                  ? " · approximate density bins"
-                  : " · density bins"
-                : " · extrema preserved"
-              : ""}
+          {hexagons
+            ? ` · ${maximum.toLocaleString()} rows in tallest hexagon`
+            : data.kind === "bar"
+              ? ` · ${chartYLabel(data)} per category`
+              : data.reduced
+                ? map || data.kind === "scatter"
+                  ? data.approximate
+                    ? " · approximate density bins"
+                    : " · density bins"
+                  : " · extrema preserved"
+                : ""}
         </text>
         {data.plan.mode === "density" && (
           <g transform={`translate(16,${footerBottom - 16})`}>
