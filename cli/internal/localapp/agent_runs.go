@@ -16,11 +16,13 @@ import (
 )
 
 const agentRunTimeout = 15 * time.Minute
+const agentToolTimeout = 8 * time.Minute
 const agentLensGenerationTimeout = 10 * time.Minute
 
 type agentToolState struct {
 	CallID    string                 `json:"callId"`
 	Tool      string                 `json:"tool"`
+	ReadOnly  bool                   `json:"readOnly,omitempty"`
 	Arguments map[string]interface{} `json:"arguments"`
 	Status    string                 `json:"status"`
 	Success   bool                   `json:"success"`
@@ -31,6 +33,7 @@ type agentToolState struct {
 }
 
 type agentRunState struct {
+	MCP             bool              `json:"mcp,omitempty"`
 	Thoughts        []agentThought    `json:"thoughts,omitempty"`
 	MaxToolCalls    int               `json:"maxToolCalls"`
 	ID              string            `json:"id"`
@@ -177,6 +180,11 @@ func (s *Server) finishAgentRun(id, status, message string) {
 	s.agentMu.Lock()
 	run := s.agentRun
 	if !activeAgentRun(run) || run.ID != id {
+		s.agentMu.Unlock()
+		return
+	}
+	if run.MCP {
+		s.finishMCPRunLocked(run, status, message)
 		s.agentMu.Unlock()
 		return
 	}
@@ -352,7 +360,7 @@ func (s *Server) handleAgentToolCall(requestID json.RawMessage, params json.RawM
 	reject := ""
 	if err != nil || request.CallID == "" {
 		reject = "Invalid canvas tool call."
-	} else if !activeAgentRun(run) || run.ThreadID != request.ThreadID || (run.TurnID != "" && run.TurnID != request.TurnID) {
+	} else if !activeAgentRun(run) || run.MCP || run.ThreadID != request.ThreadID || (run.TurnID != "" && run.TurnID != request.TurnID) {
 		reject = "This agent run is no longer active."
 	} else if (request.Namespace != "" && request.Namespace != "kavla") || !isAllowedAgentCanvasTool(request.Tool) {
 		reject = "Only Kavla canvas tools are available."
@@ -396,7 +404,7 @@ func (s *Server) handleAgentToolCall(requestID json.RawMessage, params json.RawM
 		return
 	}
 	go func() {
-		timer := time.NewTimer(8 * time.Minute)
+		timer := time.NewTimer(agentToolTimeout)
 		defer timer.Stop()
 		select {
 		case <-ctx.Done():
@@ -428,7 +436,7 @@ func (s *Server) handleAgentToolClaim(w http.ResponseWriter, r *http.Request) {
 	s.agentMu.Lock()
 	run := s.agentRun
 	claimed := false
-	if activeAgentRun(run) && run.ID == request.RunID && run.ClientID == request.ClientID {
+	if activeAgentRun(run) && run.ID == request.RunID && run.ClientID == request.ClientID && (!run.MCP || run.ctx.Err() == nil) {
 		for _, call := range run.Tools {
 			if call.CallID == request.CallID && call.Status == "pending" {
 				call.Status = "running"
@@ -438,8 +446,11 @@ func (s *Server) handleAgentToolClaim(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	if claimed && run.MCP {
+		s.publishMCPRunLocked()
+	}
 	s.agentMu.Unlock()
-	if claimed {
+	if claimed && !run.MCP {
 		s.publishAgentRuns(true)
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -449,7 +460,8 @@ func (s *Server) handleAgentToolClaim(w http.ResponseWriter, r *http.Request) {
 func (s *Server) acceptAgentToolResult(request agentToolResultRequest) error {
 	s.agentMu.Lock()
 	run, client := s.agentRun, s.agentClient
-	if !activeAgentRun(run) || run.ID != request.RunID || run.ClientID != request.ClientID || client == nil {
+	if !activeAgentRun(run) || run.ID != request.RunID || run.ClientID != request.ClientID ||
+		(run.MCP && run.ctx.Err() != nil) || (!run.MCP && client == nil) {
 		s.agentMu.Unlock()
 		return fmt.Errorf("this agent run is no longer active")
 	}
@@ -477,6 +489,15 @@ func (s *Server) acceptAgentToolResult(request agentToolResultRequest) error {
 		value = map[string]interface{}{"error": request.Error}
 	}
 	call.Result, call.Success, call.Error, call.Status = value, request.Success, request.Error, "completed"
+	if run.MCP {
+		status := "completed"
+		if !request.Success {
+			status = "failed"
+		}
+		s.finishMCPRunLocked(run, status, request.Error)
+		s.agentMu.Unlock()
+		return nil
+	}
 	run.Status, run.Activity = "running", "Thinking…"
 	run.Revision++
 	requestID := call.RequestID
@@ -512,7 +533,9 @@ func (s *Server) handleAgentGenerateLens(w http.ResponseWriter, r *http.Request)
 	}
 	s.agentMu.Lock()
 	run, client := s.agentRun, s.agentClient
-	if !activeAgentRun(run) || run.ID != request.RunID || run.ClientID != request.ClientID || client == nil {
+	if !activeAgentRun(run) || run.ID != request.RunID || run.ClientID != request.ClientID || client == nil ||
+		(run.MCP && (run.ctx.Err() != nil || run.Tools[0].Status != "running" ||
+			(run.Tools[0].Tool != "create_lens" && run.Tools[0].Tool != "update_lens"))) {
 		s.agentMu.Unlock()
 		writeAPIError(w, 409, fmt.Errorf("this agent run is no longer active"))
 		return
@@ -536,8 +559,13 @@ func (s *Server) handleAgentGenerateLens(w http.ResponseWriter, r *http.Request)
 	parent, model := run.ctx, run.Model
 	run.Activity = "Generating Lens…"
 	run.Revision++
+	if run.MCP {
+		s.publishMCPRunLocked()
+	}
 	s.agentMu.Unlock()
-	s.publishAgentRuns(true)
+	if !run.MCP {
+		s.publishAgentRuns(true)
+	}
 	ctx, cancel := context.WithTimeout(parent, agentLensGenerationTimeout)
 	stop := context.AfterFunc(r.Context(), cancel)
 	defer stop()

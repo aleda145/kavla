@@ -29,6 +29,7 @@ import { connectShapes, disconnectShapes } from "../util/shapeConnections";
 import { getUniqueName } from "../util/getUniqueName";
 import { getFallbackNodePosition } from "../client/canvas/fallbackNodePosition";
 import { getAgentContextShapeIds } from "./agent-chat-store";
+import { getCanvasBadges, isContextShape } from "./agent-shape-references";
 import { getAgentLayout, agentPlacementMeta, getAgentPlacement, getAgentShapeBounds } from "./agentLayout";
 
 const SAMPLE_ROW_LIMIT = 20;
@@ -161,6 +162,7 @@ function describeShape(editor: Editor, shape: TLShape): Record<string, unknown> 
       linkedTableId: query.props.linkedTableId,
       showTable: query.props.showTable,
       error: query.props.error,
+      isRunning: query.props.isRunning,
       stale: query.props.stale,
       isDirty: query.props.isDirty,
     };
@@ -584,26 +586,66 @@ async function dispatchAgentCanvasTool(
 ): Promise<ToolResult> {
   env.signal.throwIfAborted();
   switch (tool) {
+    case "list_canvas_shapes": {
+      const offset = typeof args.offset === "number" ? args.offset : 0;
+      const badges = getCanvasBadges(editor);
+      const shapes = badges.slice(offset, offset + 50).map(({ id, name }) => ({
+        id,
+        label: name.slice(0, 200),
+        shapeType: editor.getShape(id as TLShapeId)?.type,
+        bounds: getAgentShapeBounds(editor, id as TLShapeId),
+      }));
+      return boundedResult({
+        shapes,
+        total: badges.length,
+        nextOffset: offset + shapes.length < badges.length ? offset + shapes.length : null,
+        selectedShapeIds: editor.getSelectedShapeIds(),
+      });
+    }
+    case "get_query_result": {
+      const query = getDataShapeOrThrow(editor, requiredString(args, "shapeId"));
+      if (query.type !== "sql-text-area") throw new Error("Choose a visible query with a loaded result.");
+      const { lastRunStats, isRunning, isDirty, stale, error } = query.props;
+      if (!lastRunStats || isRunning || isDirty || stale || error) throw new Error("The query has no current result.");
+      const offset = typeof args.offset === "number" ? args.offset : 0;
+      const limit = typeof args.limit === "number" ? args.limit : 20;
+      const { rows } = await env.data.getQueryResultPage({ shapeId: query.id, offset, limit, signal: env.signal });
+      env.signal.throwIfAborted();
+      const current = editor.getShape<SQLTextAreaShape>(query.id)?.props;
+      if (
+        !current ||
+        current.lastRunStats !== lastRunStats ||
+        current.isRunning ||
+        current.isDirty ||
+        current.stale ||
+        current.error
+      )
+        throw new Error("The query changed while reading its result.");
+      // Wide results may need smaller pages to keep complete rows and a usable cursor.
+      let page = rows;
+      for (;;) {
+        const nextOffset = offset + page.length;
+        const result = boundedResult({
+          shapeId: query.id,
+          name: query.props.name,
+          rowCount: lastRunStats.rowCount,
+          offset,
+          nextOffset: page.length && nextOffset < lastRunStats.rowCount ? nextOffset : null,
+          rows: page,
+        });
+        if (!result.truncated || page.length <= 1) return result;
+        page = page.slice(0, Math.floor(page.length / 2));
+      }
+    }
     case "get_canvas_context": {
       const requestedIds = Array.isArray(args.shapeIds)
         ? args.shapeIds.filter((id): id is string => typeof id === "string")
         : editor
             .getCurrentPageShapes()
-            .filter((shape) =>
-              [
-                "data-source",
-                "sql-text-area",
-                "sql-result-table",
-                "chart-shape",
-                "note",
-                "lens-shape",
-                "summary-shape",
-                "knob",
-              ].includes(shape.type)
-            )
+            .filter(isContextShape)
             .slice(0, 50)
             .map((shape) => String(shape.id));
-      return hydratePromptCanvasContext(editor, env.data, requestedIds);
+      return hydratePromptCanvasContext(editor, env.data, requestedIds, env.signal);
     }
     case "create_query":
       return createQuery(editor, args, env, onActivityShape);
@@ -858,7 +900,8 @@ function createSummary(editor: Editor, args: ToolArguments, env: AgentToolEnviro
 export async function hydratePromptCanvasContext(
   editor: Editor,
   data: AgentToolEnvironment["data"],
-  shapeIds?: string[]
+  shapeIds?: string[],
+  signal?: AbortSignal
 ) {
   const context = buildPromptCanvasContext(editor, shapeIds);
   const shapes = context.shapes as Record<string, unknown>[];
@@ -867,10 +910,11 @@ export async function hydratePromptCanvasContext(
       .filter((shape) => shape.type === "query")
       .slice(0, 6)
       .map(async (shape) => {
-        if (shape.isDirty || shape.stale || shape.error) return;
+        if (shape.isRunning || shape.isDirty || shape.stale || shape.error) return;
         try {
-          shape.sampleRows = await getAgentDataPreview(editor, String(shape.id), data, 5);
+          shape.sampleRows = await getAgentDataPreview(editor, String(shape.id), data, 5, signal);
         } catch (error) {
+          signal?.throwIfAborted();
           shape.previewUnavailable = error instanceof Error ? error.message : String(error);
         }
       })

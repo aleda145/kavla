@@ -35,7 +35,15 @@ func (s *Server) currentAgentAuth() map[string]interface{} {
 	defer s.agentMu.Unlock()
 	mode, key, source := s.agentAuthLocked()
 	config := s.apiProviderLocked()
-	return map[string]interface{}{"mode": mode, "hasApiKey": key != "", "hasEnvironmentKey": environmentAPIKey(config.BaseURL) != "", "keySource": source, "baseUrl": config.BaseURL, "model": config.Model, "hasHeaders": len(config.Headers) > 0, "maxToolCalls": config.MaxToolCalls}
+	mcpMode := "off"
+	if s.mcp != nil && s.mcp.ctx.Err() == nil {
+		mcpMode = s.mcp.mode
+	}
+	return map[string]interface{}{
+		"mode": mode, "hasApiKey": key != "", "hasEnvironmentKey": environmentAPIKey(config.BaseURL) != "",
+		"keySource": source, "baseUrl": config.BaseURL, "model": config.Model, "hasHeaders": len(config.Headers) > 0,
+		"maxToolCalls": config.MaxToolCalls, "mcpMode": mcpMode,
+	}
 }
 
 func (s *Server) handleAgentAuth(w http.ResponseWriter, r *http.Request) {

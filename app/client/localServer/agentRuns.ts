@@ -7,6 +7,7 @@ import { randomUUID } from "../../util/randomUUID";
 export type AgentToolCall = {
   callId: string;
   tool: string;
+  readOnly?: boolean;
   arguments: Record<string, unknown>;
   status: "pending" | "running" | "completed" | "cancelled";
   success: boolean;
@@ -15,6 +16,7 @@ export type AgentToolCall = {
   startedAt: number;
 };
 export type AgentRun = {
+  mcp?: boolean;
   thoughts?: { id: string; text: string }[];
   id: string;
   documentId: string;
@@ -32,7 +34,9 @@ export type AgentRun = {
   tools: AgentToolCall[];
 };
 let runs: AgentRun[] = [];
-let cachedRuns: AgentRun[] = [];
+let mcpRun: AgentRun | null = null;
+let cachedHistory: AgentRun[] = [];
+let cachedRuns: AgentRun[] | null = null;
 let cachedSource: AgentRun[] | null = null;
 let cachedDocument: string | undefined;
 const listeners = new Set<() => void>();
@@ -61,22 +65,38 @@ export function notifyAgentRuns(value: unknown) {
     });
   listeners.forEach((listener) => listener());
 }
-export function getAgentRuns() {
+export function notifyMCPRun(value: unknown) {
+  const run = value as AgentRun | null;
+  mcpRun = run?.mcp && Array.isArray(run.tools) && run.clientId === agentClientId ? run : null;
+  cachedRuns = null;
+  listeners.forEach((listener) => listener());
+}
+function getAgentHistory() {
   const documentId = getActiveLocalSession()?.documentId;
   if (cachedSource !== runs || cachedDocument !== documentId) {
     cachedSource = runs;
     cachedDocument = documentId;
-    cachedRuns = runs.filter((run) => run.documentId === documentId);
+    cachedHistory = runs.filter((run) => run.documentId === documentId);
+    cachedRuns = null;
   }
+  return cachedHistory;
+}
+export function getAgentRuns() {
+  const history = getAgentHistory();
+  cachedRuns ??= mcpRun && mcpRun.documentId === cachedDocument ? [...history, mcpRun] : history;
   return cachedRuns;
 }
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+}
+export function useAgentHistory() {
+  return useSyncExternalStore(subscribe, getAgentHistory);
+}
 export function useAgentRuns() {
-  return useSyncExternalStore((listener) => {
-    listeners.add(listener);
-    return () => {
-      listeners.delete(listener);
-    };
-  }, getAgentRuns);
+  return useSyncExternalStore(subscribe, getAgentRuns);
 }
 export async function agentRequest<T>(path: string, payload: unknown, signal?: AbortSignal): Promise<T> {
   const response = await sessionFetch(`/api/agent/${path}`, {

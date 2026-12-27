@@ -1,7 +1,17 @@
 package agent
 
-func dynamicTools() []map[string]interface{} {
-	tools := []map[string]interface{}{
+type CanvasTool struct {
+	Type        string                 `json:"type"`
+	Name        string                 `json:"name"`
+	Description string                 `json:"description"`
+	InputSchema map[string]interface{} `json:"inputSchema"`
+	ReadOnly    bool                   `json:"-"`
+}
+
+// Return fresh schemas so adding provider-specific fields doesn't affect
+// the other tool lists.
+func canvasTools() []CanvasTool {
+	return []CanvasTool{
 		tool("get_canvas_context", "List the data sources, SQL queries, query results, charts, knobs with their current values/configuration, and notes currently on the Kavla canvas.", map[string]interface{}{
 			"type": "object",
 			"properties": map[string]interface{}{
@@ -76,28 +86,83 @@ func dynamicTools() []map[string]interface{} {
 			"artifacts": map[string]interface{}{"type": "array", "maxItems": 6, "items": objectSchema(map[string]interface{}{"shapeId": map[string]string{"type": "string"}, "title": map[string]string{"type": "string"}, "note": map[string]string{"type": "string"}}, "shapeId", "title", "note")},
 		}, "question", "answer", "sections", "artifacts")),
 	}
+}
+
+func dynamicTools() []map[string]interface{} {
 	return []map[string]interface{}{{
 		"type":        "namespace",
 		"name":        "kavla",
 		"description": "Inspect and change the current Kavla analytics canvas. These are the only tools you may use.",
-		"tools":       tools,
+		"tools":       agentTools(),
 	}}
 }
 
-func tool(name, description string, schema map[string]interface{}) map[string]interface{} {
-	switch name {
-	case "get_canvas_context", "compute_column_profiles", "create_query", "update_query", "run_query", "create_chart", "update_chart", "create_lens", "update_lens", "create_knob", "update_knob":
+func tool(name, description string, schema map[string]interface{}) CanvasTool {
+	readOnly := name == "get_canvas_context" || name == "list_canvas_shapes" || name == "get_query_result"
+	return CanvasTool{Type: "function", Name: name, Description: description, InputSchema: schema, ReadOnly: readOnly}
+}
+
+// Only the built-in Agent needs progress messages for its chat.
+func agentTools() []CanvasTool {
+	tools := canvasTools()
+	for _, tool := range tools {
+		switch tool.Name {
+		case "get_canvas_context", "compute_column_profiles", "create_query", "update_query", "run_query", "create_chart", "update_chart", "create_lens", "update_lens", "create_knob", "update_knob":
+		default:
+			continue
+		}
+		schema := tool.InputSchema
 		properties := schema["properties"].(map[string]interface{})
 		properties["progress"] = map[string]interface{}{"type": "string", "minLength": 1, "maxLength": 600, "description": "Brief user-facing explanation of this step: what you are checking and why, or what the previous result changes about the next step. One or two sentences, grounded in available evidence."}
 		required, _ := schema["required"].([]string)
 		schema["required"] = append(required, "progress")
 	}
-	return map[string]interface{}{
-		"type":        "function",
-		"name":        name,
-		"description": description,
-		"inputSchema": schema,
+	return tools
+}
+
+// MCP clients can page through a canvas independently of the Agent's chat
+// context. Only register tools included in the editor's grant.
+func MCPTools(allowEdits bool) []CanvasTool {
+	offset := map[string]interface{}{"type": "integer", "minimum": 0, "maximum": int64(1<<53 - 1), "description": "Zero-based start, defaults to 0."}
+	tools := []CanvasTool{
+		tool("list_canvas_shapes", "List up to 50 analytics shapes and notes on the current page with IDs, labels, types and bounds. Pass nextOffset as offset for the next page. Use get_canvas_context with shapeIds for details.", map[string]interface{}{
+			"type": "object", "properties": map[string]interface{}{"offset": offset}, "additionalProperties": false,
+		}),
+		tool("get_query_result", "Read a page of a current, loaded result without running SQL. Supply a query or a linked table, chart or Lens. Previews shorten long cells and include up to 80 columns. Use a smaller limit for wide rows.", objectSchema(map[string]interface{}{
+			"shapeId": map[string]string{"type": "string"},
+			"offset":  offset,
+			"limit":   map[string]interface{}{"type": "integer", "minimum": 1, "maximum": 100, "description": "Rows to read, defaults to 20."},
+		}, "shapeId")),
 	}
+	for _, def := range canvasTools() {
+		if !allowEdits && !def.ReadOnly {
+			continue
+		}
+		switch def.Name {
+		case "get_canvas_context":
+			def.Description += " Includes sample rows and dependencies. For large canvases, use list_canvas_shapes and supply specific shapeIds."
+			properties := def.InputSchema["properties"].(map[string]interface{})
+			properties["shapeIds"].(map[string]interface{})["maxItems"] = 50
+		case "create_lens", "update_lens":
+			def.Description += " Uses the canvas's configured Agent provider. Supply visualPrompt."
+			if def.Name == "update_lens" {
+				def.InputSchema["required"] = []string{"shapeId", "visualPrompt"}
+			}
+		case "create_summary":
+			def.Description = "Add a summary with a one-sentence answer, interpretation and supporting sections. Cite successful evidence shapes. Short answers can use empty sections."
+		}
+		tools = append(tools, def)
+	}
+	if allowEdits {
+		tools = append(tools, tool("move_shapes", "Move existing shapes by their top-left page coordinates. Check bounds with list_canvas_shapes and leave 30 units of clearance. Overlapping moves fail together.", objectSchema(map[string]interface{}{
+			"moves": map[string]interface{}{"type": "array", "minItems": 1, "maxItems": 12, "items": objectSchema(map[string]interface{}{
+				"shapeId": map[string]string{"type": "string"},
+				"x":       map[string]string{"type": "number"},
+				"y":       map[string]string{"type": "number"},
+			}, "shapeId", "x", "y")},
+		}, "moves")))
+	}
+	return tools
 }
 
 func knobSchema(updating bool) map[string]interface{} {

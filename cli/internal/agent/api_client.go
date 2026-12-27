@@ -327,11 +327,11 @@ func (c *APIClient) emit(method, threadID, turnID string, fields map[string]inte
 }
 
 func chatCompletionTools() []map[string]interface{} {
-	functions := dynamicTools()[0]["tools"].([]map[string]interface{})
+	functions := agentTools()
 	tools := make([]map[string]interface{}, 0, len(functions))
 	for _, function := range functions {
 		tools = append(tools, map[string]interface{}{"type": "function", "function": map[string]interface{}{
-			"name": function["name"], "description": function["description"], "parameters": function["inputSchema"],
+			"name": function.Name, "description": function.Description, "parameters": function.InputSchema,
 		}})
 	}
 	return tools

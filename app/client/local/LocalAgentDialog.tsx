@@ -7,6 +7,7 @@ import { CheckCircle2, Loader2, RefreshCw, Sparkles, X } from "lucide-react";
 import { setAgentModelSelection, useAgentModels, useAgentStatus } from "../localServer/agentStore";
 import { useData } from "../useLocalServer";
 import { useEscapeKey } from "../../util/useEscapeKey";
+import { LocalMCPSettings } from "./LocalMCPSettings";
 
 export function LocalAgentDialog({ onClose, onOpenChat }: { onClose: () => void; onOpenChat: () => void }) {
   const status = useAgentStatus();
@@ -15,6 +16,7 @@ export function LocalAgentDialog({ onClose, onOpenChat }: { onClose: () => void;
   const ready = status.state === "ready";
   const needsSetup = status.state === "missing" || status.state === "auth_required";
   const runs = useAgentRuns();
+  const recentRuns = runs.filter((run) => !run.mcp);
   const [runError, setRunError] = useState<string | null>(null);
   const auth = useAgentAuth();
   const [authMode, setAuthMode] = useState<AgentAuth["mode"]>(auth.mode);
@@ -146,7 +148,7 @@ export function LocalAgentDialog({ onClose, onOpenChat }: { onClose: () => void;
           }}
         >
           <Sparkles color="#6d28d9" size={18} strokeWidth={2.7} />
-          <strong style={{ fontSize: 14, fontWeight: 900 }}>Agent settings</strong>
+          <strong style={{ fontSize: 14, fontWeight: 900 }}>Agent and MCP settings</strong>
           <button
             aria-label="Close agent settings"
             onClick={onClose}
@@ -170,6 +172,8 @@ export function LocalAgentDialog({ onClose, onOpenChat }: { onClose: () => void;
         </div>
 
         <div style={{ display: "flex", flexDirection: "column", gap: 12, padding: 16 }}>
+          <LocalMCPSettings mainModel={modelSelection.mainModel} />
+
           <div
             style={{
               alignItems: "center",
@@ -470,11 +474,11 @@ export function LocalAgentDialog({ onClose, onOpenChat }: { onClose: () => void;
             </label>
           </div>
 
-          {runs.length > 0 && (
+          {recentRuns.length > 0 && (
             <details aria-label="Recent agent runs" style={{ border: "2px solid #000", borderRadius: 8, padding: 10 }}>
               <summary style={{ fontSize: 12, fontWeight: 800, cursor: "pointer" }}>Recent runs</summary>
               <div style={{ maxHeight: 190, overflowY: "auto", marginTop: 6 }}>
-                {[...runs]
+                {recentRuns
                   .reverse()
                   .slice(0, 10)
                   .map((run) => (

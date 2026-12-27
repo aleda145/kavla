@@ -28,7 +28,8 @@ var runCmd = &cobra.Command{
 	Long: `Start the local Kavla web server, reopen the most recently used canvas,
 and make all configured CLI data sources available to it. First-time runs seed
 ~/.kavla/titanic.kavla and a Titanic DuckDB source from the bundled demo.
-The standalone CLI prints the canvas URL and offers to launch a browser in a terminal.`,
+The standalone CLI prints the canvas URL and offers to launch a browser in a terminal.
+To connect an MCP client, open Agent settings on a localhost canvas and enable MCP.`,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		documentPath, err := startupCanvasPath()

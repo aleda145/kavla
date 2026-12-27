@@ -28,6 +28,7 @@ import {
   useValue,
 } from "tldraw";
 import { useCliStatus } from "../localServer/runtimeStore";
+import { useAgentAuth } from "../localServer/agentAuth";
 import {
   Asterisk,
   Database,
@@ -189,6 +190,11 @@ function LocalDocumentControls({
   const [dialogMode, setDialogMode] = useState<"load" | "new" | null>(null);
   const [showSources, setShowSources] = useState(false);
   const [showAgentStatus, setShowAgentStatus] = useState(false);
+  const { mcpMode } = useAgentAuth();
+  const agentTitle =
+    mcpMode === "off"
+      ? "Agent and MCP settings"
+      : `Agent settings · MCP is on (${mcpMode === "read" ? "read only" : "edits and queries"})`;
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -327,17 +333,30 @@ function LocalDocumentControls({
         <span className="kavla-control-label">Sources</span>
       </button>
       <button
-        aria-label="Agent connection settings"
+        aria-label={agentTitle}
         className="kavla-document-control"
         data-action="agent"
         disabled={!documentsAvailable}
         onClick={() => setShowAgentStatus(true)}
         onPointerDown={(event) => event.stopPropagation()}
-        title={documentsAvailable ? "Agent connection settings" : "Run Kavla through the CLI to use the Agent"}
+        title={documentsAvailable ? agentTitle : "Run Kavla through the CLI to use the Agent"}
         type="button"
       >
         <Sparkles color="#6d28d9" size={14} />
         <span className="kavla-control-label">Agent</span>
+        {mcpMode !== "off" && (
+          <span
+            aria-hidden="true"
+            style={{
+              background: mcpMode === "read" ? "#4ade80" : "#fde047",
+              border: "1.5px solid black",
+              borderRadius: "50%",
+              width: 9,
+              height: 9,
+              flexShrink: 0,
+            }}
+          />
+        )}
       </button>
       {dialogMode ? (
         <LocalSaveDialog

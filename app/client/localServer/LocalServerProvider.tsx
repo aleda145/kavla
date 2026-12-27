@@ -7,7 +7,14 @@ import {
 import { backendRevision, withBackendActivity, sessionFetch, resetBackendCaches } from "../backendCompute";
 import { loadQueryResultRows } from "../loadQueryResultRows";
 import { notifyAgentAuth } from "./agentAuth";
-import { notifyAgentRuns, agentClientId, getAgentRuns, isAgentRunActive, cancelAgentRun } from "./agentRuns";
+import {
+  notifyAgentRuns,
+  notifyMCPRun,
+  agentClientId,
+  getAgentRuns,
+  isAgentRunActive,
+  cancelAgentRun,
+} from "./agentRuns";
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, type ReactNode } from "react";
 import { tableFromIPC } from "apache-arrow";
 import { getActiveLocalSession } from "../local/localSession";
@@ -84,6 +91,7 @@ export function LocalServerProvider({ children }: { children: ReactNode }) {
 
     const unsubscribeConnection = subscribeCanvasConnection(() => {
       if (getCanvasConnection().status !== "ready") {
+        notifyMCPRun(null);
         notifyCliStatus(false);
         notifyAgentStatus({ state: "error", message: "The server connection is disconnected. Reconnecting…" });
       }
@@ -132,6 +140,9 @@ export function LocalServerProvider({ children }: { children: ReactNode }) {
             break;
           case "runs":
             notifyAgentRuns(event.data);
+            break;
+          case "mcp_run":
+            notifyMCPRun(event.data);
             break;
           case "status":
             notifyAgentStatus(event.data);

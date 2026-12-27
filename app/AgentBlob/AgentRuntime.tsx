@@ -8,6 +8,7 @@ import {
   createAgentToolEnvironment,
   getAgentRuns,
   isAgentRunActive,
+  useAgentHistory,
   useAgentRuns,
 } from "../client/localServer/agentRuns";
 import { stageCanvas } from "../client/local/localSession";
@@ -28,7 +29,8 @@ import {
 export function AgentRuntime() {
   const editor = useEditor();
   const data = useData();
-  const runs = useAgentRuns();
+  const allRuns = useAgentRuns();
+  const runs = useAgentHistory();
   const controllers = useRef(new Map<string, AbortController>());
   const handled = useRef(new Set<string>());
   const observedActiveRuns = useRef(new Set<string>());
@@ -36,7 +38,7 @@ export function AgentRuntime() {
   const onActivityShape = useCallback(
     (shapeId: string) => {
       const run = getAgentRuns().find(isAgentRunActive);
-      if (!run || shapeId === AGENT_BLOB_SHAPE_ID) return;
+      if (!run || run.mcp || shapeId === AGENT_BLOB_SHAPE_ID) return;
       editor.run(
         () => {
           moveAgentBlobToShape(editor, shapeId as TLShapeId, run.id, run.activity, { status: "working" });
@@ -90,15 +92,21 @@ export function AgentRuntime() {
   }, []);
 
   useEffect(() => {
-    const active = runs.find(isAgentRunActive);
-    if (active?.clientId === agentClientId) observedActiveRuns.current.add(active.id);
+    const active = allRuns.find(isAgentRunActive);
     for (const [id, controller] of controllers.current) {
       if (active?.id !== id) {
         controller.abort();
         controllers.current.delete(id);
+        handled.current.clear();
       }
     }
+  }, [allRuns]);
+
+  // Only built-in Agent history drives chat, the blob and final query display.
+  useEffect(() => {
     if (!runs.length) return;
+    const active = runs.find(isAgentRunActive);
+    if (active?.clientId === agentClientId) observedActiveRuns.current.add(active.id);
     if (!getAgentChat(editor)) createOrFocusAgentChat(editor);
     const appendOnce = (
       runId: string,
@@ -239,7 +247,7 @@ export function AgentRuntime() {
   }, [editor, runs, onActivityShape]);
 
   useEffect(() => {
-    const run = runs.find((run) => isAgentRunActive(run) && run.clientId === agentClientId);
+    const run = allRuns.find((run) => isAgentRunActive(run) && run.clientId === agentClientId);
     if (!run || run.tools.some((call) => call.status === "running")) return;
     let controller = controllers.current.get(run.id);
     if (!controller) {
@@ -261,6 +269,7 @@ export function AgentRuntime() {
         let result: Record<string, unknown>;
         try {
           signal.throwIfAborted();
+          if (run.mcp && editor.getIsReadonly()) throw new Error("The canvas editor is unavailable.");
           const target = call.arguments.shapeId || call.arguments.sourceShapeId || call.arguments.anchorShapeId;
           if (typeof target === "string") onActivityShape(target);
           result = await executeAgentCanvasTool(
@@ -277,7 +286,19 @@ export function AgentRuntime() {
         signal.throwIfAborted();
         if (typeof result.shapeId === "string") onActivityShape(result.shapeId);
         // Stage created artifacts before committing the tool result to the journal.
-        await stageCanvas(editor);
+        if (!call.readOnly && (!run.mcp || !editor.getIsReadonly())) {
+          try {
+            await stageCanvas(editor);
+          } catch (error) {
+            if (!run.mcp) throw error;
+            const reason = error instanceof Error ? error.message : String(error);
+            result = {
+              ...result,
+              ok: false,
+              error: `Kavla could not stage the edit. Check the canvas before retrying. ${reason}`,
+            };
+          }
+        }
         signal.throwIfAborted();
         const payload = {
           runId: run.id,
@@ -297,16 +318,20 @@ export function AgentRuntime() {
         }
       })().catch((error) => {
         if (signal.aborted) return;
-        appendAgentChatEntry(editor, {
-          role: "error",
-          runId: run.id,
-          toolCallId: call.callId,
-          text: `Agent tool delivery failed: ${error instanceof Error ? error.message : String(error)}`,
-        });
+        if (run.mcp) {
+          console.error("Could not deliver the MCP tool result", error);
+        } else {
+          appendAgentChatEntry(editor, {
+            role: "error",
+            runId: run.id,
+            toolCallId: call.callId,
+            text: `Agent tool delivery failed: ${error instanceof Error ? error.message : String(error)}`,
+          });
+        }
         void cancelAgentRun(run.id).catch((cancelError) => console.error("Could not stop the agent run", cancelError));
       });
     }
-  }, [data, editor, runs, onActivityShape]);
+  }, [data, editor, allRuns, onActivityShape]);
 
   return null;
 }

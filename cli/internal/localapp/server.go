@@ -103,6 +103,7 @@ type Server struct {
 	shutdownOnce          sync.Once
 
 	agentMu            sync.Mutex
+	mcp                *mcpAccess
 	agentAuthMu        sync.Mutex
 	agentAuthMode      string
 	agentAPIKey        string
@@ -457,6 +458,7 @@ func (s *Server) routes() http.Handler {
 	mux.HandleFunc("GET /api/agent/events", s.handleAgentEvents)
 	mux.HandleFunc("GET /api/agent/auth", s.handleAgentAuth)
 	mux.HandleFunc("POST /api/agent/auth", s.sameOriginMutation(s.handleAgentAuth))
+	mux.HandleFunc("POST /api/agent/mcp", s.sameOriginMutation(s.handleMCPSettings))
 	mux.HandleFunc("POST /api/agent/tool-claims", s.sameOriginMutation(s.handleAgentToolClaim))
 	mux.HandleFunc("POST /api/agent/generate-lens", s.sameOriginMutation(s.handleAgentGenerateLens))
 	mux.HandleFunc("POST /api/agent/prompts", s.sameOriginMutation(s.handleAgentPrompt))

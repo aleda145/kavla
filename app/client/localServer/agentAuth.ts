@@ -1,6 +1,7 @@
 import { useSyncExternalStore } from "react";
 
 export type AgentAuth = {
+  mcpMode: "off" | "read" | "edit";
   maxToolCalls: number;
   mode: "codex" | "apiKey";
   baseUrl: string;
@@ -12,6 +13,7 @@ export type AgentAuth = {
 };
 
 let auth: AgentAuth = {
+  mcpMode: "off",
   maxToolCalls: 50,
   baseUrl: "https://api.openai.com/v1",
   model: "gpt-4.1",
@@ -27,6 +29,7 @@ export function notifyAgentAuth(value: unknown) {
   const next = value as Partial<AgentAuth>;
   if ((next.mode !== "codex" && next.mode !== "apiKey") || typeof next.hasApiKey !== "boolean") return;
   auth = {
+    mcpMode: next.mcpMode === "read" || next.mcpMode === "edit" ? next.mcpMode : "off",
     maxToolCalls: typeof next.maxToolCalls === "number" ? next.maxToolCalls : auth.maxToolCalls,
     baseUrl: typeof next.baseUrl === "string" ? next.baseUrl : auth.baseUrl,
     model: typeof next.model === "string" ? next.model : auth.model,

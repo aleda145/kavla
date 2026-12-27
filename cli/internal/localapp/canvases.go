@@ -430,6 +430,20 @@ func (c *canvasRegistry) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// MCP authenticates separately and can only reach an already open editor.
+	// Don't hold the registry or editor locks while waiting for that editor's
+	// own requests to run queries, stage changes and send back the result.
+	if apiPath == "/api/mcp" {
+		c.mu.Lock()
+		runtime, closing := c.runtimes[name], c.closing
+		c.mu.Unlock()
+		if runtime == nil || closing {
+			http.NotFound(w, r)
+			return
+		}
+		runtime.serveMCP(w, r)
+		return
+	}
 	stream := strings.HasSuffix(apiPath, "/events")
 	sharedMutation := r.Method != http.MethodGet && (strings.HasPrefix(apiPath, "/api/cli/sources") || apiPath == "/api/agent/auth" || apiPath == "/api/session/compute-settings")
 	if !stream {

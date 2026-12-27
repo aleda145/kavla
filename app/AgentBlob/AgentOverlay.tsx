@@ -274,7 +274,10 @@ function AgentChatOverlay() {
     textareaHeight,
     resizeHandleProps,
   } = useChatComposerSize(chatPanelRef, isOpen && panelContainer !== null, prompt);
-  const isRunning = !isCat && (isSending || runs.some(isAgentRunActive) || (agent?.props.isRunning ?? false));
+  const activeRun = runs.find(isAgentRunActive);
+  const mcpRun = activeRun?.mcp ? activeRun : null;
+  const isRunning =
+    Boolean(mcpRun) || (!isCat && (isSending || Boolean(activeRun) || (agent?.props.isRunning ?? false)));
   const entries = isCat ? catEntries : (agent?.props.entries ?? []);
 
   useLayoutEffect(() => {
@@ -408,15 +411,17 @@ function AgentChatOverlay() {
     }
   };
 
-  const visualStatus = isCat
-    ? "Cat"
-    : agentStatus.state === "checking"
-      ? "Connecting"
-      : !ready
-        ? "Unavailable"
-        : isRunning
-          ? "Thinking"
-          : "Ready";
+  const visualStatus = mcpRun
+    ? "MCP"
+    : isCat
+      ? "Cat"
+      : agentStatus.state === "checking"
+        ? "Connecting"
+        : !ready
+          ? "Unavailable"
+          : isRunning
+            ? "Thinking"
+            : "Ready";
 
   if (!panelContainer) return null;
 
@@ -811,7 +816,7 @@ function AgentChatOverlay() {
                       padding: "6px 8px",
                     }}
                   >
-                    <Loader2 className="animate-spin" size={14} strokeWidth={3} /> Thinking…
+                    <Loader2 className="animate-spin" size={14} strokeWidth={3} /> {mcpRun?.activity || "Thinking…"}
                   </div>
                 ) : null}
                 <div ref={endRef} />
@@ -1017,7 +1022,7 @@ function AgentChatOverlay() {
                   />
                   {isRunning ? (
                     <button
-                      aria-label="Stop agent"
+                      aria-label={mcpRun ? "Stop MCP tool" : "Stop agent"}
                       onClick={() => dataSocket.cancelAgent()}
                       style={{
                         alignItems: "center",

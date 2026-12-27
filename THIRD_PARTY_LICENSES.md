@@ -45,8 +45,10 @@ Kavla's direct Go dependencies include:
 | Apache Arrow for Go | Apache-2.0 |
 | DuckDB Go client and DuckDB | MIT |
 | Google UUID | BSD-3-Clause |
+| [MCP Go SDK](https://github.com/modelcontextprotocol/go-sdk/blob/v1.8.0/LICENSE) | Apache-2.0 and MIT |
 | Cobra | Apache-2.0 |
 | Go terminal packages | BSD-3-Clause |
+| Go OAuth2 | BSD-3-Clause |
 | yaml.v3 | MIT and Apache-2.0 |
 | nhooyr WebSocket | ISC |
 

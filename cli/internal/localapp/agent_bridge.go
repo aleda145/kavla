@@ -308,7 +308,7 @@ func (s *Server) handleAgentCancel(w http.ResponseWriter, r *http.Request) {
 		writeAPIError(w, 400, fmt.Errorf("runId is required"))
 		return
 	}
-	s.cancelAgentRun(request.RunID, "The user stopped the Kavla Agent.")
+	s.cancelAgentRun(request.RunID, "The user stopped this operation.")
 	w.WriteHeader(http.StatusNoContent)
 }
 
@@ -362,7 +362,7 @@ func (s *Server) handleAgentEvent(method string, params json.RawMessage) {
 	threadID, turnID := turnIdentity(payload)
 	s.agentMu.Lock()
 	run := s.agentRun
-	if !activeAgentRun(run) || threadID != run.ThreadID || (run.TurnID != "" && turnID != "" && run.TurnID != turnID) {
+	if !activeAgentRun(run) || run.MCP || threadID != run.ThreadID || (run.TurnID != "" && turnID != "" && run.TurnID != turnID) {
 		s.agentMu.Unlock()
 		return
 	}
@@ -480,7 +480,7 @@ func (s *Server) handleAgentExit(processErr error) {
 	s.agentMu.Lock()
 	run := s.agentRun
 	id := ""
-	if run != nil {
+	if run != nil && !run.MCP {
 		id = run.ID
 	}
 	s.agentMu.Unlock()
