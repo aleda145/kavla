@@ -23,55 +23,46 @@ import { ColorPickerControls } from "../../util/ColorPickerControls";
 import { canvasColorStyle, isCanvasColor, isHex, type CanvasColor } from "../canvas/canvasColors";
 
 const storageKey = "kavla.recent-canvas-colors";
-const defaults: CanvasColor[] = ["black", defaultChartColor, "red"];
-
-// Four rows, including the expand and custom buttons. Recent custom colors
-// displace the lighter variants first.
-const palette: CanvasColor[] = [
-  ...defaults,
-  "grey",
-  "white",
-  "light-violet",
-  "violet",
-  "blue",
-  "green",
-  "yellow",
-  "orange",
-  "light-blue",
-  "light-green",
-  "light-red",
-];
+const pinned: CanvasColor[] = ["black", "red", defaultChartColor];
+const defaultRecents: CanvasColor[] = ["blue", "green", "yellow"];
 
 function hex(color: CanvasColor) {
   return isHex(color) ? color.toLowerCase() : DefaultColorThemePalette.lightMode[color].solid.toLowerCase();
 }
 
-function uniqueColors(colors: CanvasColor[]) {
-  const values = colors.map(hex);
-  return colors.filter((_, index) => values.indexOf(values[index]) === index);
+function recentColors(colors: CanvasColor[]) {
+  const seen = new Set(pinned.map(hex));
+  const recent: CanvasColor[] = [];
+  for (const color of colors) {
+    const value = hex(color);
+    if (seen.has(value)) continue;
+    seen.add(value);
+    recent.push(color);
+    if (recent.length === defaultRecents.length) break;
+  }
+  return recent;
 }
 
 function readRecentColors() {
-  const saved = localStorage.getItem(storageKey)?.split(",", 3).filter(isCanvasColor) ?? [];
-  return uniqueColors([...saved, ...defaults]).slice(0, 3);
+  const saved = localStorage.getItem(storageKey)?.split(",").filter(isCanvasColor) ?? [];
+  return recentColors([...saved, ...defaultRecents]);
 }
 
 // tldraw unmounts the color controls for some selections and tools.
 // Only the two disclosure buttons change the editor's choice of view.
-type ColorView = "recent" | "presets" | "custom";
+type ColorView = "pinned" | "recent" | "custom";
 const colorViews = new WeakCache<Editor, Atom<ColorView>>();
 
 function CanvasColors({ color }: { color: CanvasColor | undefined }) {
   const editor = useEditor();
-  const view = colorViews.get(editor, () => atom<ColorView>("canvas color view", "recent"));
+  const view = colorViews.get(editor, () => atom<ColorView>("canvas color view", "pinned"));
   const mode = useValue(view);
-  const expanded = mode !== "recent";
+  const expanded = mode !== "pinned";
   const customOpen = mode === "custom";
   const [recent, setRecent] = useState(readRecentColors);
   const [shown, setShown] = useState(recent);
   const [beforeCustom, setBeforeCustom] = useState(recent);
   const current = color && hex(color);
-  const swatches = expanded ? uniqueColors([...shown, ...palette]).slice(0, palette.length) : recent;
 
   // Keep swatches still while picking. Returning to the canvas refreshes the
   // row and starts a fresh recent slot for the next custom color.
@@ -99,7 +90,8 @@ function CanvasColors({ color }: { color: CanvasColor | undefined }) {
       editor.setStyleForNextShapes(canvasColorStyle, next);
       editor.updateInstanceState({ isChangingStyle: true });
     });
-    const colors = uniqueColors([next, ...previous]).slice(0, 3);
+    const colors = recentColors([next, ...previous]);
+    if (colors.every((color, index) => color === recent[index])) return recent;
     setRecent(colors);
     localStorage.setItem(storageKey, colors.join(","));
     return colors;
@@ -139,7 +131,7 @@ function CanvasColors({ color }: { color: CanvasColor | undefined }) {
   return (
     <>
       <TldrawUiToolbar label="Color" data-testid="style.color" className="tlui-buttons__grid kavla-canvas-colors">
-        {swatches.slice(0, 3).map(swatch)}
+        {pinned.map(swatch)}
         <TldrawUiToolbarButton
           type="icon"
           data-testid="style.color.more"
@@ -148,27 +140,30 @@ function CanvasColors({ color }: { color: CanvasColor | undefined }) {
           aria-expanded={expanded}
           onClick={() => {
             setShown(recent);
-            view.set(expanded ? "recent" : "presets");
+            view.set(expanded ? "pinned" : "recent");
           }}
         >
           <TldrawUiButtonIcon icon={expanded ? "chevron-up" : "chevron-down"} />
         </TldrawUiToolbarButton>
-        {swatches.slice(3).map(swatch)}
         {expanded && (
-          <TldrawUiToolbarButton
-            type="icon"
-            data-testid="style.color.custom"
-            title={current ? `Custom color (${current})` : "Custom color"}
-            aria-label="Custom color"
-            aria-expanded={customOpen}
-            isActive={customOpen}
-            onClick={() => {
-              setBeforeCustom(recent);
-              view.set(customOpen ? "presets" : "custom");
-            }}
-          >
-            <span className="kavla-color-wheel" aria-hidden />
-          </TldrawUiToolbarButton>
+          <>
+            {shown.map(swatch)}
+            <TldrawUiToolbarButton
+              type="icon"
+              data-testid="style.color.custom"
+              title={current ? `Custom color (${current})` : "Custom color"}
+              aria-label="Custom color"
+              aria-expanded={customOpen}
+              isActive={customOpen}
+              onClick={() => {
+                setShown(recent);
+                setBeforeCustom(recent);
+                view.set(customOpen ? "recent" : "custom");
+              }}
+            >
+              <span className="kavla-color-wheel" aria-hidden />
+            </TldrawUiToolbarButton>
+          </>
         )}
       </TldrawUiToolbar>
       {customOpen && (
