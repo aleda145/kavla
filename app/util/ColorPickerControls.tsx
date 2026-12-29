@@ -9,48 +9,47 @@ export function ColorPickerControls({
   swatches,
   startChange,
   onChange,
-  onSwatch,
   onReset,
 }: {
   label: string;
   color: string;
-  swatches: readonly string[];
+  swatches?: readonly string[];
   startChange: () => void;
   onChange: (color: string) => void;
-  onSwatch?: (index: number) => void;
   onReset?: () => void;
 }) {
   const [hex, setHex] = useState<string | null>(null);
   const [custom, setCustom] = useState(!onReset);
   return (
     <div className="kavla-color-controls grid gap-2">
-      <div className="grid grid-cols-8" role="group" aria-label={`Colors for ${label}`}>
-        {swatches.map((swatch, index) => {
-          const selected = color.toLowerCase() === swatch;
-          return (
-            <button
-              type="button"
-              key={swatch}
-              title={swatch}
-              aria-label={swatch}
-              aria-pressed={selected}
-              className="p-0.5"
-              onClick={() => {
-                startChange();
-                if (onSwatch) onSwatch(index);
-                else onChange(swatch);
-              }}
-            >
-              <span
-                className="grid aspect-square place-items-center border border-black/10"
-                style={{ background: swatch }}
+      {swatches && (
+        <div className="grid grid-cols-8" role="group" aria-label={`Colors for ${label}`}>
+          {swatches.map((swatch) => {
+            const selected = color.toLowerCase() === swatch;
+            return (
+              <button
+                type="button"
+                key={swatch}
+                title={swatch}
+                aria-label={swatch}
+                aria-pressed={selected}
+                className="p-0.5"
+                onClick={() => {
+                  startChange();
+                  onChange(swatch);
+                }}
               >
-                {selected && <CircleCheck size={16} fill="white" aria-hidden />}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+                <span
+                  className="grid aspect-square place-items-center border border-black/10"
+                  style={{ background: swatch }}
+                >
+                  {selected && <CircleCheck size={16} fill="white" aria-hidden />}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
       {custom && <ColorGradient color={color} onChange={onChange} startChange={startChange} />}
       <div className="flex items-center gap-1">
         {onReset ? (
@@ -65,7 +64,7 @@ export function ColorPickerControls({
             <span className="kavla-color-wheel" aria-hidden />
           </button>
         ) : (
-          <span className="h-6 w-6 rounded-full border border-black" style={{ background: color }} />
+          <span className="mr-1.5 size-4 rounded-full border border-black/10" style={{ background: color }} />
         )}
         <input
           type="text"
@@ -172,7 +171,11 @@ function ColorGradient({
         onPointerMove={(event) => {
           if (event.currentTarget.hasPointerCapture(event.pointerId)) pick(event);
         }}
-        onKeyDown={(event) => {
+        onKeyUpCapture={(event) => event.stopPropagation()}
+        onKeyDownCapture={(event) => {
+          // tldraw handles native key events before React's bubbling handlers.
+          // Adjusting this slider must not also nudge the selected shapes.
+          event.stopPropagation();
           const step = event.shiftKey ? 0.1 : 0.01;
           if (event.key === "ArrowLeft") update({ ...current, saturation: clamp(saturation - step) });
           else if (event.key === "ArrowRight") update({ ...current, saturation: clamp(saturation + step) });

@@ -73,39 +73,66 @@
   box-shadow: none;
 }
 
-.kavla-canvas-colors {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
+@media (pointer: fine) {
+  .kavla-canvas-colors .tlui-button {
+    height: 34px;
+  }
+
+  .kavla-canvas-colors .tlui-button::after {
+    inset: 3px 6px;
+  }
 }
 
-.kavla-canvas-colors .tlui-button {
-  min-width: 0;
-  width: 100%;
-  padding: 0;
-}
-
-.kavla-canvas-swatch {
-  width: 20px;
-  height: 20px;
-  border-radius: 50%;
-  box-shadow: inset 0 0 0 1px rgb(0 0 0 / 18%);
-}
-
-.kavla-color-preview {
+.kavla-canvas-colors .kavla-pale-swatch::before {
+  content: "";
   position: absolute;
-  inset: 4px;
-  border: 1px solid white;
+  width: 18px;
+  height: 18px;
   border-radius: 50%;
+  background: #94a3b8;
+  z-index: 1;
+}
+
+.kavla-canvas-colors .kavla-color-wheel {
+  width: 16px;
+  height: 16px;
+  box-shadow: none;
+}
+
+.kavla-canvas-colors ~ .tlui-style-panel__section__common {
+  margin-bottom: 0;
+}
+
+.kavla-canvas-colors ~ .tlui-style-panel__section__common .tlui-slider__track {
+  height: 32px;
 }
 
 .kavla-canvas-color-picker {
-  width: min(244px, calc(100vw - 20px));
-  padding: 10px;
+  padding: 4px 12px 0;
   font-size: 12px;
   font-weight: 700;
 }
 
+.kavla-canvas-color-picker .kavla-color-gradient {
+  height: 72px;
+}
+
+.kavla-canvas-color-picker .kavla-color-gradient > span {
+  width: 12px;
+  height: 12px;
+}
+
+.kavla-canvas-color-picker .kavla-color-hue {
+  height: 10px;
+  min-width: 0;
+}
+
 .kavla-canvas-color-picker input[type="text"] {
+  flex: 1;
+  height: 26px;
+  padding: 0 4px;
+  text-align: center;
+  border-width: 1px;
   -webkit-user-select: text;
   user-select: text;
 }
