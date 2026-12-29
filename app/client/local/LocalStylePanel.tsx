@@ -1,5 +1,5 @@
 import { rgb } from "d3";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useState, type PointerEvent } from "react";
 import {
   atom,
   DefaultColorThemePalette,
@@ -53,7 +53,7 @@ function readRecentColors() {
 type ColorView = "pinned" | "recent" | "custom";
 const colorViews = new WeakCache<Editor, Atom<ColorView>>();
 
-function CanvasColors({ color }: { color: CanvasColor | undefined }) {
+function CanvasColors({ color, isMobile }: { color: CanvasColor | undefined; isMobile?: boolean }) {
   const editor = useEditor();
   const view = colorViews.get(editor, () => atom<ColorView>("canvas color view", "pinned"));
   const mode = useValue(view);
@@ -82,6 +82,15 @@ function CanvasColors({ color }: { color: CanvasColor | undefined }) {
 
   function startChange() {
     editor.markHistoryStoppingPoint("change canvas color");
+  }
+
+  // Like tldraw's style buttons, give pointer users the canvas shortcuts back.
+  // Leave the hex field, keyboard navigation and the mobile popover alone.
+  function restoreCanvasFocus(event: PointerEvent<HTMLDivElement>) {
+    if (isMobile || !event.isPrimary || event.button !== 0) return;
+    const active = event.currentTarget.ownerDocument.activeElement;
+    if (!event.currentTarget.contains(active) || active?.matches('input[type="text"]')) return;
+    editor.getContainer().focus({ preventScroll: true });
   }
 
   function apply(next: CanvasColor, previous: CanvasColor[]) {
@@ -130,7 +139,12 @@ function CanvasColors({ color }: { color: CanvasColor | undefined }) {
 
   return (
     <>
-      <TldrawUiToolbar label="Color" data-testid="style.color" className="tlui-buttons__grid kavla-canvas-colors">
+      <TldrawUiToolbar
+        label="Color"
+        data-testid="style.color"
+        className="tlui-buttons__grid kavla-canvas-colors"
+        onPointerUp={restoreCanvasFocus}
+      >
         {pinned.map(swatch)}
         <TldrawUiToolbarButton
           type="icon"
@@ -170,7 +184,12 @@ function CanvasColors({ color }: { color: CanvasColor | undefined }) {
         <div
           className="kavla-canvas-color-picker"
           data-testid="style.color.picker"
-          onKeyDown={(event) => event.stopPropagation()}
+          onPointerUp={restoreCanvasFocus}
+          onKeyDown={(event) => {
+            if (!(event.target instanceof HTMLInputElement) || event.target.type !== "text") return;
+            event.stopPropagation();
+            if (event.key === "Enter" && !isMobile) editor.getContainer().focus({ preventScroll: true });
+          }}
         >
           <ColorPickerControls
             label="canvas"
@@ -191,7 +210,7 @@ export function LocalStylePanel(props: TLUiStylePanelProps) {
   const remaining = new ReadonlySharedStyleMap([...styles].filter(([style]) => style !== canvasColorStyle));
   return (
     <DefaultStylePanel {...props}>
-      <CanvasColors color={styles.getAsKnownValue(canvasColorStyle)} />
+      <CanvasColors color={styles.getAsKnownValue(canvasColorStyle)} isMobile={props.isMobile} />
       <DefaultStylePanelContent styles={remaining} />
     </DefaultStylePanel>
   );

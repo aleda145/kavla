@@ -171,10 +171,13 @@ function ColorGradient({
         onPointerMove={(event) => {
           if (event.currentTarget.hasPointerCapture(event.pointerId)) pick(event);
         }}
-        onKeyUpCapture={(event) => event.stopPropagation()}
+        onKeyUpCapture={(event) => {
+          if (event.key.startsWith("Arrow")) event.stopPropagation();
+        }}
         onKeyDownCapture={(event) => {
           // tldraw handles native key events before React's bubbling handlers.
           // Adjusting this slider must not also nudge the selected shapes.
+          if (event.key !== "Tab" && !event.key.startsWith("Arrow")) return;
           event.stopPropagation();
           const step = event.shiftKey ? 0.1 : 0.01;
           if (event.key === "ArrowLeft") update({ ...current, saturation: clamp(saturation - step) });
