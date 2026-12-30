@@ -14,6 +14,13 @@ export const DataSourceProps = {
   sourceType: T.string.nullable(),
   remoteTableRef: T.string.nullable(),
   rowCount: T.number.nullable(),
+  refreshIntervalSeconds: T.integer
+    .check((seconds) => {
+      if (seconds < 0 || !Number.isSafeInteger(seconds * 1000)) {
+        throw new Error("Refresh interval must be a non-negative whole number of seconds.");
+      }
+    })
+    .optional(),
   samplePercent: T.number
     .check((value) => {
       if (!Number.isFinite(value) || value < 0 || value > 100) {

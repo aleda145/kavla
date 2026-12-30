@@ -93,12 +93,14 @@ export function getCachedRemoteColumnStats(
     tableSql
   )
     .then((result) => {
-      remoteStatsCache.set(cacheKey, result);
-      remoteStatsInFlight.delete(cacheKey);
+      if (remoteStatsInFlight.get(cacheKey) === promise) {
+        remoteStatsCache.set(cacheKey, result);
+        remoteStatsInFlight.delete(cacheKey);
+      }
       return result;
     })
     .catch((err) => {
-      remoteStatsInFlight.delete(cacheKey);
+      if (remoteStatsInFlight.get(cacheKey) === promise) remoteStatsInFlight.delete(cacheKey);
       throw err;
     });
 

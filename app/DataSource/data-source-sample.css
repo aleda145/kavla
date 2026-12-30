@@ -161,3 +161,87 @@
   text-transform: none;
   letter-spacing: normal;
 }
+
+.kavla-source-refresh-tab {
+  width: auto;
+  max-width: none;
+  padding-inline: 8px;
+}
+
+.kavla-source-refresh-tab[data-active="true"] {
+  background: #dbeafe;
+  border-bottom-color: #dbeafe;
+}
+
+.kavla-source-refresh-tab[data-error="true"] {
+  color: #991b1b;
+}
+
+.kavla-source-refresh-panel {
+  grid-template-columns: minmax(0, 1fr);
+  width: 270px;
+  padding: 12px;
+  gap: 8px;
+  font-size: 13px;
+  line-height: 1.35;
+  cursor: default;
+}
+
+.kavla-source-refresh-panel p {
+  margin: 0;
+  font-size: 12px;
+}
+
+.kavla-source-refresh-status {
+  display: grid;
+  padding: 6px 8px;
+  border-radius: 4px;
+  background: #dbeafe;
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.kavla-source-refresh-status [role="alert"] {
+  color: #991b1b;
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+}
+
+.kavla-source-refresh-panel fieldset {
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.kavla-source-refresh-panel legend {
+  margin-bottom: 4px;
+  font-weight: 800;
+}
+
+.kavla-source-refresh-presets {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+}
+
+.kavla-source-refresh-panel form {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.kavla-source-refresh-panel label {
+  grid-column: 1 / -1;
+  font-size: 12px;
+  font-weight: 700;
+}
+
+.kavla-source-refresh-panel input {
+  min-width: 0;
+  border: 2px solid #000;
+  border-radius: 4px;
+  padding-inline: 6px;
+  font: inherit;
+}
