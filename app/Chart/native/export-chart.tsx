@@ -16,7 +16,7 @@ export async function exportNativeChart(
   colors: GroupColors,
   hexPitch = 45,
   captureMap?: () => { image: string; attribution: string; geometry: ReturnType<typeof chartGeometry> },
-  hexOptions: { coverage?: number; heightScale?: number } = {}
+  mapOptions: { coverage?: number; heightScale?: number; opacity?: number } = {}
 ) {
   const { renderToStaticMarkup } = await import("react-dom/server");
   const padMarks = data.kind === "line" || (data.kind === "scatter" && data.plan.mode === "points");
@@ -64,10 +64,11 @@ export async function exportNativeChart(
           {mapImage ? (
             <image width={width} height={height} href={mapImage.image} preserveAspectRatio="none" />
           ) : HexExport ? (
-            <HexExport {...hexOptions} data={data} geometry={geometry} highlighted={highlighted} />
+            <HexExport {...mapOptions} data={data} geometry={geometry} highlighted={highlighted} />
           ) : map || data.kind === "scatter" ? (
             <ScatterMarks
               marks={data.marks}
+              opacity={map ? mapOptions.opacity : undefined}
               geometry={geometry}
               plan={data.plan}
               highlighted={highlighted}

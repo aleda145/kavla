@@ -165,8 +165,8 @@ import type { DragCommit, DragFrame } from "./viz-drag";
 import type { VizPlot, VizSession } from "./viz-session";
 import { useVisualizationSession } from "./VisualizationProvider";
 
-import { readMapCamera, type MapCamera } from "./map-camera";
-import { hexDimensions, maxHexRadiusMeters } from "./hex-grid";
+import { readMapCamera, zoomedHexRadius, type MapCamera } from "./map-camera";
+import { hexCellBudget, hexDimensions, maxHexRadiusMeters, needsHexWindow, type HexWindow } from "./hex-grid";
 import { HexControls } from "./HexControls";
 
 const GeographicMap = lazy(() => import("./GeographicMap"));
@@ -188,6 +188,7 @@ const message = (error: unknown) => (error instanceof Error ? error.message : St
 type Loaded = {
   data: VizPlot;
   mapKey?: string;
+  mapOverview?: { revision: string; data: VizPlot };
   revision: string;
   settings: string;
   viz: VizSession;
@@ -312,12 +313,17 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const kind = (shape.props.chartType ?? "scatter") as ChartKind;
   const hexagons = kind === "map" && shape.props.mapLayer === "hexagons";
   const mapKey = JSON.stringify([shape.props.sourceShapeId, shape.props.x, shape.props.y]);
-  const savedCamera = useMemo(
-    () => readMapCamera(shape.meta.nativeMapView, mapKey),
-    [shape.meta.nativeMapView, mapKey]
+  const canEditChart = useValue(
+    "chart editable",
+    () => !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(shape.id),
+    [editor, shape.id]
   );
+  const [localView, setLocalView] = useState<string | null>(null);
+  const mapView = canEditChart ? shape.meta.nativeMapView : (localView ?? shape.meta.nativeMapView);
+  const savedCamera = useMemo(() => readMapCamera(mapView, mapKey), [mapView, mapKey]);
   const [surface, setSurface] = useState<MapSurface | "fallback" | null>(null);
   const liveMap = kind === "map" && surface && surface !== "fallback" ? surface : null;
+  const [mapWindow, setMapWindow] = useState<HexWindow | null>(null);
   const savedSize = shape.meta.hexSize;
   const legacyBins = savedSize === "fine" ? 48 : savedSize === "coarse" ? 12 : 24;
   const numberSetting = (value: unknown, fallback: number, min: number, max: number) =>
@@ -327,10 +333,14 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       ? Math.round(numberSetting(shape.meta.hexColumns, legacyBins, 4, 192))
       : undefined;
   const radius = shape.meta.hexRadiusMeters;
-  const radiusMeters =
+  const baseRadius =
     typeof radius === "number" && Number.isFinite(radius) && radius >= 1 && radius <= maxHexRadiusMeters
       ? radius
       : undefined;
+  const autoRadius = shape.meta.hexAutoRadius !== false;
+  const radiusMeters =
+    hexagons && autoRadius && surface !== "fallback" ? zoomedHexRadius(savedCamera, baseRadius) : baseRadius;
+  const mapOpacity = numberSetting(shape.meta.mapOpacity, 1, 0, 1);
   const coverage = numberSetting(shape.meta.hexCoverage, 0.88, 0.25, 1);
   const heightScale = numberSetting(shape.meta.hexHeight, 1, 0, 3);
   const hexPitch = hexagons ? numberSetting(shape.meta.hexPitch, 45, 0, 65) : undefined;
@@ -341,6 +351,23 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   const barAggregation = kind === "bar" ? (shape.props.barAggregation ?? "sum") : undefined;
   const hasAxes = Boolean(shape.props.x && (shape.props.y || barAggregation === "count"));
   const [loaded, setLoaded] = useState<Loaded | null>(null);
+  // Keep the map mounted while the worker replaces bins or refreshes the source.
+  const mapData =
+    kind === "map" && loaded?.viz === viz && loaded.mapKey === mapKey && loaded.data.kind === "map"
+      ? loaded.data
+      : null;
+  const mapRevision = JSON.stringify([mapKey, source?.revision, shape.props.limit]);
+  const mapOverview =
+    hexagons && mapData && loaded?.mapOverview?.revision === mapRevision ? loaded.mapOverview : undefined;
+  // For large sources start with the whole map, including when reopening a deeply zoomed chart.
+  const largeGrid =
+    hexagons &&
+    radiusMeters !== undefined &&
+    (mapOverview
+      ? needsHexWindow(mapOverview.data, radiusMeters)
+      : Math.min(source?.rowCount ?? Infinity, shape.props.limit ?? Infinity) > hexCellBudget);
+  const queryWindow = largeGrid && mapOverview && liveMap && mapWindow ? mapWindow : undefined;
+  const queryRadius = largeGrid && !queryWindow && surface !== "fallback" ? undefined : radiusMeters;
   // Keep the compact footer and grid the same size while the schema is pending.
   const xKind =
     source === null && loaded && loaded.data.kind === kind && loaded.data.x.field === shape.props.x
@@ -422,12 +449,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     },
     [editor, firstRegion, canSelect, visible]
   );
-  const inlineHexControls = hexagons && !compact && shape.props.w - actionBarWidth >= 340;
   const colorColumn = hexagons ? null : shape.props.color;
-  const controlsHeight =
-    compact && (!hasAxes || xKind === "category")
-      ? 0
-      : 28 + (inlineHexControls ? 44 : !compact && colorColumn ? 24 : 0);
+  const controlsHeight = compact && (!hasAxes || xKind === "category") ? 0 : 28 + (!compact && colorColumn ? 24 : 0);
   const [exporting, setExporting] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [errorFooter, setErrorFooter] = useState<HTMLDivElement | null>(null);
@@ -446,7 +469,8 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       const gap = 8;
       const right = bounds.right + gap;
       const left = bounds.left - gap - panel.offsetWidth;
-      panel.style.left = `${right + panel.offsetWidth + gap > window.innerWidth && left >= gap ? left : right}px`;
+      const maxLeft = window.innerWidth - panel.offsetWidth - gap;
+      panel.style.left = `${Math.max(gap, right <= maxLeft ? right : left >= gap ? left : maxLeft)}px`;
       const top = button.getBoundingClientRect().bottom - panel.offsetHeight;
       panel.style.top = `${Math.max(gap, Math.min(top, window.innerHeight - panel.offsetHeight - gap))}px`;
     };
@@ -471,10 +495,13 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       const target = event.target as Node;
       if (settingsRef.current?.contains(target)) return;
       if (event.button === 0 && settingsButton.current?.contains(target)) return;
+      const active = document.activeElement;
+      if (active instanceof HTMLInputElement && settingsRef.current?.contains(active)) active.blur();
       setSettingsOpen(false);
     };
     const escape = (event: KeyboardEvent) => {
       if (event.key === "Escape") {
+        if (event.target instanceof HTMLInputElement && event.target.dataset.editingRadius) return;
         event.stopPropagation();
         setSettingsOpen(false);
         settingsButton.current?.focus();
@@ -543,7 +570,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
     shape.props.y,
     colorColumn,
     kind,
-    hexagons ? [radiusMeters, radiusMeters === undefined ? legacyColumns : null] : null,
+    hexagons ? [queryRadius, queryRadius === undefined ? legacyColumns : null, queryWindow] : null,
     barAggregation,
     shape.props.isStacked,
     baseline,
@@ -651,20 +678,32 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 yLog,
                 width: queryWidth,
                 height: queryHeight,
-                ...(hexagons && { hexColumns: legacyColumns, hexRadiusMeters: radiusMeters }),
+                ...(hexagons && { hexColumns: legacyColumns, hexRadiusMeters: queryRadius, hexWindow: queryWindow }),
               },
               resize: fullPlot?.plotId,
             },
             signal
           );
         const result = await withResultView(load, source.id, editor, data.runRemoteQuery, () => !signal.aborted);
-        if (!signal.aborted)
-          setLoaded({ data: result, mapKey, revision: requestKey, settings, viz, queryWidth, queryHeight });
+        if (!signal.aborted) {
+          setLoaded({
+            data: result,
+            mapKey,
+            mapOverview: hexagons && !queryWindow ? { revision: mapRevision, data: result } : mapOverview,
+            revision: requestKey,
+            settings,
+            viz,
+            queryWidth,
+            queryHeight,
+          });
+        }
       })()
         .catch((error) => {
           if (!signal.aborted) {
             setError(error instanceof Error ? error : new Error(message(error)));
-            setLoaded(null);
+            // A failed zoom must leave the camera usable. Dropping its overview
+            // would also remount the map and immediately retry the same window.
+            if (!mapOverview) setLoaded(null);
           }
         })
         .finally(() => {
@@ -689,9 +728,16 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
 
   // Keep the viewport on the old plot and the linked preview while SQL runs.
   // Only fullPlot can publish a snapshot, rebind a drawing or enable interaction.
-  const previous = kind !== "bar" && loaded?.viz === viz && loaded.settings === settings ? loaded.data : undefined;
+  const previous =
+    kind !== "bar" && loaded?.viz === viz && loaded.settings === settings
+      ? loaded.data
+      : mapOverview
+        ? mapData
+        : undefined;
   const provisional =
-    !fullPlot && source !== undefined && !plotCancelled && !error ? (candidate?.plot ?? previous) : undefined;
+    !fullPlot && source !== undefined && !plotCancelled && (!error || mapOverview)
+      ? (candidate?.plot ?? previous)
+      : undefined;
   const overview = fullPlot ?? provisional ?? null;
   const { runRemoteQuery } = data;
   const { view, changeView, gesture, enabled } = useChartZoom(editor, shape, kind === "map" ? null : overview);
@@ -835,11 +881,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
   useLayoutEffect(() => {
     setLegendHighlight(undefined);
   }, [colorColumn, compact, visible, groups]);
-  const canEditChart = useValue(
-    "chart editable",
-    () => !editor.getIsReadonly() && !editor.isShapeOrAncestorLocked(shape.id),
-    [editor, shape.id]
-  );
   function changeGroupColor(group: ColorGroup, color: string | null) {
     const current = editor.getShape<ChartShape>(shape.id);
     if (
@@ -897,11 +938,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       addToast({ title: "Could not order the source query", description: message(error), severity: "error" });
     }
   }
-  // Keep the map mounted while the worker replaces bins or refreshes the source.
-  const mapData =
-    kind === "map" && loaded?.viz === viz && loaded.mapKey === mapKey && loaded.data.kind === "map"
-      ? loaded.data
-      : null;
   const displayedRadius =
     radiusMeters ??
     (mapData?.plan.mode === "hexagons" && mapData.valid
@@ -919,13 +955,36 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       currentPlot.kind === "line" || (currentPlot.kind === "scatter" && currentPlot.plan.mode === "points");
     return chartGeometry(width, height, currentPlot.x, currentPlot.y, padMarks);
   }, [width, height, currentPlot, kind, liveMap, fallbackGeometry]);
-  function saveMapCamera(camera: MapCamera) {
-    if (editor.getIsReadonly() || editor.isShapeOrAncestorLocked(shape.id)) return;
-    const value = JSON.stringify({ key: mapKey, ...camera });
-    if (value === shape.meta.nativeMapView) return;
+  function saveMapCamera(camera: MapCamera, initialZoom: number) {
+    const zoom = savedCamera?.zoom ?? initialZoom;
+    let hexAnchor = savedCamera?.hexAnchor;
+    if (hexagons && autoRadius && !hexAnchor && displayedRadius !== undefined && Math.abs(camera.zoom - zoom) > 1e-6) {
+      hexAnchor = { zoom, meters: displayedRadius };
+    }
+    const value = JSON.stringify({ key: mapKey, ...camera, hexAnchor });
+    if (value === mapView) return;
+    if (!canEditChart) {
+      setLocalView(value);
+      return;
+    }
     editor.run(() => setMeta({ nativeMapView: value, ...(hexagons && { hexPitch: camera.pitch }) }), {
       history: "ignore",
     });
+  }
+  function changeHexRadius(meters: number | undefined, automatic: boolean) {
+    editor.markHistoryStoppingPoint("change hexagon radius");
+    // A manual edit or a toggle starts a fresh reference at the current zoom.
+    setMeta({
+      hexAutoRadius: automatic,
+      hexRadiusMeters: meters ?? null,
+      ...(savedCamera?.hexAnchor && {
+        nativeMapView: JSON.stringify({ key: mapKey, ...savedCamera, hexAnchor: undefined }),
+      }),
+    });
+  }
+  function startMapSliderEdit(event: React.SyntheticEvent<HTMLFieldSetElement>) {
+    if (event.target instanceof HTMLInputElement && event.target.type === "range")
+      editor.markHistoryStoppingPoint("change map setting");
   }
   // Rebind on a data or axis change. Zooming and rebinning must never rewrite
   // an existing scatter drawing's source bounds or rerun its linked SQL.
@@ -1757,7 +1816,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
         colors,
         hexPitch,
         liveMap && geometry ? () => ({ ...liveMap.capture(), geometry }) : undefined,
-        { coverage, heightScale }
+        { coverage, heightScale, opacity: mapOpacity }
       );
     } catch (error) {
       setSelectionError(message(error));
@@ -1994,9 +2053,11 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
             name={chartTitle}
             relation={chartReference.relation}
             onGoTo={chartReference.onGoTo}
-            data={currentPlot}
+            data={queryWindow && mapOverview ? mapOverview.data : currentPlot}
             selections={projected}
             colors={colors}
+            mapOpacity={mapOpacity}
+            coverage={coverage}
             message={
               failure?.message ??
               saved.error ??
@@ -2034,7 +2095,7 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
       <div className="kavla-chart__body" style={{ height: height + controlsHeight }}>
         <div className="kavla-chart__content" style={{ width }}>
           <div style={{ position: "relative", width, height, overflow: "hidden" }} aria-busy={busy || needsDetail}>
-            {visible && mapData && mapData.valid > 0 && fallbackGeometry && !failure && (
+            {visible && mapData && mapData.valid > 0 && fallbackGeometry && (!failure || mapOverview) && (
               <Suspense fallback={null}>
                 <GeographicMap
                   key={mapKey}
@@ -2049,9 +2110,11 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                   pitch={hexPitch ?? savedCamera?.pitch ?? 0}
                   coverage={coverage}
                   heightScale={heightScale}
+                  opacity={mapOpacity}
                   initialCamera={savedCamera}
                   interactive={mapInteractive && !settingsOpen && !slice && !resizing && !drag.draft}
                   onSurface={setSurface}
+                  onWindow={setMapWindow}
                   onCamera={saveMapCamera}
                   onSelect={() => {
                     if (!editor.getSelectedShapeIds().includes(shape.id)) editor.select(shape.id);
@@ -2259,9 +2322,11 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                   {currentPlot && (
                     <>
                       {provisional
-                        ? candidate
-                          ? "Preview · "
-                          : "Updating · "
+                        ? failure
+                          ? "Previous grid · "
+                          : candidate
+                            ? "Preview · "
+                            : "Updating · "
                         : compact && currentPlot.approximate
                           ? "≈ "
                           : ""}
@@ -2309,14 +2374,6 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                   </span>
                 )}
               </div>
-              {inlineHexControls && (
-                <HexControls
-                  radiusMeters={displayedRadius}
-                  coverage={coverage}
-                  heightScale={heightScale}
-                  onChange={setMeta}
-                />
-              )}
               {!compact && colorColumn && (
                 <ChartColorLegend
                   key={colorColumn}
@@ -2545,26 +2602,43 @@ export function NativeChart({ editor, shape, resizing }: { editor: Editor; shape
                 <X size={14} />
               </button>
             </div>
-            {hexagons && !inlineHexControls && (
-              <HexControls
-                radiusMeters={displayedRadius}
-                coverage={coverage}
-                heightScale={heightScale}
-                onChange={setMeta}
-              />
-            )}
-            {hexagons && (
-              <label className="kavla-chart__field">
-                <span>Map tilt · {Math.round(hexPitch ?? 0)}°</span>
-                <input
-                  type="range"
-                  min={0}
-                  max={65}
-                  value={hexPitch}
-                  aria-label="Map tilt"
-                  onChange={(event) => setMeta({ hexPitch: event.target.valueAsNumber })}
-                />
-              </label>
+            {kind === "map" && (
+              <fieldset
+                className="kavla-map__settings"
+                disabled={!canEditChart}
+                aria-label="Map settings"
+                onPointerDown={startMapSliderEdit}
+                onKeyDown={(event) => {
+                  if (!event.repeat && event.key !== "Tab") startMapSliderEdit(event);
+                }}
+              >
+                {hexPitch !== undefined && (
+                  <HexControls
+                    radiusMeters={displayedRadius}
+                    autoRadius={autoRadius}
+                    coverage={coverage}
+                    heightScale={heightScale}
+                    pitch={hexPitch}
+                    onRadiusChange={(meters) => changeHexRadius(meters, autoRadius)}
+                    onAutoRadiusChange={(enabled) => changeHexRadius(radiusMeters, enabled)}
+                    onChange={setMeta}
+                  />
+                )}
+                <label title="Change the opacity of the data layer, leaving the basemap visible.">
+                  <span>
+                    Opacity <b>{Math.round(mapOpacity * 100)}%</b>
+                  </span>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={Math.round(mapOpacity * 100)}
+                    aria-label="Layer opacity"
+                    aria-valuetext={`${Math.round(mapOpacity * 100)}%`}
+                    onChange={(event) => setMeta({ mapOpacity: event.currentTarget.valueAsNumber / 100 })}
+                  />
+                </label>
+              </fieldset>
             )}
             {kind !== "map" && !yLog && (
               <div role="group" aria-label="Y-axis baseline">

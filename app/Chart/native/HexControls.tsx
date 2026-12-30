@@ -3,8 +3,12 @@ import { maxHexRadiusMeters } from "./hex-grid";
 
 type Props = {
   radiusMeters?: number;
+  autoRadius: boolean;
   coverage: number;
   heightScale: number;
+  pitch: number;
+  onRadiusChange: (meters: number) => void;
+  onAutoRadiusChange: (enabled: boolean) => void;
   onChange: (patch: Record<string, number>) => void;
 };
 
@@ -16,7 +20,16 @@ for (let magnitude = 1; magnitude <= maxHexRadiusMeters; magnitude *= 10) {
   }
 }
 
-export function HexControls({ radiusMeters, coverage, heightScale, onChange }: Props) {
+export function HexControls({
+  radiusMeters,
+  autoRadius,
+  coverage,
+  heightScale,
+  pitch,
+  onRadiusChange,
+  onAutoRadiusChange,
+  onChange,
+}: Props) {
   const [draft, setDraft] = useState<string | null>(null);
   const preview = draft === null ? radiusMeters : Number(draft);
   const meters = preview || 1;
@@ -26,17 +39,11 @@ export function HexControls({ radiusMeters, coverage, heightScale, onChange }: P
   );
   function commit(value: number) {
     if (Number.isFinite(value) && value >= 1 && value <= maxHexRadiusMeters && value !== radiusMeters)
-      onChange({ hexRadiusMeters: value });
+      onRadiusChange(value);
     setDraft(null);
   }
   return (
-    <div
-      className="kavla-map__settings"
-      role="group"
-      aria-label="Hexagon settings"
-      onPointerDown={(event) => event.stopPropagation()}
-      onKeyDown={(event) => event.stopPropagation()}
-    >
+    <>
       <div className="kavla-map__radius" title="Distance in meters from the center of a hexagon to a corner">
         <label>
           Radius (m)
@@ -46,6 +53,8 @@ export function HexControls({ radiusMeters, coverage, heightScale, onChange }: P
             max={maxHexRadiusMeters}
             step="any"
             value={draft ?? radiusMeters ?? ""}
+            placeholder="Auto"
+            data-editing-radius={draft !== null ? "true" : undefined}
             onChange={(event) => setDraft(event.currentTarget.value)}
             onBlur={(event) => {
               if (draft !== null) commit(event.currentTarget.valueAsNumber);
@@ -79,6 +88,17 @@ export function HexControls({ radiusMeters, coverage, heightScale, onChange }: P
           onPointerCancel={() => setDraft(null)}
         />
       </div>
+      <label
+        className="kavla-map__auto-radius"
+        title="Zoom in for smaller hexagons or turn this off to keep the current radius."
+      >
+        <input
+          type="checkbox"
+          checked={autoRadius}
+          onChange={(event) => onAutoRadiusChange(event.currentTarget.checked)}
+        />
+        Adjust radius with zoom
+      </label>
       <label title="Scale the height of every column. Zero gives a flat map.">
         <span>
           Height <b>{heightScale.toFixed(1)}×</b>
@@ -90,6 +110,7 @@ export function HexControls({ radiusMeters, coverage, heightScale, onChange }: P
           step={0.1}
           value={heightScale}
           aria-label="Hexagon height"
+          aria-valuetext={`${heightScale.toFixed(1)}×`}
           onChange={(event) => onChange({ hexHeight: event.currentTarget.valueAsNumber })}
         />
       </label>
@@ -103,9 +124,24 @@ export function HexControls({ radiusMeters, coverage, heightScale, onChange }: P
           max={100}
           value={Math.round(coverage * 100)}
           aria-label="Hexagon coverage"
+          aria-valuetext={`${Math.round(coverage * 100)}%`}
           onChange={(event) => onChange({ hexCoverage: event.currentTarget.valueAsNumber / 100 })}
         />
       </label>
-    </div>
+      <label>
+        <span>
+          Map tilt <b>{Math.round(pitch)}°</b>
+        </span>
+        <input
+          type="range"
+          min={0}
+          max={65}
+          value={pitch}
+          aria-label="Map tilt"
+          aria-valuetext={`${Math.round(pitch)}°`}
+          onChange={(event) => onChange({ hexPitch: event.currentTarget.valueAsNumber })}
+        />
+      </label>
+    </>
   );
 }

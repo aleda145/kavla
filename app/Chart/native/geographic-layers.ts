@@ -80,14 +80,17 @@ export function geographicLayer(
   data: ChartData,
   marks: ReturnType<typeof geographicMarks>,
   highlighted: ReadonlySet<Mark> | null,
-  heightScale: number
+  heightScale: number,
+  opacity: number
 ) {
   const selected = (mark: Mark) => highlighted?.has(mark);
   if (data.plan.mode !== "points") {
     return new SolidPolygonLayer<MapCell>({
       id: "map-cells",
       data: marks.cells,
-      pickable: true,
+      opacity,
+      visible: opacity > 0,
+      pickable: opacity > 0,
       extruded: data.plan.mode === "hexagons",
       elevationScale: heightScale,
       getPolygon: (cell) => cell.polygon,
@@ -100,7 +103,9 @@ export function geographicLayer(
   return new ScatterplotLayer<Mark>({
     id: "map-observations",
     data: data.marks,
-    pickable: true,
+    opacity,
+    visible: opacity > 0,
+    pickable: opacity > 0,
     getPosition: marks.position,
     radiusUnits: "pixels",
     getRadius: radius,

@@ -6,7 +6,7 @@ import type { decodeIPC } from "@uwdata/mosaic-core";
 import type { Query } from "@uwdata/mosaic-sql";
 import { barPlot, maxBars } from "./bar-plot.ts";
 import { mapPlot } from "./map-plot.ts";
-import { maxHexRadiusMeters } from "./hex-grid.ts";
+import { maxHexRadiusMeters, type HexWindow } from "./hex-grid.ts";
 import { linePlot } from "./line-plot.ts";
 import { readOnlyTable, scatterPlot } from "./scatter-plot.ts";
 import { coordinateLimit, loadPlotCoordinates, type ScatterCoordinates } from "./scatter-coordinates.ts";
@@ -108,6 +108,7 @@ export async function loadChartData(
     height: number;
     hexColumns?: number;
     hexRadiusMeters?: number;
+    hexWindow?: HexWindow;
     chartCache?: ChartDataCache;
     coordinateCache?: ScatterCoordinates;
     viewport?: PlotInput["viewport"];
@@ -250,7 +251,9 @@ export async function loadChartData(
       const nativeMeasure = isNumericColumn(yType) && !yType.includes("[") && !/^INTERVAL/i.test(yType);
       plotQuery = barPlot(input, barAggregation!, stacked, nativeMeasure);
     } else {
-      plotQuery = map ? mapPlot(input, hexagons, radius, options.hexColumns === undefined) : linePlot(input);
+      plotQuery = map
+        ? mapPlot(input, hexagons, radius, options.hexColumns === undefined, options.hexWindow)
+        : linePlot(input);
     }
     table = await query(plotQuery);
     stats = table.get(0);

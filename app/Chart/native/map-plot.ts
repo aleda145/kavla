@@ -1,9 +1,15 @@
-import { mercatorLimit, metersPerDegree } from "./hex-grid.ts";
+import { mercatorLimit, metersPerDegree, type HexWindow } from "./hex-grid.ts";
 import { pointBudget } from "./planner.ts";
 import { coordinates, observationStats, plotQuery, type PlotInput } from "./plot-query.ts";
 import { scatterMarks } from "./scatter-plot.ts";
 
-export function mapPlot(p: PlotInput, hexagons: boolean, radius: number | undefined, autoRadius: boolean) {
+export function mapPlot(
+  p: PlotInput,
+  hexagons: boolean,
+  radius: number | undefined,
+  autoRadius: boolean,
+  window?: HexWindow
+) {
   const metricHexagons = hexagons && (radius !== undefined || autoRadius);
   // Fit a 2:1 geographic extent with room around the outermost points. Keep it
   // inside the world so the same normalized domains also exclude invalid rows in selection SQL.
@@ -23,6 +29,19 @@ export function mapPlot(p: PlotInput, hexagons: boolean, radius: number | undefi
          (xmin+xmax)/2 AS origin_lon, ${mercatorY(latitude)} AS origin_y
        FROM (SELECT *, CAST(${radiusSQL} AS DOUBLE) AS hex_radius_m FROM (${boundsSQL}))`
     : boundsSQL;
+  // Keep the full extent and grid origin. Fetch contributors beyond the window
+  // so even its outer cells count every row, then trim by cell center below.
+  let observationsFilter = "";
+  let centersFilter = "";
+  if (metricHexagons && window) {
+    const { west, east, south, north } = window;
+    if (![west, east, south, north].every(Number.isFinite) || east <= west || north <= south)
+      throw new Error("Invalid hexagon map extent.");
+    observationsFilter = `AND vx BETWEEN ${west} - 2*hex_width AND ${east} + 2*hex_width
+      AND greatest(-${mercatorLimit}, least(${mercatorLimit}, vy)) BETWEEN ${south} - 2*hex_width AND ${north} + 2*hex_width`;
+    centersFilter = `WHERE origin_lon + cx*hex_width BETWEEN ${west} - hex_width AND ${east} + hex_width
+      AND origin_y + cy*${Math.sqrt(3)}*hex_width BETWEEN ${mercatorY(String(south))} - hex_width AND ${mercatorY(String(north))} + hex_width`;
+  }
   const ctes = `WITH observations AS MATERIALIZED (
       SELECT ${p.rawX} AS source_x, ${p.rawY} AS source_y, ${p.group} AS g,
         ${p.valueX} AS vx, TRY_CAST(${p.rawY} AS DOUBLE) AS vy FROM (${p.source}) s),
@@ -30,7 +49,7 @@ export function mapPlot(p: PlotInput, hexagons: boolean, radius: number | undefi
     stats AS (${gridBounds}),
     visible AS (SELECT observations.*, ${coordinates(p, "vy")}, valid > ${pointBudget} AS large
       ${metricHexagons ? ", hex_width, origin_lon, origin_y" : ""}
-      FROM observations CROSS JOIN stats WHERE ${p.eligible})`;
+      FROM observations CROSS JOIN stats WHERE ${p.eligible} ${observationsFilter})`;
   if (!hexagons) return scatterMarks(p, ctes, "snapshot");
 
   // A pointy-top hex grid is the union of two staggered rectangular lattices.
@@ -43,7 +62,7 @@ export function mapPlot(p: PlotInput, hexagons: boolean, radius: number | undefi
   const centers = metricHexagons
     ? `SELECT (origin_lon + cx*hex_width - xmin)/(xmax-xmin) AS nx,
          (degrees(atan(sinh(radians(origin_y + cy*${root3}*hex_width)))) - ymin)/(ymax-ymin) AS ny,
-         count, 0 AS ord FROM cells CROSS JOIN stats`
+         count, 0 AS ord FROM cells CROSS JOIN stats ${centersFilter}`
     : `SELECT cx/${p.columns} AS nx, cy*${root3 * 2}/${p.columns} AS ny, count, 0 AS ord FROM cells`;
   const marksSQL = `WITH coordinates AS (${gridCoordinates}),
     candidates AS (SELECT *, round(u) AS even_x, round(v/${root3}) AS even_y,

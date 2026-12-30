@@ -20,6 +20,8 @@ export const ChartReferencePreview = memo(function ChartReferencePreview({
   data,
   selections,
   colors,
+  mapOpacity,
+  coverage,
   message,
   onGoTo,
 }: {
@@ -28,6 +30,8 @@ export const ChartReferencePreview = memo(function ChartReferencePreview({
   data: ChartData | null;
   selections: ChartSelection[];
   colors: GroupColors;
+  mapOpacity: number;
+  coverage: number;
   message: string | null;
   onGoTo: () => void;
 }) {
@@ -107,10 +111,18 @@ export const ChartReferencePreview = memo(function ChartReferencePreview({
                 <svg width={width} height={height} style={{ position: "absolute" }}>
                   <MapBackground geometry={marks.geometry} hexagons={data.plan.mode === "hexagons"} />
                   {data.plan.mode === "hexagons" && (
-                    <HexExport geometry={marks.geometry} data={data} highlighted={marks.highlighted} />
+                    <HexExport
+                      geometry={marks.geometry}
+                      data={data}
+                      highlighted={marks.highlighted}
+                      coverage={coverage}
+                      opacity={mapOpacity}
+                    />
                   )}
                 </svg>
-                {data.plan.mode !== "hexagons" && <ScatterMarks {...marks} marks={data.marks} plan={data.plan} />}
+                {data.plan.mode !== "hexagons" && (
+                  <ScatterMarks {...marks} marks={data.marks} plan={data.plan} opacity={mapOpacity} />
+                )}
               </Suspense>
             ) : data.kind === "scatter" ? (
               <ScatterMarks {...marks} marks={data.marks} plan={data.plan} />

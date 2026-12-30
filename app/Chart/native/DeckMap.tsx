@@ -32,6 +32,7 @@ export default memo(function DeckMap({
   width,
   height,
   pixelRatio,
+  opacity,
 }: {
   data: ChartData;
   colors: GroupColors;
@@ -41,6 +42,7 @@ export default memo(function DeckMap({
   width: number;
   height: number;
   pixelRatio: number;
+  opacity: number;
 }) {
   const id = useId();
   const [gpuError, setGpuError] = useState<Error | null>(null);
@@ -61,12 +63,12 @@ export default memo(function DeckMap({
         const right = left + w * (group.count / mark.count);
         const polygon = [left, top, right, top, right, top + h, left, top + h];
         left = right;
-        const opacity = grouped ? densityOpacity(mark.count, max) * groupOpacity(group.key, legendHighlight) : 1;
+        const alpha = grouped ? densityOpacity(mark.count, max) * groupOpacity(group.key, legendHighlight) : 1;
         return {
           mark,
           polygon,
-          fill: rgba(grouped ? groupColor(group.key, colors) : color(mark.count), opacity),
-          highlight: rgba(grouped ? "#fde047" : selected(mark.count), opacity),
+          fill: rgba(grouped ? groupColor(group.key, colors) : color(mark.count), alpha),
+          highlight: rgba(grouped ? "#fde047" : selected(mark.count), alpha),
         };
       });
     });
@@ -77,6 +79,7 @@ export default memo(function DeckMap({
       return new SolidPolygonLayer<(typeof cells)[number]>({
         id: "map-bins",
         data: cells,
+        opacity,
         positionFormat: "XY",
         getPolygon: (cell) => cell.polygon,
         getFillColor: (cell) => (selected(cell.mark) ? cell.highlight : cell.fill),
@@ -86,6 +89,7 @@ export default memo(function DeckMap({
     return new ScatterplotLayer<Mark>({
       id: "map-points",
       data: marks,
+      opacity,
       getPosition: (mark) => {
         const { x, y } = geometry.fromAnalytical(mark);
         return [x, y];
@@ -106,7 +110,7 @@ export default memo(function DeckMap({
         getLineColor: [legendHighlight],
       },
     });
-  }, [cells, geometry, colors, legendHighlight, marks, plan, highlighted]);
+  }, [cells, geometry, colors, legendHighlight, marks, plan, highlighted, opacity]);
 
   return (
     <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
@@ -123,6 +127,7 @@ export default memo(function DeckMap({
           height={height}
           renderer="canvas"
           pixelRatio={pixelRatio}
+          opacity={opacity}
           colors={colors}
           legendHighlight={legendHighlight}
         />

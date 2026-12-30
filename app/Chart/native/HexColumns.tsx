@@ -49,12 +49,14 @@ export type HexScene = ReturnType<typeof hexScene>;
 export const HexFaces = memo(function HexFaces({
   scene,
   highlighted,
+  opacity,
 }: {
   scene: HexScene;
   highlighted: ReadonlySet<Mark> | null;
+  opacity?: number;
 }) {
   return (
-    <>
+    <g opacity={opacity}>
       {scene.cells.map((cell, index) => {
         const fill = highlighted?.has(cell.mark) ? "#fde047" : cell.color;
         return (
@@ -65,7 +67,7 @@ export const HexFaces = memo(function HexFaces({
           </g>
         );
       })}
-    </>
+    </g>
   );
 });
 
@@ -75,13 +77,15 @@ export function HexExport({
   highlighted,
   coverage,
   heightScale,
+  opacity,
 }: {
   coverage?: number;
   heightScale?: number;
+  opacity?: number;
   data: ChartData;
   geometry: Geometry;
   highlighted: ReadonlySet<Mark> | null;
 }) {
   const scene = useMemo(() => hexScene(data, geometry, coverage, heightScale), [data, geometry, coverage, heightScale]);
-  return <HexFaces scene={scene} highlighted={highlighted} />;
+  return <HexFaces scene={scene} highlighted={highlighted} opacity={opacity} />;
 }

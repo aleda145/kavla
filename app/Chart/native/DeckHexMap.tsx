@@ -21,6 +21,7 @@ export default memo(function DeckHexMap({
   hover,
   coverage,
   heightScale,
+  opacity,
 }: {
   data: ChartData;
   geometry: ReturnType<typeof chartGeometry>;
@@ -31,6 +32,7 @@ export default memo(function DeckHexMap({
   hover: boolean;
   coverage?: number;
   heightScale?: number;
+  opacity: number;
 }) {
   const id = useId();
   const [failed, setFailed] = useState(false);
@@ -41,6 +43,7 @@ export default memo(function DeckHexMap({
       new SolidPolygonLayer<(typeof scene.cells)[number]>({
         id: "hexagon-counts",
         data: scene.cells,
+        opacity,
         extruded: true,
         getPolygon: (cell) => cell.ground,
         getElevation: (cell) => cell.elevation,
@@ -51,14 +54,14 @@ export default memo(function DeckHexMap({
         },
         updateTriggers: { getFillColor: [highlighted] },
       }),
-    [scene, highlighted]
+    [scene, highlighted, opacity]
   );
 
   return (
     <div style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
       <svg width={width} height={height} style={{ position: "absolute" }}>
         <MapBackground geometry={geometry} hexagons />
-        {failed && <HexFaces scene={scene} highlighted={highlighted} />}
+        {failed && <HexFaces scene={scene} highlighted={highlighted} opacity={opacity} />}
       </svg>
       {!failed && (
         <DeckGL

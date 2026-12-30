@@ -6,6 +6,7 @@ import { TldrawScrollAreaIndicator } from "../../DataSource/TldrawScrollAreaIndi
 import { useTldrawScrollArea } from "../../DataSource/useTldrawScrollArea";
 import { Scan } from "lucide-react";
 import { geographicLayer, geographicMarks, type MapCell } from "./geographic-layers";
+import { hexWindow, type HexWindow } from "./hex-grid";
 import type { MapCamera } from "./map-camera";
 import type { GroupColors, LegendHighlight } from "./appearance";
 import type { ChartData } from "./chart-data";
@@ -46,8 +47,10 @@ type Props = {
   pitch: number;
   coverage: number;
   heightScale: number;
+  opacity: number;
   onSurface: (surface: MapSurface | "fallback" | null) => void;
-  onCamera: (camera: MapCamera) => void;
+  onWindow: (window: HexWindow) => void;
+  onCamera: (camera: MapCamera, initialZoom: number) => void;
   onSelect: () => void;
 };
 
@@ -86,8 +89,10 @@ export default function GeographicMap(props: Props) {
     pitch,
     coverage,
     heightScale,
+    opacity,
     interactive,
     onSurface,
+    onWindow,
   } = props;
   const { ref: scrollAreaRef, indicator, isWheelEnabled } = useTldrawScrollArea({ requireScrollable: false });
   const container = useRef<HTMLDivElement>(null);
@@ -103,19 +108,24 @@ export default function GeographicMap(props: Props) {
     [data, coverage, colors, legendHighlight]
   );
   const layer = useMemo(
-    () => geographicLayer(data, marks, highlighted, heightScale),
-    [data, marks, highlighted, heightScale]
+    () => geographicLayer(data, marks, highlighted, heightScale, opacity),
+    [data, marks, highlighted, heightScale, opacity]
   );
 
   const initialView = useEffectEvent((map: LibreMap) => {
     const camera = props.initialCamera;
-    if (camera) map.jumpTo({ ...camera, center: [camera.longitude, camera.latitude] });
-    else if (data.valid) fit(map, data, pitch);
+    if (camera) {
+      const { longitude, latitude, zoom, bearing, pitch } = camera;
+      map.jumpTo({ center: [longitude, latitude], zoom, bearing, pitch });
+    } else if (data.valid) fit(map, data, pitch);
     fitted.current = Boolean(camera || data.valid);
   });
-  const save = useEffectEvent((map: LibreMap) => {
+  const save = useEffectEvent((map: LibreMap, initialZoom: number) => {
     const { lng: longitude, lat: latitude } = map.getCenter();
-    props.onCamera({ longitude, latitude, zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() });
+    props.onCamera(
+      { longitude, latitude, zoom: map.getZoom(), bearing: map.getBearing(), pitch: map.getPitch() },
+      initialZoom
+    );
   });
   const select = useEffectEvent(() => props.onSelect());
   const tooltip = useEffectEvent((event: maplibregl.MapMouseEvent, deck: MapLibreOverlay) => {
@@ -157,6 +167,24 @@ export default function GeographicMap(props: Props) {
     let disposed = false;
     mapRef.current = map;
     initialView(map);
+    const initialZoom = map.getZoom();
+    let windowZoom = initialZoom;
+    let lastWindow: HexWindow | null = null;
+    function updateWindow() {
+      const bounds = map.getBounds();
+      const view = {
+        west: bounds.getWest(),
+        east: bounds.getEast(),
+        south: bounds.getSouth(),
+        north: bounds.getNorth(),
+      };
+      const zoom = map.getZoom();
+      const next = hexWindow(view, zoom === windowZoom ? lastWindow : null);
+      if (next === lastWindow) return;
+      windowZoom = zoom;
+      lastWindow = next;
+      onWindow(next);
+    }
     let deckReady = false;
     const deck = new MapLibreOverlay({
       interleaved: true,
@@ -208,7 +236,10 @@ export default function GeographicMap(props: Props) {
       publish();
     });
     map.on("resize", publish);
-    map.on("moveend", () => save(map));
+    map.on("moveend", () => {
+      updateWindow();
+      save(map, initialZoom);
+    });
     map.on("error", (event) => {
       if (disposed || offlineRef.current || event.error.name === "AbortError") return;
       // A missing individual tile can occur at the edge of a tileset.
@@ -252,6 +283,7 @@ export default function GeographicMap(props: Props) {
       "keyup",
     ];
     for (const name of events) node.addEventListener(name, isolate);
+    updateWindow();
     publish();
     return () => {
       disposed = true;
@@ -261,7 +293,7 @@ export default function GeographicMap(props: Props) {
       map.remove();
       mapRef.current = null;
     };
-  }, [onSurface, failed, isWheelEnabled]);
+  }, [onSurface, onWindow, failed, isWheelEnabled]);
 
   useEffect(() => {
     overlay.current?.setProps({ layers: [layer] });
@@ -304,9 +336,10 @@ export default function GeographicMap(props: Props) {
           width={width}
           height={height}
           pixelRatio={props.pixelRatio}
-          hover={interactive}
+          hover={interactive && opacity > 0}
           coverage={coverage}
           heightScale={heightScale}
+          opacity={opacity}
         />
         <span className="kavla-map__notice">Basic map · interactive renderer unavailable</span>
       </>
@@ -340,7 +373,7 @@ export default function GeographicMap(props: Props) {
           Offline map · Retry streets
         </button>
       )}
-      {interactive && hover && (
+      {interactive && opacity > 0 && hover && (
         <div
           className="kavla-map__hover"
           role="tooltip"

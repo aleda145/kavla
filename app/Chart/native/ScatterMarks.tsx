@@ -39,6 +39,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   height,
   renderer,
   pixelRatio = 1,
+  opacity,
   colors,
   legendHighlight,
 }: {
@@ -53,6 +54,7 @@ export const ScatterMarks = memo(function ScatterMarks({
   height: number;
   renderer: "svg" | "canvas";
   pixelRatio?: number;
+  opacity?: number;
   colors?: GroupColors;
   legendHighlight?: LegendHighlight;
 }) {
@@ -104,7 +106,9 @@ export const ScatterMarks = memo(function ScatterMarks({
     [renderer, plan.mode, maximum]
   );
   if (renderer === "canvas")
-    return <canvas ref={canvas} style={{ position: "absolute", inset: 0, width, height, pointerEvents: "none" }} />;
+    return (
+      <canvas ref={canvas} style={{ position: "absolute", inset: 0, width, height, opacity, pointerEvents: "none" }} />
+    );
   const tint = selectionTint(solidSelection ? undefined : colors);
   return (
     <svg width={width} height={height} style={{ position: "absolute", inset: 0, pointerEvents: "none" }}>
@@ -118,7 +122,7 @@ export const ScatterMarks = memo(function ScatterMarks({
           />
         </clipPath>
       </defs>
-      <g clipPath={`url(#${clipId})`}>
+      <g clipPath={`url(#${clipId})`} opacity={opacity}>
         {marks.map((mark, i) => {
           const p = geometry.fromAnalytical(mark);
           const selected = mask ? mask[i] : highlighted?.has(mark);
