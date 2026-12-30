@@ -118,6 +118,8 @@ export function enableRightClickDragPan(editor: Editor): () => void {
       return;
     }
 
+    // MapLibre owns right-drag rotation and tilt on the interactive map.
+    if (event.target instanceof Element && event.target.closest(".kavla-map__surface")) return;
     isRightPointerDown = true;
     hasRightDragged = false;
     shouldSwallowTrustedContextMenu = true;

@@ -116,6 +116,7 @@ export class ChartUtil extends ShapeUtil<ChartShape> {
     return {
       sourceShapeId: null,
       chartType: "scatter",
+      mapLayer: "hexagons",
       x: null,
       y: null,
       color: null,

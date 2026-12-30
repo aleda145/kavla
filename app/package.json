@@ -36,6 +36,7 @@
     "apache-arrow": "^21.2.0",
     "clipper-lib": "6.4.2",
     "d3": "^7.9.0",
+    "deck.gl": "^9.4.2",
     "echarts": "^6.1.0",
     "echarts-for-react": "^3.0.6",
     "elkjs": "^0.12.1",

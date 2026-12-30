@@ -1,7 +1,7 @@
 import { coordinateSQL, identifier, type Axis } from "./selection.ts";
 
 export const pointBudget = 10000;
-export type ScatterPlan = { sql: string; mode: "points" | "density"; columns: number; rows: number };
+export type ScatterPlan = { sql: string; mode: "points" | "density" | "hexagons"; columns: number; rows: number };
 
 export function statisticsSQL(source: string, x: string, y: string, xLog = false, yLog = false) {
   return `SELECT count(*) AS total, count(*) FILTER (WHERE ${validCoordinates(xLog, yLog)}) AS valid,

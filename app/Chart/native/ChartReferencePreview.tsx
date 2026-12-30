@@ -1,4 +1,4 @@
-import { memo, useMemo } from "react";
+import { lazy, memo, Suspense, useMemo } from "react";
 import { ArrowUpRight } from "lucide-react";
 import type { ChartRowsRelation } from "../../SQLTextArea/selected-area";
 import { chartReferenceSize } from "../../SQLTextArea/selected-area-navigation";
@@ -10,12 +10,18 @@ import { ScatterMarks } from "./ScatterMarks";
 import type { ChartSelection } from "./selection";
 import { SeriesMarks } from "./SeriesMarks";
 
+// A SQL hover preview needs a static overview, even when the map itself is offscreen.
+const MapBackground = lazy(() => import("./MapBackground").then((m) => ({ default: m.MapBackground })));
+const HexExport = lazy(() => import("./HexColumns").then((m) => ({ default: m.HexExport })));
+
 export const ChartReferencePreview = memo(function ChartReferencePreview({
   name,
   relation,
   data,
   selections,
   colors,
+  mapOpacity,
+  coverage,
   message,
   onGoTo,
 }: {
@@ -24,6 +30,8 @@ export const ChartReferencePreview = memo(function ChartReferencePreview({
   data: ChartData | null;
   selections: ChartSelection[];
   colors: GroupColors;
+  mapOpacity: number;
+  coverage: number;
   message: string | null;
   onGoTo: () => void;
 }) {
@@ -41,7 +49,15 @@ export const ChartReferencePreview = memo(function ChartReferencePreview({
   const geometry = useMemo(() => {
     if (!data) return null;
     const pad = data.kind === "line" || (data.kind === "scatter" && data.plan.mode === "points");
-    return chartGeometry(width, height, data.x, data.y, pad);
+    return chartGeometry(
+      width,
+      height,
+      data.x,
+      data.y,
+      pad,
+      data.kind === "map",
+      data.plan.mode === "hexagons" ? 0 : undefined
+    );
   }, [data, width, height]);
   const highlights = useMemo(() => {
     if (!data) return null;
@@ -90,12 +106,31 @@ export const ChartReferencePreview = memo(function ChartReferencePreview({
           </div>
         ) : (
           <>
-            {data.kind === "scatter" ? (
+            {data.kind === "map" ? (
+              <Suspense fallback={null}>
+                <svg width={width} height={height} style={{ position: "absolute" }}>
+                  <MapBackground geometry={marks.geometry} hexagons={data.plan.mode === "hexagons"} />
+                  {data.plan.mode === "hexagons" && (
+                    <HexExport
+                      geometry={marks.geometry}
+                      data={data}
+                      highlighted={marks.highlighted}
+                      coverage={coverage}
+                      opacity={mapOpacity}
+                    />
+                  )}
+                </svg>
+                {data.plan.mode !== "hexagons" && (
+                  <ScatterMarks {...marks} marks={data.marks} plan={data.plan} opacity={mapOpacity} />
+                )}
+              </Suspense>
+            ) : data.kind === "scatter" ? (
               <ScatterMarks {...marks} marks={data.marks} plan={data.plan} />
             ) : (
               <SeriesMarks {...marks} data={data} />
             )}
             <ScatterAxes
+              showAxes={data.plan.mode !== "hexagons"}
               geometry={marks.geometry}
               width={width}
               height={height}
